@@ -1,5 +1,10 @@
 package cn.levanll.stoveside.ui.screen
 
+import cn.levanll.stoveside.update.ApkInstaller
+import cn.levanll.stoveside.update.UpdateArchiveCheck
+import cn.levanll.stoveside.update.publishOwnedDownload
+import kotlinx.coroutines.CancellationException
+
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -272,6 +277,7 @@ private fun UpdateSection() {
     var release by remember { mutableStateOf<cn.levanll.stoveside.update.UpdateChecker.Release?>(null) }
     var status by remember { mutableStateOf("") }
     var downloading by remember { mutableStateOf(false) }
+    var checkingApk by remember { mutableStateOf(false) }
     var apkFile by remember { mutableStateOf<java.io.File?>(null) }
 
     SectionCard(I18n.t("版本更新", "Updates")) {
@@ -305,38 +311,70 @@ private fun UpdateSection() {
             ) { Text(if (checking) I18n.t("检查中…", "Checking…") else I18n.t("检查更新", "Check")) }
 
             if (apkFile != null) {
-                OutlinedButton(onClick = {
-                    if (cn.levanll.stoveside.update.ApkInstaller.canInstall(ctx)) {
-                        cn.levanll.stoveside.update.ApkInstaller.install(ctx, apkFile!!)
-                    } else {
-                        cn.levanll.stoveside.update.ApkInstaller.openInstallPermission(ctx)
-                        status = I18n.t("请允许安装未知来源应用后返回", "Allow installs from this app, then return")
+                OutlinedButton(enabled = !checkingApk, onClick = {
+                    val file = apkFile ?: return@OutlinedButton
+                    checkingApk = true
+                    scope.launch {
+                        try {
+                            val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                ApkInstaller.checkDownloadedArchive(ctx, file)
+                            }
+                            if (result != UpdateArchiveCheck.READY) {
+                                apkFile = null
+                                status = updateArchiveStatus(result)
+                            } else if (ApkInstaller.canInstall(ctx)) {
+                                ApkInstaller.install(ctx, file)
+                            } else {
+                                ApkInstaller.openInstallPermission(ctx)
+                                status = I18n.t("请允许安装未知来源应用后返回", "Allow installs from this app, then return")
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            status = I18n.t("无法打开系统安装界面。", "Could not open the Android installer.")
+                        } finally {
+                            checkingApk = false
+                        }
                     }
                 }) { Text(I18n.t("安装", "Install")) }
             } else {
                 OutlinedButton(
-                    enabled = release != null && !downloading && release!!.apkUrl.isNotBlank(),
+                    enabled = release?.apkUrl?.isNotBlank() == true && !downloading && !checkingApk,
                     onClick = {
                         val rel = release ?: return@OutlinedButton
                         downloading = true
                         status = ""
                         scope.launch {
-                            status = runCatching {
-                                val file = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    val dir = cn.levanll.stoveside.update.ApkInstaller.updatesDir(ctx)
-                                    dir.listFiles()?.forEach { it.delete() }
-                                    val target = java.io.File(dir, rel.apkName.ifBlank { "update.apk" })
-                                    java.net.URL(rel.apkUrl).openStream().use { input ->
-                                        target.outputStream().use { output -> input.copyTo(output) }
-                                    }
-                                    target
-                                }
-                                apkFile = file
-                                I18n.t("下载完成，点「安装」", "Downloaded — tap Install")
-                            }.getOrElse {
-                                I18n.t("下载失败：${it.message}", "Download failed: ${it.message}")
+                            try {
+                                publishOwnedDownload(
+                                    create = {
+                                        val dir = ApkInstaller.updatesDir(ctx)
+                                        // File location is app-controlled, not a remote asset name.
+                                        java.io.File.createTempFile("update-", ".apk", dir)
+                                    },
+                                    fill = { target ->
+                                        java.net.URL(rel.apkUrl).openStream().use { input ->
+                                            target.outputStream().use { output -> input.copyTo(output) }
+                                        }
+                                        ApkInstaller.checkDownloadedArchive(ctx, target)
+                                    },
+                                    publish = { file, result ->
+                                        status = updateArchiveStatus(result)
+                                        if (result == UpdateArchiveCheck.READY) {
+                                            apkFile = file
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    },
+                                )
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                status = I18n.t("无法下载更新安装包。", "Could not download the update APK.")
+                            } finally {
+                                downloading = false
                             }
-                            downloading = false
                         }
                     },
                 ) { Text(if (downloading) I18n.t("下载中…", "Downloading…") else I18n.t("下载到手机", "Download")) }
@@ -363,4 +401,15 @@ private fun UpdateSection() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+private fun updateArchiveStatus(result: UpdateArchiveCheck): String = when (result) {
+    UpdateArchiveCheck.READY ->
+        I18n.t("下载完成，点「安装」。", "Downloaded. Tap Install.")
+    UpdateArchiveCheck.UNREADABLE ->
+        I18n.t("无法读取更新安装包信息，请重新下载。", "Could not read the update APK. Download it again.")
+    UpdateArchiveCheck.WRONG_PACKAGE ->
+        I18n.t("此安装包不属于当前应用，无法继续安装。", "This APK is for a different app and cannot be installed here.")
+    UpdateArchiveCheck.NOT_NEWER ->
+        I18n.t("此安装包的版本不高于已安装版本。", "This APK is not newer than the installed version.")
 }

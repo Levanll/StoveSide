@@ -30,7 +30,7 @@ Everything lives in a local Room database. **No account, no cloud sync.** Moving
 
 | | Feature | What it does | Why it matters |
 |---|---|---|---|
-| ⏱ | Parallel timers | Many flows at once, each step timed independently | Soup 40 min, fish 8 min, stir-fry 3 min — all running while the phone is not in your hand |
+| ⏱ | Parallel timers | Many flows at once, each step timed independently | See the remaining time for soup (40 min), fish (8 min), and stir-fry (3 min) together |
 | 📝 | Step notes | Every node takes a note; the session copy is editable | Heat level, substitutions, "two minutes less next time" — recorded on the spot |
 | 🍲 | Batch tracking | One recipe, many live sessions, fully isolated | Two pots or repeated trials never bleed progress into each other |
 | 📋 | Paste-to-steps | Paste recipe text, get editable steps with durations | No retyping line by line |
@@ -88,13 +88,15 @@ Go to **Cooking** and tap a recipe pill at the top (or ▶ on a card). Every tap
 | Capability | Detail |
 |---|---|
 | Parallel flows | 5+ concurrent flows, one scheduler loop, never blocking |
-| Wall-clock timing | Due times persist in the database, so process death, reboot and screen-off never skew them |
-| Due alerts | Rings and vibrates until dismissed; can be set to vibrate-only or notification-only |
+| Wall-clock timing | Deadlines are saved in the database. When you reopen the app, it recalculates the remaining time from the saved deadline |
+| Due alerts | When alerts are available, choose ringing with vibration, vibration only, or notifications only |
 | Two-level notes | Template default plus session override; session edits never write back |
 | Text parsing | Chinese numerals, `1.5 hours`, `一个半小时`, `90 seconds`, `1h` all recognized |
 | Bilingual switch | Takes effect immediately, persists to disk, restored on cold start |
 | Backup | Single JSON file; a snapshot is taken before import and restored on failure |
 | In-app update | Reads GitHub Releases, downloads into app-private storage, installs only after confirmation |
+
+> Alerts may be delayed or missed if you force-stop the app, restart the phone, disable notifications, or have battery restrictions enabled. Reopening the app lets you check timer status but cannot deliver a missed alert on time. Do not rely on the timer alone to watch the stove.
 
 ---
 
