@@ -87,6 +87,7 @@ fun RecipesScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
                 }
             }
             items(recipes, key = { it.id }) { r ->
+                val actionLabels = recipeActionLabels(r.name, I18n::t)
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -103,10 +104,10 @@ fun RecipesScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
                             }
                         }
                         IconButton(onClick = { vm.startCook(r) }) {
-                            Icon(Icons.Outlined.PlayArrow, I18n.t("开火", "Cook"))
+                            Icon(Icons.Outlined.PlayArrow, actionLabels.cook)
                         }
                         IconButton(onClick = { vm.deleteRecipe(r) }) {
-                            Icon(Icons.Outlined.Delete, I18n.t("删除", "Delete"), Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Delete, actionLabels.delete, Modifier.size(18.dp))
                         }
                     }
                 }
