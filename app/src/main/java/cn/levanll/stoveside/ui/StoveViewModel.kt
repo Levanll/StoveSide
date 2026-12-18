@@ -73,8 +73,6 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     private val _draft = MutableStateFlow<List<Step>>(emptyList())
     val draft: StateFlow<List<Step>> = _draft.asStateFlow()
 
-    private val _parsePreview = MutableStateFlow<RecipeParser.ParsedRecipe?>(null)
-    val parsePreview: StateFlow<RecipeParser.ParsedRecipe?> = _parsePreview.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -206,19 +204,12 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearDraft() {
         _draft.value = emptyList()
-        _parsePreview.value = null
     }
 
-    fun previewParse(text: String, fallbackName: String) {
-        _parsePreview.value = RecipeParser.parse(text, fallbackName)
-    }
-
-    fun applyPreview() {
-        val preview = _parsePreview.value ?: return
+    fun applyPreview(preview: RecipeParser.ParsedRecipe) {
         _draft.value = preview.steps.mapIndexed { i, p ->
             Step(recipeId = 0, orderNo = i, title = p.title, durationSec = p.durationSec, note = p.note)
         }
-        _parsePreview.value = null
     }
 
     fun saveRecipe(recipe: Recipe, onDone: () -> Unit = {}) {

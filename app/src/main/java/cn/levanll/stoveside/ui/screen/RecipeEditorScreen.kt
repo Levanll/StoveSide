@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.domain.RecipeParser
+import cn.levanll.stoveside.domain.RecipePasteSession
 import cn.levanll.stoveside.data.entity.Step
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
@@ -60,11 +61,9 @@ import cn.levanll.stoveside.ui.StoveViewModel
 @Composable
 fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
     val draft by vm.draft.collectAsState()
-    val preview by vm.parsePreview.collectAsState()
     var name by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
-    var paste by remember { mutableStateOf("") }
-    var showPaste by remember { mutableStateOf(false) }
+    var pasteSession by remember { mutableStateOf<RecipePasteSession?>(null) }
 
     Scaffold(
         topBar = {
@@ -110,7 +109,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { showPaste = !showPaste }) {
+                    OutlinedButton(onClick = { pasteSession = RecipePasteSession() }) {
                         Text(I18n.t("粘贴菜谱自动拆分", "Paste & auto-split"))
                     }
                     OutlinedButton(onClick = {
@@ -147,25 +146,37 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
             }
         }
 
-        if (showPaste) {
+        pasteSession?.let { opening ->
+            val displayedPreview = opening.preview
             ModalBottomSheet(
                 onDismissRequest = {
-                    showPaste = false
-                    paste = ""
+                    if (pasteSession?.isSameOpening(opening) == true) pasteSession = null
                 },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 // 弹层自带 IME 处理，粘贴框独占一屏，最下方文字不会再被键盘盖住
             ) {
                 PasteSheet(
-                    paste = paste,
-                    onPasteChange = { paste = it },
-                    preview = preview,
-                    onPreview = { vm.previewParse(paste, name.ifBlank { I18n.t("未命名食谱", "Untitled") }) },
+                    paste = opening.source,
+                    onPasteChange = { text ->
+                        pasteSession?.takeIf { it.isSameOpening(opening) }?.let {
+                            pasteSession = it.edit(text)
+                        }
+                    },
+                    preview = displayedPreview?.recipe,
+                    onPreview = {
+                        pasteSession?.takeIf {
+                            it.isSameOpening(opening) && it.source == opening.source
+                        }?.let {
+                            pasteSession = it.parse(name.ifBlank { I18n.t("未命名食谱", "Untitled") })
+                        }
+                    },
                     onUse = {
-                        if (name.isBlank()) name = preview!!.name
-                        vm.applyPreview()
-                        showPaste = false
-                        paste = ""
+                        pasteSession?.takeIf { it.isSameOpening(opening) }
+                            ?.recipeFor(displayedPreview)?.let { recipe ->
+                                if (name.isBlank()) name = recipe.name
+                                vm.applyPreview(recipe)
+                                pasteSession = null
+                            }
                     },
                 )
             }
