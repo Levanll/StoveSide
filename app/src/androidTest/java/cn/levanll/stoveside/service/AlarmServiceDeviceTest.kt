@@ -1,6 +1,7 @@
 package cn.levanll.stoveside.service
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
@@ -9,10 +10,18 @@ import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import cn.levanll.stoveside.BuildConfig
 import cn.levanll.stoveside.MainActivity
+import cn.levanll.stoveside.StoveApp
+import cn.levanll.stoveside.data.entity.Recipe
+import cn.levanll.stoveside.data.entity.Step
+import cn.levanll.stoveside.i18n.I18n
+import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -35,7 +44,9 @@ class AlarmServiceDeviceTest {
     fun startIsolatedUi() {
         val optedIn = InstrumentationRegistry.getArguments().getString("stoveQaDisposable") == "true"
         assertTrue("Run only on an opted-in disposable Android API 34 emulator",
-            optedIn && Build.VERSION.SDK_INT == 34 && Build.HARDWARE in setOf("ranchu", "goldfish"))
+            optedIn && BuildConfig.DEBUG && app.packageName == "cn.levanll.stoveside.debug" &&
+                Build.VERSION.SDK_INT == 34 && Build.HARDWARE in setOf("ranchu", "goldfish"))
+        requireIdleFixture()
         instrumentation.uiAutomation.grantRuntimePermission(
             app.packageName, Manifest.permission.POST_NOTIFICATIONS,
         )
@@ -47,6 +58,20 @@ class AlarmServiceDeviceTest {
             }
         }
         scenario = ActivityScenario.launch(MainActivity::class.java)
+    }
+
+    @Suppress("DEPRECATION") // Android O+ limits this call to the caller's own services.
+    private fun requireIdleFixture() {
+        val repo = (app.applicationContext as StoveApp).repository
+        assertTrue("Use a fresh emulator app with no already-running timers",
+            runBlocking { withTimeout(5_000) { repo.runningSteps().isEmpty() } })
+        val notifications = app.getSystemService(NotificationManager::class.java)
+        assertTrue("Use a fresh emulator app with no active app notifications",
+            notifications.activeNotifications.isEmpty())
+        val activity = app.getSystemService(ActivityManager::class.java)
+        val timerServices = setOf(AlarmService::class.java.name, TimerService::class.java.name)
+        assertTrue("Use a fresh emulator app with no running alarm or timer service",
+            activity.getRunningServices(Int.MAX_VALUE).none { it.service.className in timerServices })
     }
 
     @After
@@ -148,6 +173,111 @@ class AlarmServiceDeviceTest {
         awaitNotification(null)
     }
 
+    @Test
+    fun realNotificationAckDoesNotRepeatOnFreshActivityInSameProcess() {
+        val repo = (app.applicationContext as StoveApp).repository
+        val unique = UUID.randomUUID().toString()
+        val recipeName = "QA re-entry $unique"
+        val titleA = "QA timer A $unique"
+        val titleB = "QA timer B $unique"
+        var recipeId: Long? = null
+        val ownedStepIds = mutableListOf<Long>()
+        val ownedNotifications = mutableListOf<Int>()
+        var startedTimer = false
+        try {
+            val templateId = runBlocking {
+                withTimeout(5_000) {
+                    repo.saveRecipe(
+                        Recipe(name = recipeName),
+                        listOf(
+                            Step(recipeId = 0, orderNo = 0, title = titleA, durationSec = 60),
+                            Step(recipeId = 0, orderNo = 1, title = titleB, durationSec = 60),
+                        ),
+                    )
+                }
+            }
+            recipeId = templateId
+            val cookId = runBlocking { withTimeout(5_000) { repo.startCook(Recipe(id = templateId, name = recipeName)) } }
+            val fixtureRows = runBlocking { withTimeout(5_000) { repo.cookStepsOf(cookId) } }
+            val a = fixtureRows.single { it.title == titleA }
+            val b = fixtureRows.single { it.title == titleB }
+            ownedStepIds += listOf(a.id, b.id)
+            val notificationA = Math.toIntExact(Notifier.ID_DUE_BASE.toLong() + a.id)
+            ownedNotifications += listOf(notificationA, Math.toIntExact(Notifier.ID_DUE_BASE.toLong() + b.id))
+
+            // Persist an already-overdue fixture; don't advance clocks or wait for expiry.
+            val start = System.currentTimeMillis() - 180_000L
+            val dueA = start + 60_000L
+            runBlocking { withTimeout(5_000) {
+                repo.updateCookStep(a.copy(status = "running", startedAt = start, dueAt = dueA))
+            } }
+            main { TimerService.start(app) }
+            startedTimer = true
+
+            awaitTimerDialog(titleA)
+            val first = requireNotNull(awaitNotification(
+                I18n.t("到点了", "Timer done"), notificationA, expectedText = titleA,
+            ))
+            first.actions.first().actionIntent.send()
+            awaitCondition("Timer A acknowledgment from Android notification") {
+                var acked = false
+                main { acked = AlarmAck.isAcked(a.id, dueA) }
+                acked
+            }
+
+            scenario?.close()
+            scenario = null
+            val dueB = start + 120_000L
+            runBlocking { withTimeout(5_000) {
+                repo.updateCookStep(b.copy(status = "running", startedAt = start, dueAt = dueB))
+            } }
+            // A fresh activity/ViewModel in the same app process; not sticky restart or process death.
+            scenario = ActivityScenario.launch(MainActivity::class.java)
+            awaitTimerDialog(titleB)
+            assertFalse(activeWindowHasText(titleA))
+            val storedA = runBlocking { withTimeout(5_000) { repo.cookStepsOf(cookId).single { it.id == a.id } } }
+            assertEquals("running", storedA.status)
+            assertEquals(dueA, requireNotNull(storedA.dueAt))
+        } finally {
+            if (startedTimer) main { TimerService.stop(app) }
+            try {
+                val id = recipeId ?: runBlocking {
+                    withTimeout(5_000) { repo.recipes().singleOrNull { it.name == recipeName }?.id }
+                }
+                if (id != null) runBlocking { withTimeout(5_000) { repo.deleteRecipe(id) } }
+            } finally {
+                main {
+                    ownedStepIds.forEach(AlarmAck::forget)
+                    ownedNotifications.forEach { Notifier.cancel(app, it) }
+                }
+            }
+        }
+    }
+
+    private fun awaitTimerDialog(stepTitle: String) {
+        awaitCondition("timer dialog for $stepTitle") {
+            val root = instrumentation.uiAutomation.rootInActiveWindow ?: return@awaitCondition false
+            if (root.packageName?.toString() != app.packageName) return@awaitCondition false
+            fun has(label: String) = root.findAccessibilityNodeInfosByText(label)
+                .any { it.text?.toString() == label }
+            (has("Timer done") || has("到点了")) && has(stepTitle)
+        }
+    }
+
+    private fun activeWindowHasText(label: String): Boolean {
+        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return false
+        return root.findAccessibilityNodeInfosByText(label).any { it.text?.toString() == label }
+    }
+
+    private fun awaitCondition(label: String, ready: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 10_000L
+        do {
+            if (ready()) return
+            SystemClock.sleep(25)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        fail("Timed out waiting for $label")
+    }
+
     private fun main(action: () -> Unit) {
         instrumentation.runOnMainSync { action() }
     }
@@ -167,15 +297,22 @@ class AlarmServiceDeviceTest {
             occurrence to accepted, deliveries.poll(10, TimeUnit.SECONDS))
     }
 
-    private fun awaitNotification(title: String?): Notification? {
+    private fun awaitNotification(
+        title: String?,
+        notificationId: Int = Notifier.ID_ALARM,
+        expectedText: String? = null,
+    ): Notification? {
         val manager = app.getSystemService(NotificationManager::class.java)
         val deadline = SystemClock.elapsedRealtime() + 5_000
         do {
             val notification = manager.activeNotifications
-                .firstOrNull { it.id == Notifier.ID_ALARM }?.notification
+                .firstOrNull { it.id == notificationId }?.notification
             if (title == null && notification == null) return null
             if (title != null && notification?.extras
-                    ?.getCharSequence(Notification.EXTRA_TITLE)?.toString() == title) {
+                    ?.getCharSequence(Notification.EXTRA_TITLE)?.toString() == title &&
+                (expectedText == null || notification?.extras
+                    ?.getCharSequence(Notification.EXTRA_TEXT)?.toString() == expectedText)
+            ) {
                 return notification
             }
             SystemClock.sleep(25)
