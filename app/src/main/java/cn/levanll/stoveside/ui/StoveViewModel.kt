@@ -14,6 +14,7 @@ import cn.levanll.stoveside.domain.TimeText
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.service.AlarmAck
 import cn.levanll.stoveside.service.AlarmService
+import cn.levanll.stoveside.service.AlarmOccurrence
 import cn.levanll.stoveside.service.TimerService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -100,7 +101,7 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     // 用户下拉通知确认完回到 App 还会被同一个到点再问一次。
 
     /** 试听不关联步骤，用一个独立开关驱动同一个弹窗 */
-    private var previewing = false
+    private var preview: AlarmOccurrence? = null
 
     private fun hasRunning(): Boolean = lastSnapshot.any { it.runningCount > 0 }
 
@@ -123,11 +124,12 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         )
         lastSnapshot = views
         _cooks.value = views
-        deriveAlarmPrompt(views)
+        withContext(Dispatchers.Main.immediate) { deriveAlarmPrompt(views) }
     }
 
     private fun deriveAlarmPrompt(views: List<CookView>) {
-        if (previewing) {
+        if (preview?.let { AlarmService.tracksPreview(it) } == false) preview = null
+        if (preview != null) {
             _alarmPrompt.value = AlarmPrompt(
                 title = I18n.t("试听：到点了", "Test: timer done"),
                 subtitle = I18n.t("这是一次试听，点「知道了」停止", "This is a test alarm; tap \"Got it\" to stop"),
@@ -162,8 +164,10 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         val prompt = _alarmPrompt.value ?: return
         val step = prompt.step
         if (step != null) step.dueAt?.let { AlarmAck.mark(step.id, it) }
-        previewing = false
-        AlarmService.stop(getApplication())
+        val occurrence = if (step == null) preview
+        else step?.dueAt?.let { AlarmOccurrence.from(step.id, it) }
+        preview = null
+        AlarmService.stopMatching(occurrence)
         _alarmPrompt.value = null
         // 同一轮里若还有别的到点步骤，立刻重算，让下一条接上
         viewModelScope.launch { refresh() }
@@ -171,12 +175,18 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 试听：走和真实到点同一条弹窗链路，只是没有步骤可写 */
     fun tryAlarm() {
+        AlarmService.stopMatching(preview)
+        // Negative step ID is reserved for previews; give each one its own identity.
+        val occurrence = AlarmOccurrence.from(-1L, android.os.SystemClock.elapsedRealtimeNanos())
+            ?: return
         AlarmService.start(
             getApplication(),
             I18n.t("试听：到点了", "Test: timer done"),
             I18n.t("这是一次试听，点「知道了」停止", "This is a test alarm; tap \"Got it\" to stop"),
+            stepId = occurrence.stepId,
+            dueAt = occurrence.dueAt,
         )
-        previewing = true
+        preview = occurrence.takeIf { AlarmService.tracksPreview(it) }
         viewModelScope.launch { refresh() }
     }
 
@@ -237,9 +247,12 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     fun startCook(recipe: Recipe) = launchAction { repo.startCook(recipe) }
 
     fun deleteCook(cook: Cook) = launchAction {
+        val steps = repo.cookStepsOf(cook.id)
         repo.deleteCook(cook.id)
-        // 删掉实例等于结束这锅，铃声不该继续响
-        AlarmService.stop(getApplication())
+        // Only stop an alarm that belongs to this cook.
+        for (step in steps) {
+            step.dueAt?.let { AlarmService.stopMatching(AlarmOccurrence.from(step.id, it)) }
+        }
     }
 
     /** 勾选完成：当前步 done，并自动点亮下一步 */
@@ -248,7 +261,8 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         val list = repo.cookStepsOf(cookId).toMutableList()
         val idx = list.indexOfFirst { it.id == step.id }
         if (idx < 0) return@launchAction
-        list[idx] = list[idx].copy(status = "done", finishedAt = now)
+        val completed = list[idx]
+        list[idx] = completed.copy(status = "done", finishedAt = now)
         list.getOrNull(idx + 1)?.let { next ->
             if (next.status == "pending") list[idx + 1] = activate(next, now)
         }
@@ -260,7 +274,7 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         }
         // 用户已经把这步处理完了，铃声没有继续响的理由。
         // 不在这里停的话，只能靠点「+1 分钟」或点通知才停得掉。
-        AlarmService.stop(getApplication())
+        completed.dueAt?.let { AlarmService.stopMatching(AlarmOccurrence.from(completed.id, it)) }
     }
 
     fun startStep(step: CookStep) = launchAction {
@@ -280,7 +294,7 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
             )
         )
         // 暂停也是「我已经知道了」，同样要停铃
-        AlarmService.stop(getApplication())
+        step.dueAt?.let { AlarmService.stopMatching(AlarmOccurrence.from(step.id, it)) }
     }
 
     /**
@@ -303,10 +317,13 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
             step.copy(dueAt = newDue, durationSec = step.durationSec + 60)
         )
         // 用户跑到这一步点「+1 分钟」，等于已经知道到点了，铃声不该继续在耳边叫
-        AlarmService.stop(getApplication())
+        AlarmService.stopMatching(AlarmOccurrence.from(step.id, due))
         // 延期后旧的一轮到点作废：放开记忆，下次再归零才会重新弹窗
         AlarmAck.forget(step.id)
-        _alarmPrompt.value = null
+        val promptedStep = _alarmPrompt.value?.step
+        if (promptedStep != null && promptedStep.id == step.id && promptedStep.dueAt == due) {
+            _alarmPrompt.value = null
+        }
     }
 
     fun updateNote(step: CookStep, note: String) = launchAction {
