@@ -15,6 +15,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationManagerCompat
+import cn.levanll.stoveside.BuildConfig
 import cn.levanll.stoveside.i18n.I18n
 import java.util.UUID
 
@@ -57,9 +58,9 @@ class AlarmService : Service() {
         if (occurrence == null || !delivery.deliver(occurrence, token)) {
             // Ignore canceled, superseded and process-restart commands.
             // An older start ID cannot stop a newer request already pending at Android.
-            if (ringing) return START_STICKY
-            stopSelfResult(startId)
-            return START_NOT_STICKY
+            if (!ringing) stopSelfResult(startId)
+            if (BuildConfig.DEBUG) qaDeliveryObserver?.invoke(occurrence, false)
+            return if (ringing) START_STICKY else START_NOT_STICKY
         }
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: I18n.t("到点了", "Timer done")
         val text = intent?.getStringExtra(EXTRA_TEXT) ?: ""
@@ -71,6 +72,7 @@ class AlarmService : Service() {
         if (ringing) {
             NotificationManagerCompat.from(this)
                 .notify(Notifier.ID_ALARM, buildNotification(title, text))
+            if (BuildConfig.DEBUG) qaDeliveryObserver?.invoke(occurrence, true)
             return START_STICKY
         }
 
@@ -80,6 +82,7 @@ class AlarmService : Service() {
         acquireWakeLock()
         startRinging()
         ringing = true
+        if (BuildConfig.DEBUG) qaDeliveryObserver?.invoke(occurrence, true)
         return START_STICKY
     }
 
@@ -177,6 +180,14 @@ class AlarmService : Service() {
         private val main = Handler(Looper.getMainLooper())
         private val delivery = AlarmDelivery()
         private var instance: AlarmService? = null
+
+        // Local instrumentation only: observes after the real platform callback has
+        // applied its decision. Cannot trigger a delivery or mutate alarm state.
+        internal var qaDeliveryObserver: ((AlarmOccurrence?, Boolean) -> Unit)? = null
+            set(observer) {
+                check(BuildConfig.DEBUG && Looper.myLooper() == Looper.getMainLooper())
+                field = observer
+            }
 
         private fun onMain(block: () -> Unit) {
             if (Looper.myLooper() == Looper.getMainLooper()) block()
