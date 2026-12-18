@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -98,11 +99,13 @@ object Notifier {
     }
 
     /** 「知道了」：唯一能真正停止响铃的入口，因此必须始终可见。 */
-    private fun dismissIntent(ctx: Context, stepId: Long, dueAt: Long): PendingIntent {
+    private fun dismissIntent(ctx: Context, occurrence: AlarmOccurrence): PendingIntent {
         val intent = Intent(ctx, AlarmDismissReceiver::class.java)
             .setAction(ACTION_DISMISS_ALARM)
-            .putExtra(AlarmService.EXTRA_STEP_ID, stepId)
-            .putExtra(AlarmService.EXTRA_DUE_AT, dueAt)
+            // PendingIntent identity ignores extras; include the full occurrence in filter data.
+            .setData(Uri.parse("stoveside://dismiss/${occurrence.notificationKey}"))
+            .putExtra(AlarmService.EXTRA_STEP_ID, occurrence.stepId)
+            .putExtra(AlarmService.EXTRA_DUE_AT, occurrence.dueAt)
         return PendingIntent.getBroadcast(
             ctx, 100, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -151,11 +154,12 @@ object Notifier {
             .setContentIntent(contentIntent(ctx))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .addAction(0, I18n.t("知道了", "Got it"), dismissIntent(ctx, stepId, dueAt))
-            // Android 13 起前台服务通知可被划走，14 起 setOngoing 也不再阻止。
-            // 划走后「知道了」按钮跟着消失，若不停铃用户就再也没有入口，
-            // 所以把「划走」等同于「知道了」。
-            .setDeleteIntent(dismissIntent(ctx, stepId, dueAt))
+        AlarmOccurrence.from(stepId, dueAt)?.let { occurrence ->
+            val dismiss = dismissIntent(ctx, occurrence)
+            // A swipe acknowledges the same occurrence as the action button.
+            builder.addAction(0, I18n.t("知道了", "Got it"), dismiss)
+                .setDeleteIntent(dismiss)
+        }
         if (!isLoudChannel(channel)) {
             builder.setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
         }
