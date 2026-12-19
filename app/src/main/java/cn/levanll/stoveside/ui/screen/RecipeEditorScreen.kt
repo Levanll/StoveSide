@@ -39,6 +39,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -109,7 +112,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { pasteSession = RecipePasteSession() }) {
+                    OutlinedButton(onClick = { pasteSession = RecipePasteSession() }, modifier = Modifier.testTag("qa_recipe_open_paste")) {
                         Text(I18n.t("粘贴菜谱自动拆分", "Paste & auto-split"))
                     }
                     OutlinedButton(onClick = {
@@ -184,6 +187,10 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
     }
 }
 
+internal object PastePreviewQaOwner {
+    var view: android.view.View? = null
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PasteSheet(
@@ -193,10 +200,17 @@ private fun PasteSheet(
     onPreview: () -> Unit,
     onUse: () -> Unit,
 ) {
+    val qaOwner = LocalView.current
+    DisposableEffect(qaOwner) {
+        PastePreviewQaOwner.view = qaOwner
+        onDispose {
+            if (PastePreviewQaOwner.view === qaOwner) PastePreviewQaOwner.view = null
+        }
+    }
     // One scroll container lets the user reach the preview even when the
     // input or a compact sheet leaves no room for a nested list.
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("qa_recipe_paste_scroll"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
     ) {
         item {
@@ -212,7 +226,7 @@ private fun PasteSheet(
                 onValueChange = onPasteChange,
                 placeholder = { Text(I18n.t("把菜谱原文粘进来", "Paste the recipe text")) },
                 modifier = Modifier.padding(top = 8.dp).fillMaxWidth()
-                    .heightIn(min = 160.dp, max = 260.dp),
+                    .heightIn(min = 160.dp, max = 260.dp).testTag("qa_recipe_paste_input"),
             )
         }
         item {
@@ -220,11 +234,11 @@ private fun PasteSheet(
                 modifier = Modifier.padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(onClick = onPreview, enabled = paste.isNotBlank()) {
+                Button(onClick = onPreview, enabled = paste.isNotBlank(), modifier = Modifier.testTag("qa_recipe_preview_button")) {
                     Text(I18n.t("解析预览", "Preview"))
                 }
                 if (preview != null) {
-                    Button(onClick = onUse) {
+                    Button(onClick = onUse, modifier = Modifier.testTag("qa_recipe_paste_use")) {
                         Text(I18n.t("采用 ${preview.steps.size} 步", "Use ${preview.steps.size} steps"))
                     }
                 }
