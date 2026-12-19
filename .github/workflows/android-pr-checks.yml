@@ -41,3 +41,6 @@ jobs:
 
       - name: Compile debug Kotlin and run available unit tests
         run: gradle --no-daemon --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest
+
+      - name: Compile and assemble debug instrumentation test APK
+        run: gradle --no-daemon --stacktrace :app:compileDebugAndroidTestKotlin :app:assembleDebugAndroidTest
