@@ -1,5 +1,6 @@
 package cn.levanll.stoveside.ui.screen
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -66,6 +67,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
     var note by remember { mutableStateOf("") }
     var pasteSession by remember { mutableStateOf<RecipePasteSession?>(null) }
     var appliedPasteGeneration by remember { mutableStateOf(0L) }
+    BackHandler(enabled = pasteSession == null, onBack = onClose)
 
     Scaffold(
         topBar = {
