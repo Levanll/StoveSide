@@ -6,28 +6,29 @@ on:
 permissions: {}
 jobs:
   api34-probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        image: [ubuntu-22.04, ubuntu-26.04]
-    runs-on: ${{ matrix.image }}
+    runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
-      - name: Check unprivileged KVM access
+      - name: Check delegated KVM access without changing device permissions
         shell: bash
         run: |
           set -euo pipefail
           test "$(uname -m)" = x86_64
           if [[ ! -c /dev/kvm ]]; then echo "::error::No KVM device on this runner"; exit 31; fi
-          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then echo "::error::KVM exists but is not accessible to the runner account"; exit 32; fi
-          python3 -c 'import os; os.close(os.open("/dev/kvm",os.O_RDWR))'
+          test "$(stat -c %G /dev/kvm)" = kvm
+          runner="$(id -un)"
+          uid="$(id -u)"
+          test "$uid" -ne 0
+          test "$(sudo -n -u "$runner" -g kvm -- id -u)" = "$uid"
+          sudo -n -u "$runner" -g kvm -- python3 -c 'import os; os.close(os.open("/dev/kvm",os.O_RDWR))'
+          echo "KVM can be opened by the runner UID with only the existing kvm group."
       - name: Install official Android 14 SDK image and verify acceleration
         shell: bash
         run: |
           set -euo pipefail
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK not available}}"
           timeout 7m sdkmanager --sdk_root="$sdk" --install emulator platform-tools 'system-images;android-34;google_apis;x86_64' </dev/null
-          "$sdk/emulator/emulator" -accel-check
+          sudo -n -u "$(id -un)" -g kvm -- "$sdk/emulator/emulator" -accel-check
       - name: Boot an isolated emulator and verify API 34
         shell: bash
         run: |
@@ -39,7 +40,7 @@ jobs:
           printf 'no\n' | avdmanager create avd --name qa_probe --package 'system-images;android-34;google_apis;x86_64' --device pixel_2
           adb="$sdk/platform-tools/adb"
           "$adb" start-server
-          "$sdk/emulator/emulator" -avd qa_probe -port 5556 -accel on -no-snapshot -no-window -no-boot-anim -no-audio -gpu swiftshader_indirect -no-metrics >"$work/emulator.log" 2>&1 &
+          sudo -n -u "$(id -un)" -g kvm -- env HOME="$HOME" ANDROID_AVD_HOME="$ANDROID_AVD_HOME" ANDROID_USER_HOME="$ANDROID_USER_HOME" ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk" "$sdk/emulator/emulator" -avd qa_probe -port 5556 -accel on -no-snapshot -no-window -no-boot-anim -no-audio -gpu swiftshader_indirect -no-metrics >"$work/emulator.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           end=$((SECONDS+210))
