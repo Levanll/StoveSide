@@ -39,6 +39,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import android.view.View
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -58,9 +62,18 @@ import cn.levanll.stoveside.data.entity.Step
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
 
+internal object QaPasteReplacementOwner {
+    var vm: StoveViewModel? = null
+    var sheetView: View? = null
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
+    DisposableEffect(vm) {
+        QaPasteReplacementOwner.vm = vm
+        onDispose { QaPasteReplacementOwner.vm = null }
+    }
     val draft by vm.draft.collectAsState()
     var name by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
@@ -88,7 +101,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
         },
     ) { pad ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(pad).imePadding(),
+            Modifier.fillMaxSize().padding(pad).imePadding().testTag("qa_paste_replace_editor"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -199,10 +212,15 @@ private fun PasteSheet(
     onPreview: () -> Unit,
     onUse: () -> Unit,
 ) {
+    val sheetView = LocalView.current
+    DisposableEffect(sheetView) {
+        QaPasteReplacementOwner.sheetView = sheetView
+        onDispose { QaPasteReplacementOwner.sheetView = null }
+    }
     // One scroll container lets the user reach the preview even when the
     // input or a compact sheet leaves no room for a nested list.
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("qa_paste_replace_sheet"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
     ) {
         item {
@@ -217,7 +235,7 @@ private fun PasteSheet(
                 value = paste,
                 onValueChange = onPasteChange,
                 placeholder = { Text(I18n.t("把菜谱原文粘进来", "Paste the recipe text")) },
-                modifier = Modifier.padding(top = 8.dp).fillMaxWidth()
+                modifier = Modifier.padding(top = 8.dp).fillMaxWidth().testTag("qa_paste_replace_input")
                     .heightIn(min = 160.dp, max = 260.dp),
             )
         }
@@ -304,7 +322,7 @@ private fun StepEditorCard(
                 },
                 label = { Text(I18n.t("这一步做什么", "What to do")) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus().testTag("qa_replace_title"),
             )
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -319,7 +337,7 @@ private fun StepEditorCard(
                     },
                     label = { Text(I18n.t("分钟（留空=不计时）", "Minutes (blank = none)")) },
                     singleLine = true,
-                    modifier = Modifier.width(180.dp).scrollIntoViewOnFocus(),
+                    modifier = Modifier.width(180.dp).scrollIntoViewOnFocus().testTag("qa_replace_minutes"),
                 )
                 Spacer(Modifier.width(8.dp))
                 OutlinedTextField(
@@ -330,7 +348,7 @@ private fun StepEditorCard(
                     },
                     label = { Text(I18n.t("备注", "Note")) },
                     singleLine = true,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).testTag("qa_replace_note"),
                 )
             }
         }
