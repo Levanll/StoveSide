@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$QA_SOURCE_SHA"
           test "$(git rev-parse 'HEAD^{tree}')" = "b5e2d22c8aa3300c4c8d390cf1accf47673a7776"
-          test "$(git rev-parse HEAD^)" = "92029fd14dfc79fbd3dc76aeda82bfd309527d0e"
+          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = "92029fd14dfc79fbd3dc76aeda82bfd309527d0e"
           test "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/RecipePastePreviewDeviceTest.kt)" = "59f4084ab78b8a2b5e4e43ee466b07fb0f6124bf"
           timeout 12m gradle --no-daemon --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest
           test -s app/build/outputs/apk/debug/app-debug.apk
