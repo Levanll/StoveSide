@@ -231,7 +231,7 @@ private fun PasteSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp)) {
-                items(p.steps.take(12).size) { i ->
+                items(p.steps.size) { i ->
                     val s = p.steps[i]
                     Text(
                         "${i + 1}. ${s.title}  ·  ${s.durationSec}s  ${s.note}",
