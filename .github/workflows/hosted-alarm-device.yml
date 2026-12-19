@@ -40,7 +40,8 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$QA_SOURCE_SHA"
           test "$(git hash-object app/src/main/java/cn/levanll/stoveside/service/AlarmService.kt)" = "33b6d25f36eb625fbb60cb4050d5d7d39586ce2e"
-          test "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/service/AlarmServiceDeviceTest.kt)" = "6d7b6c47f925541a4c8eb2cf28421baa5b27c902"
+          test "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/service/AlarmServiceDeviceTest.kt)" = "04eabac4f9a7584070a10a7adce1984cb644341e"
+          test "$(git hash-object app/build.gradle.kts)" = "f9306cdf5a29f4361a62007d804e8394f42d7f0d"
           test "$(git hash-object app/src/main/java/cn/levanll/stoveside/MainActivity.kt)" = "07fd36384dbe4b6dd0df0848aad5a1d59037cefb"
           timeout 12m gradle --no-daemon --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest
           test -s app/build/outputs/apk/debug/app-debug.apk
@@ -151,6 +152,10 @@ jobs:
             # Each fixture requires idle app data and services. Clear ONLY this runner's debug APKs.
             device 15s shell pm clear "$package" | tr -d '\r' | grep -Fxq Success
             device 15s shell pm clear "$test_package" | tr -d '\r' | grep -Fxq Success
+            if [[ "$method" == realNotificationAckDoesNotRepeatOnFreshActivityInSameProcess ]]; then
+              device 30s shell input keyevent KEYCODE_WAKEUP
+              device 30s shell wm dismiss-keyguard
+            fi
             result="$scratch/$method.out"
             echo "Running $method"
             device 75s shell am instrument -w -r -e class "$class#$method" \

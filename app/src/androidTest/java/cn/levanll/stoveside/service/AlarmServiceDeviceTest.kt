@@ -1,14 +1,22 @@
 package cn.levanll.stoveside.service
 
 import android.Manifest
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.ActivityManager
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
-import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -27,7 +35,9 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 
 /**
@@ -36,6 +46,17 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class AlarmServiceDeviceTest {
+    private val compose = createEmptyComposeRule()
+
+    @get:Rule
+    val dialogTestRule = TestRule { base, description ->
+        if (description.methodName == "realNotificationAckDoesNotRepeatOnFreshActivityInSameProcess") {
+            compose.apply(base, description)
+        } else {
+            base
+        }
+    }
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
     private val deliveries = LinkedBlockingQueue<Pair<AlarmOccurrence?, Boolean>>()
@@ -176,7 +197,7 @@ class AlarmServiceDeviceTest {
     }
 
     @Test
-    fun realNotificationAckDoesNotRepeatOnFreshActivityInSameProcess() = withInteractiveWindows {
+    fun realNotificationAckDoesNotRepeatOnFreshActivityInSameProcess() {
         val repo = (app.applicationContext as StoveApp).repository
         val unique = UUID.randomUUID().toString()
         val recipeName = "QA re-entry $unique"
@@ -236,8 +257,8 @@ class AlarmServiceDeviceTest {
             // A fresh activity/ViewModel in the same app process; not sticky restart or process death.
             scenario = ActivityScenario.launch(MainActivity::class.java)
             awaitTimerDialog(titleB, ownedNotifications[1])
-            assertFalse("A must not appear in any app-owned timer dialog after its acknowledgment",
-                timerDialogRoots().any { it.hasExactVisibleText(titleA) })
+            compose.onNode(hasText(titleA) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+                .assertDoesNotExist()
             val storedA = runBlocking { withTimeout(5_000) { repo.cookStepsOf(cookId).single { it.id == a.id } } }
             assertEquals("running", storedA.status)
             assertEquals(dueA, requireNotNull(storedA.dueAt))
@@ -257,59 +278,45 @@ class AlarmServiceDeviceTest {
         }
     }
 
-    private fun withInteractiveWindows(block: () -> Unit) {
-        val automation = instrumentation.uiAutomation
-        val serviceInfo = automation.serviceInfo
-        val originalFlags = serviceInfo.flags
-        serviceInfo.flags = originalFlags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-        automation.serviceInfo = serviceInfo
-        try {
-            block()
-        } finally {
-            serviceInfo.flags = originalFlags
-            automation.serviceInfo = serviceInfo
-        }
-    }
+    private val timerHeader = hasText("Timer done") or hasText("到点了")
+    private val timerConfirm = hasText("Got it") or hasText("知道了")
+    private val timerExtend = hasText("+1 min") or hasText("+1 分钟")
+    private val timerDialog = isDialog() and hasAnyDescendant(timerHeader) and
+        hasAnyDescendant(timerConfirm) and hasAnyDescendant(timerExtend)
 
-    private fun appWindowRoots(): List<AccessibilityNodeInfo> {
-        val automation = instrumentation.uiAutomation
-        return (automation.windows.mapNotNull { it.root } + listOfNotNull(automation.rootInActiveWindow))
-            .filter { it.packageName?.toString() == app.packageName }
-            .distinctBy { it.windowId }
-    }
-
-    private fun AccessibilityNodeInfo.hasExactVisibleText(label: String): Boolean =
-        findAccessibilityNodeInfosByText(label).any { it.isVisibleToUser && it.text?.toString() == label }
-
-    private fun timerDialogRoots(roots: List<AccessibilityNodeInfo> = appWindowRoots()): List<AccessibilityNodeInfo> =
-        roots.filter {
-            (it.hasExactVisibleText("Timer done") || it.hasExactVisibleText("到点了")) &&
-                (it.hasExactVisibleText("Got it") || it.hasExactVisibleText("知道了")) &&
-                (it.hasExactVisibleText("+1 min") || it.hasExactVisibleText("+1 分钟"))
-        }
+    private fun composeCount(matcher: SemanticsMatcher): Int =
+        compose.onAllNodes(matcher, useUnmergedTree = true)
+            .fetchSemanticsNodes(atLeastOneRootRequired = false).size
 
     private fun awaitTimerDialog(stepTitle: String, expectedNotificationId: Int) {
-        val deadline = SystemClock.elapsedRealtime() + 10_000L
-        do {
-            if (timerDialogRoots().any { it.hasExactVisibleText(stepTitle) }) return
-            SystemClock.sleep(25)
-        } while (SystemClock.elapsedRealtime() < deadline)
-        val roots = appWindowRoots()
-        val dialogs = timerDialogRoots(roots)
-        val manager = app.getSystemService(NotificationManager::class.java)
-        val active = manager.activeNotifications
-        val observed = active.firstOrNull { it.id == expectedNotificationId }?.notification
-        val matches = observed?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() == stepTitle
-        val activeRoot = instrumentation.uiAutomation.rootInActiveWindow
-        fail(
-            "Timed out waiting for timer dialog for $stepTitle; " +
-                "activeWindowIsApp=${activeRoot?.packageName?.toString() == app.packageName}, " +
-                "appWindows=${roots.size}, timerDialogs=${dialogs.size}, " +
-                "stepInAppWindow=${roots.any { it.hasExactVisibleText(stepTitle) }}, " +
-                "timerServiceNotification=${active.any { it.id == TimerService.NOTIFICATION_ID }}, " +
-                "expectedDueNotification=${observed != null}, dueTextMatches=$matches, " +
-                foregroundFixtureState(stepTitle),
-        )
+        val power = app.getSystemService(PowerManager::class.java)
+        val keyguard = app.getSystemService(KeyguardManager::class.java)
+        val insideTimer = hasAnyAncestor(timerDialog)
+        val exactStep = hasText(stepTitle) and insideTimer
+        try {
+            compose.waitUntil(timeoutMillis = 10_000L) { composeCount(exactStep) == 1 }
+        } catch (_: ComposeTimeoutException) {
+            val manager = app.getSystemService(NotificationManager::class.java)
+            val active = manager.activeNotifications
+            val observed = active.firstOrNull { it.id == expectedNotificationId }?.notification
+            val matches = observed?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() == stepTitle
+            fail(
+                "Timed out waiting for Compose timer dialog for $stepTitle; " +
+                    "composeDialogs=${composeCount(isDialog())}, timerDialogs=${composeCount(timerDialog)}, " +
+                    "stepNodes=${composeCount(hasText(stepTitle))}, " +
+                    "screenInteractive=${power.isInteractive}, keyguardLocked=${keyguard.isKeyguardLocked}, " +
+                    "timerServiceNotification=${active.any { it.id == TimerService.NOTIFICATION_ID }}, " +
+                    "expectedDueNotification=${observed != null}, dueTextMatches=$matches, " +
+                    foregroundFixtureState(stepTitle),
+            )
+        }
+        compose.onNode(timerDialog, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNode(timerHeader and insideTimer, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNode(timerConfirm and insideTimer, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNode(timerExtend and insideTimer, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNode(exactStep, useUnmergedTree = true).assertIsDisplayed()
+        assertTrue("The disposable emulator display must be interactive for a visible dialog", power.isInteractive)
+        assertFalse("The disposable emulator must be unlocked for a visible dialog", keyguard.isKeyguardLocked)
     }
 
     private fun foregroundFixtureState(stepTitle: String): String {
