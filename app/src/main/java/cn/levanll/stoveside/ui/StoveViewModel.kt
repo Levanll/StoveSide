@@ -20,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -202,6 +203,13 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun replaceDraft(list: List<Step>) { _draft.value = list }
+
+    internal fun updateDraftStep(index: Int, transform: (Step) -> Step) {
+        _draft.update { current ->
+            if (index !in current.indices) current
+            else current.toMutableList().apply { this[index] = transform(this[index]) }
+        }
+    }
 
     fun clearDraft() {
         _draft.value = emptyList()
