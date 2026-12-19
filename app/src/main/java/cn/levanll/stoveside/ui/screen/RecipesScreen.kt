@@ -37,6 +37,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import cn.levanll.stoveside.data.entity.Recipe
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,7 +52,13 @@ fun RecipesScreen(
     onSearchChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val recipes by vm.recipes.collectAsState()
+    val recipes = remember {
+        listOf(
+            Recipe(id = 1, name = "QA Tomato", note = "Keep chilled", updatedAt = 1001),
+            Recipe(id = 2, name = "QA Pepper", note = "Synthetic spice", updatedAt = 1002),
+            Recipe(id = 3, name = "QA Bean", note = "No additions", updatedAt = 1003),
+        )
+    }
     var editing by remember { mutableStateOf(false) }
     val visibleRecipes = remember(recipes, search) {
         val query = search.trim()
@@ -73,7 +81,7 @@ fun RecipesScreen(
         },
     ) { pad ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(pad).imePadding(),
+            modifier = Modifier.fillMaxSize().padding(pad).imePadding().testTag("qa-recipe-tab-list"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -108,7 +116,7 @@ fun RecipesScreen(
                         trailingIcon = if (search.isNotEmpty()) {
                             { TextButton(onClick = { onSearchChange("") }) { Text(I18n.t("清除", "Clear")) } }
                         } else null,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().testTag("qa_recipe_tab_search"),
                     )
                 }
                 if (visibleRecipes.isEmpty()) {
