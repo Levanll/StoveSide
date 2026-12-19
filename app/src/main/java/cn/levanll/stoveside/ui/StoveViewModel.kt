@@ -202,6 +202,13 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
 
     fun replaceDraft(list: List<Step>) { _draft.value = list }
 
+    /** Edit a single field against the current draft, not a prior UI snapshot. */
+    fun editDraftStep(index: Int, edit: (Step) -> Step) {
+        val current = _draft.value
+        if (index !in current.indices) return
+        _draft.value = current.toMutableList().also { it[index] = edit(current[index]) }
+    }
+
     fun clearDraft() {
         _draft.value = emptyList()
     }
