@@ -432,6 +432,11 @@ private fun ReleaseNotes(tag: String, notes: String) {
     )
 }
 
+@Composable
+internal fun QaReleaseNotes(tag: String, notes: String) {
+    if (notes.isNotBlank()) ReleaseNotes(tag, notes)
+}
+
 private fun offerFor(release: UpdateChecker.Release): UpdateOffer =
     selectUpdateOffer(UpdateChecker.hasUpdate(release), release.apkUrl)
 
