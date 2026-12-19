@@ -395,7 +395,15 @@ class AlarmServiceDeviceTest {
             }
             SystemClock.sleep(25)
         } while (SystemClock.elapsedRealtime() < deadline)
-        fail("Timed out waiting for alarm notification title: ${title ?: "<absent>"}")
+        val active = manager.activeNotifications.firstOrNull { it.id == notificationId }?.notification
+        val observedTitle = active?.extras?.getCharSequence(Notification.EXTRA_TITLE)
+        @Suppress("DEPRECATION") // Own app's service only; fresh test emulator.
+        val alarmService = app.getSystemService(ActivityManager::class.java)
+            .getRunningServices(Int.MAX_VALUE)
+            .firstOrNull { it.service.className == AlarmService::class.java.name }
+        fail("Timed out waiting for alarm notification title: ${title ?: "<absent>"}; " +
+            "last title=${observedTitle ?: "<absent>"}; service present=${alarmService != null}; " +
+            "foreground=${alarmService?.foreground}; enabled=${manager.areNotificationsEnabled()}")
         return null
     }
 

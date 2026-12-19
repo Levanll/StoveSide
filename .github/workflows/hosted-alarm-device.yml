@@ -39,9 +39,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$QA_SOURCE_SHA"
-          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = "220bb0c6fda03af8dd568a6cecbe85a45d8d3206"
+          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = "dfce5da8a02b06b8c9a1b0fea342ddd79793848a"
           test "$(git hash-object app/src/main/java/cn/levanll/stoveside/service/AlarmService.kt)" = "33b6d25f36eb625fbb60cb4050d5d7d39586ce2e"
-          test "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/service/AlarmServiceDeviceTest.kt)" = "04eabac4f9a7584070a10a7adce1984cb644341e"
+          test "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/service/AlarmServiceDeviceTest.kt)" = "985544421401e0220b6546b5d747c5b2da70bf4b"
           test "$(git hash-object app/build.gradle.kts)" = "f9306cdf5a29f4361a62007d804e8394f42d7f0d"
           test "$(git hash-object app/src/main/java/cn/levanll/stoveside/MainActivity.kt)" = "07fd36384dbe4b6dd0df0848aad5a1d59037cefb"
           timeout 12m gradle --no-daemon --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest
@@ -149,7 +149,11 @@ jobs:
             platformStartWithMissingOccurrenceAndTokenDoesNotPostAnAlarm
             realNotificationAckDoesNotRepeatOnFreshActivityInSameProcess
           )
+          # Recheck the previously inconsistent A/B dismissal twice with freshly cleared QA data.
+          cases+=(dismissingActiveAWhileBIsQueuedDoesNotStopB dismissingActiveAWhileBIsQueuedDoesNotStopB)
+          iteration=0
           for method in "${cases[@]}"; do
+            iteration=$((iteration + 1))
             # Each fixture requires idle app data and services. Clear ONLY this runner's debug APKs.
             device 15s shell pm clear "$package" | tr -d '\r' | grep -Fxq Success
             device 15s shell pm clear "$test_package" | tr -d '\r' | grep -Fxq Success
@@ -158,7 +162,7 @@ jobs:
               device 30s shell wm dismiss-keyguard
             fi
             result="$scratch/$method.out"
-            echo "Running $method"
+            echo "Running $method (iteration $iteration)"
             device 75s shell am instrument -w -r -e class "$class#$method" \
               -e stoveQaDisposable true "$runner" | tr -d '\r' | tee "$result"
             # adb can return zero on an assertion failure or a missing/ignored test.
@@ -177,4 +181,6 @@ jobs:
             grep -Fxq 'OK (1 test)' "$result"
             echo "ALARM_CASE_PASSED=$method"
           done
+          test "$iteration" -eq 8
           echo ALARM_DEVICE_CASES_PASSED=6
+          echo ALARM_DEVICE_ITERATIONS_PASSED=8
