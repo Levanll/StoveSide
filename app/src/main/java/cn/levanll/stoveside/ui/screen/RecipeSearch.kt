@@ -1,5 +1,10 @@
 package cn.levanll.stoveside.ui.screen
 
-internal fun recipeMatchesSearch(name: String, note: String, trimmedQuery: String): Boolean =
-    trimmedQuery.isEmpty() || name.contains(trimmedQuery, ignoreCase = true) ||
-        note.contains(trimmedQuery, ignoreCase = true)
+import java.text.Normalizer
+
+internal fun recipeMatchesSearch(name: String, note: String, trimmedQuery: String): Boolean {
+    if (trimmedQuery.isEmpty()) return true
+    val query = Normalizer.normalize(trimmedQuery, Normalizer.Form.NFC)
+    return Normalizer.normalize(name, Normalizer.Form.NFC).contains(query, ignoreCase = true) ||
+        Normalizer.normalize(note, Normalizer.Form.NFC).contains(query, ignoreCase = true)
+}

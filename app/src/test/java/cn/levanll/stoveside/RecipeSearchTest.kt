@@ -24,4 +24,19 @@ class RecipeSearchTest {
         assertTrue(recipeMatchesSearch("酸辣汤", "不放香菜", "香菜"))
         assertFalse(recipeMatchesSearch("酸辣汤", "不放香菜", ".*"))
     }
+
+    @Test
+    fun matchesCanonicalFormsInNamesAndNotes() {
+        assertTrue(recipeMatchesSearch("Caf\u00e9", "", "CAFE\u0301"))
+        assertTrue(recipeMatchesSearch("", "Keep cafe\u0301 chilled", "CAF\u00c9"))
+        assertTrue(recipeMatchesSearch("\uac00", "", "\u1100\u1161"))
+    }
+
+    @Test
+    fun preservesAccentsWidthAndLiteralMatches() {
+        assertFalse(recipeMatchesSearch("Caf\u00e9", "", "cafe"))
+        assertFalse(recipeMatchesSearch("", "\uff21BC \u2460", "abc"))
+        assertFalse(recipeMatchesSearch("", "\uff21BC \u2460", "1"))
+        assertTrue(recipeMatchesSearch("", "spice 100%", "%"))
+    }
 }
