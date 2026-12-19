@@ -77,8 +77,13 @@ object RecipeParser {
             val baseValue = parseNumber(base) ?: 0.0
             return build(body, m.range.first, m.range.last + 1, (baseValue * 3600 + 1800).toInt())
         }
-        val m = timePattern.find(body) ?: return ParsedStep(body.take(60), 0, "")
+        val m = timePattern.find(body) ?: return untimedStep(body)
         return build(body, m.range.first, m.range.last + 1, toSeconds(m.groupValues[1], m.groupValues[2]))
+    }
+
+    private fun untimedStep(body: String): ParsedStep {
+        val titleEnd = body.offsetByCodePoints(0, minOf(60, body.codePointCount(0, body.length)))
+        return ParsedStep(body.substring(0, titleEnd), 0, body.substring(titleEnd))
     }
 
     private fun build(body: String, start: Int, end: Int, seconds: Int): ParsedStep {
