@@ -307,8 +307,37 @@ class AlarmServiceDeviceTest {
                 "appWindows=${roots.size}, timerDialogs=${dialogs.size}, " +
                 "stepInAppWindow=${roots.any { it.hasExactVisibleText(stepTitle) }}, " +
                 "timerServiceNotification=${active.any { it.id == TimerService.NOTIFICATION_ID }}, " +
-                "expectedDueNotification=${observed != null}, dueTextMatches=$matches",
+                "expectedDueNotification=${observed != null}, dueTextMatches=$matches, " +
+                foregroundFixtureState(stepTitle),
         )
+    }
+
+    private fun foregroundFixtureState(stepTitle: String): String {
+        var state = "activityUnavailable=true"
+        try {
+            scenario?.onActivity { activity ->
+                val vm = activity.qaViewModelIfComposed()
+                if (vm == null) {
+                    state = "viewModelComposed=false"
+                } else {
+                    val cooks = vm.cooks.value
+                    val matches = cooks.flatMap { it.steps }.filter { it.step.title == stepTitle }
+                    val step = matches.singleOrNull()
+                    val acked = step?.let { sv ->
+                        sv.step.dueAt?.let { dueAt -> AlarmAck.isAcked(sv.step.id, dueAt) }
+                    }
+                    val prompt = vm.alarmPrompt.value
+                    state = "viewModelComposed=true, cookCount=${cooks.size}, " +
+                        "fixtureStepMatches=${matches.size}, fixtureStepRunning=${step?.step?.status == "running"}, " +
+                        "fixtureStepOverdue=${step?.isOverdue}, fixtureStepAcknowledged=$acked, " +
+                        "promptPresent=${prompt != null}, promptMatchesFixture=${prompt?.title == stepTitle}"
+                }
+            }
+        } catch (_: IllegalStateException) {
+            // Diagnostics must not replace the original failing dialog assertion.
+            state = "activitySnapshotUnavailable=true"
+        }
+        return state
     }
 
     private fun awaitCondition(label: String, ready: () -> Boolean) {

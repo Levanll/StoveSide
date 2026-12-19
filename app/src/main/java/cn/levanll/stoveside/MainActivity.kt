@@ -4,10 +4,12 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.SideEffect
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -21,6 +23,14 @@ import cn.levanll.stoveside.ui.screen.AppRoot
 import cn.levanll.stoveside.ui.theme.StoveTheme
 
 class MainActivity : ComponentActivity() {
+
+    private var qaComposedViewModel: StoveViewModel? = null
+
+    // QA-only observation of the ViewModel actually passed to AppRoot; no creation or mutation.
+    internal fun qaViewModelIfComposed(): StoveViewModel? {
+        check(BuildConfig.DEBUG && Looper.myLooper() == Looper.getMainLooper())
+        return qaComposedViewModel
+    }
 
     private val requestNotifications =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* 拒绝也不阻断计时 */ }
@@ -41,6 +51,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             StoveTheme {
                 val vm: StoveViewModel = viewModel()
+                if (BuildConfig.DEBUG) SideEffect { qaComposedViewModel = vm }
                 AppRoot(vm = vm)
             }
         }
