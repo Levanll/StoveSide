@@ -193,51 +193,57 @@ private fun PasteSheet(
     onPreview: () -> Unit,
     onUse: () -> Unit,
 ) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 16.dp),
+    // One scroll container lets the user reach the preview even when the
+    // input or a compact sheet leaves no room for a nested list.
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
     ) {
-        Text(
-            I18n.t("粘贴菜谱原文", "Paste the recipe text"),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(8.dp))
-        // 输入框固定占位，剩余空间留给识别结果，结果多时可滚动
-        OutlinedTextField(
-            value = paste,
-            onValueChange = onPasteChange,
-            placeholder = { Text(I18n.t("把菜谱原文粘进来", "Paste the recipe text")) },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 260.dp),
-        )
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onPreview, enabled = paste.isNotBlank()) {
-                Text(I18n.t("解析预览", "Preview"))
-            }
-            if (preview != null) {
-                Button(onClick = onUse) {
-                    Text(I18n.t("采用 ${preview.steps.size} 步", "Use ${preview.steps.size} steps"))
+        item {
+            Text(
+                I18n.t("粘贴菜谱原文", "Paste the recipe text"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        item {
+            OutlinedTextField(
+                value = paste,
+                onValueChange = onPasteChange,
+                placeholder = { Text(I18n.t("把菜谱原文粘进来", "Paste the recipe text")) },
+                modifier = Modifier.padding(top = 8.dp).fillMaxWidth()
+                    .heightIn(min = 160.dp, max = 260.dp),
+            )
+        }
+        item {
+            Row(
+                modifier = Modifier.padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(onClick = onPreview, enabled = paste.isNotBlank()) {
+                    Text(I18n.t("解析预览", "Preview"))
+                }
+                if (preview != null) {
+                    Button(onClick = onUse) {
+                        Text(I18n.t("采用 ${preview.steps.size} 步", "Use ${preview.steps.size} steps"))
+                    }
                 }
             }
         }
-        preview?.let { p ->
-            Spacer(Modifier.height(8.dp))
-            Text(
-                I18n.t("识别结果可再编辑", "Parsed result is editable"),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp)) {
-                items(p.steps.take(12).size) { i ->
-                    val s = p.steps[i]
-                    Text(
-                        "${i + 1}. ${s.title}  ·  ${s.durationSec}s  ${s.note}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
+        if (preview != null) {
+            item {
+                Text(
+                    I18n.t("识别结果可再编辑", "Parsed result is editable"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            itemsIndexed(preview.steps) { i, step ->
+                Text(
+                    "${i + 1}. ${step.title}  ·  ${step.durationSec}s  ${step.note}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
     }
