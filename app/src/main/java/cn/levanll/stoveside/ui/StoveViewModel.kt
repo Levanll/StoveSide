@@ -74,6 +74,19 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     val draft: StateFlow<List<Step>> = _draft.asStateFlow()
 
 
+    private var lastSnapshot: List<CookView> = emptyList()
+
+    /** 到点弹窗；null 表示没有待确认的到点 */
+    private val _alarmPrompt = MutableStateFlow<AlarmPrompt?>(null)
+    val alarmPrompt: StateFlow<AlarmPrompt?> = _alarmPrompt.asStateFlow()
+
+    // 已确认记录放在 AlarmAck 里，与通知栏「知道了」共用——否则两条确认通道各记各的，
+    // 用户下拉通知确认完回到 App 还会被同一个到点再问一次。
+
+    /** 试听不关联步骤，用一个独立开关驱动同一个弹窗 */
+    private var previewing = false
+
+    // The first refresh can resume on IO before the constructor returns.
     init {
         viewModelScope.launch {
             repo.recipesFlow().collect { list -> _recipes.value = list }
@@ -87,18 +100,6 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
-
-    private var lastSnapshot: List<CookView> = emptyList()
-
-    /** 到点弹窗；null 表示没有待确认的到点 */
-    private val _alarmPrompt = MutableStateFlow<AlarmPrompt?>(null)
-    val alarmPrompt: StateFlow<AlarmPrompt?> = _alarmPrompt.asStateFlow()
-
-    // 已确认记录放在 AlarmAck 里，与通知栏「知道了」共用——否则两条确认通道各记各的，
-    // 用户下拉通知确认完回到 App 还会被同一个到点再问一次。
-
-    /** 试听不关联步骤，用一个独立开关驱动同一个弹窗 */
-    private var previewing = false
 
     private fun hasRunning(): Boolean = lastSnapshot.any { it.runningCount > 0 }
 
