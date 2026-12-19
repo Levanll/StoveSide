@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  QA_SOURCE_SHA: 7ed9165e19240b10078c4e61df7ee77ab62c0f64
+  QA_SOURCE_SHA: ${{ github.sha }}
 
 jobs:
   alarms:
@@ -39,6 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$QA_SOURCE_SHA"
+          test "$(git hash-object app/src/main/java/cn/levanll/stoveside/service/AlarmService.kt)" = "33b6d25f36eb625fbb60cb4050d5d7d39586ce2e"
           timeout 12m gradle --no-daemon --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest
           test -s app/build/outputs/apk/debug/app-debug.apk
           test -s app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk

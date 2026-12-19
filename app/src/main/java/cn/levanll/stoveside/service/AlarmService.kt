@@ -14,8 +14,10 @@ import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import cn.levanll.stoveside.BuildConfig
+import cn.levanll.stoveside.R
 import cn.levanll.stoveside.i18n.I18n
 import java.util.UUID
 
@@ -33,6 +35,7 @@ class AlarmService : Service() {
     private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var ringing = false
+    private var ownsAlarmNotification = false
     private var lastDeliveredStartId = 0
 
     /** 当前通知代表哪一步到点；-1 表示没有步骤（试听） */
@@ -58,7 +61,7 @@ class AlarmService : Service() {
         if (occurrence == null || !delivery.deliver(occurrence, token)) {
             // Ignore canceled, superseded and process-restart commands.
             // An older start ID cannot stop a newer request already pending at Android.
-            if (!ringing) stopSelfResult(startId)
+            if (!ringing) finishRejectedStart(startId)
             if (BuildConfig.DEBUG) qaDeliveryObserver?.invoke(occurrence, false)
             return if (ringing) START_STICKY else START_NOT_STICKY
         }
@@ -77,6 +80,7 @@ class AlarmService : Service() {
         }
 
         startForeground(Notifier.ID_ALARM, buildNotification(title, text))
+        ownsAlarmNotification = true
 
         // 息屏后 CPU 会休眠，MediaPlayer 与 Vibrator 都需要保持唤醒才能持续
         acquireWakeLock()
@@ -84,6 +88,24 @@ class AlarmService : Service() {
         ringing = true
         if (BuildConfig.DEBUG) qaDeliveryObserver?.invoke(occurrence, true)
         return START_STICKY
+    }
+
+    private fun finishRejectedStart(startId: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // Android still requires promotion for a rejected startForegroundService request.
+            // This silent lifecycle notification is not an alarm and carries no occurrence.
+            Notifier.ensureChannels(this)
+            val lifecycleNotification = NotificationCompat.Builder(this, Notifier.CHANNEL_ONGOING)
+                .setSmallIcon(R.drawable.ic_stat_timer)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setSilent(true)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
+                .build()
+            startForeground(REJECTED_START_NOTIFICATION_ID, lifecycleNotification)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
+        // If a newer command is queued, that command will handle its own foreground state.
+        stopSelfResult(startId)
     }
 
     private fun buildNotification(title: String, text: String): Notification {
@@ -164,7 +186,7 @@ class AlarmService : Service() {
         if (instance === this) {
             instance = null
             delivery.clearActive()
-            NotificationManagerCompat.from(this).cancel(Notifier.ID_ALARM)
+            if (ownsAlarmNotification) NotificationManagerCompat.from(this).cancel(Notifier.ID_ALARM)
         }
         releaseAll()
         super.onDestroy()
@@ -176,6 +198,8 @@ class AlarmService : Service() {
         const val EXTRA_STEP_ID = "step_id"
         const val EXTRA_DUE_AT = "due_at"
         private const val EXTRA_TOKEN = "delivery_token"
+        // Distinct from ongoing (1001), timer (1002), due rows (>= 2000), and alarm (9100).
+        private const val REJECTED_START_NOTIFICATION_ID = 1003
 
         private val main = Handler(Looper.getMainLooper())
         private val delivery = AlarmDelivery()
