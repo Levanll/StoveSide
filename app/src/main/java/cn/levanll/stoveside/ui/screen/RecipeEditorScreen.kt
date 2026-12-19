@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -86,7 +87,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
         },
     ) { pad ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(pad).imePadding(),
+            Modifier.fillMaxSize().padding(pad).imePadding().testTag("qa_ordinal_editor"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -112,9 +113,10 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
                     OutlinedButton(onClick = { pasteSession = RecipePasteSession() }) {
                         Text(I18n.t("粘贴菜谱自动拆分", "Paste & auto-split"))
                     }
-                    OutlinedButton(onClick = {
-                        vm.addDraftStep(Step(recipeId = 0, orderNo = draft.size, title = "", durationSec = 0))
-                    }) {
+                    OutlinedButton(
+                        onClick = { vm.addDraftStep(Step(recipeId = 0, orderNo = draft.size, title = "", durationSec = 0)) },
+                        modifier = Modifier.testTag("qa_ordinal_add"),
+                    ) {
                         Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(I18n.t("加一步", "Add step"))
@@ -290,9 +292,9 @@ private fun StepEditorCard(
                     "${I18n.t("第", "Step ")}${displayOrdinal}${I18n.t("步", "")}",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).testTag("qa_ordinal_heading_$displayOrdinal"),
                 )
-                IconButton(onClick = onDelete) {
+                IconButton(onClick = onDelete, modifier = Modifier.testTag("qa_ordinal_delete_$displayOrdinal")) {
                     Icon(Icons.Outlined.Delete, I18n.t("删除", "Delete"), Modifier.size(16.dp))
                 }
             }
