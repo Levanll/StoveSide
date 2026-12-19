@@ -7,7 +7,7 @@ permissions: {}
 jobs:
   api34-probe:
     runs-on: macos-15-intel
-    timeout-minutes: 15
+    timeout-minutes: 17
     steps:
       - name: Check native macOS virtualization availability
         shell: bash
@@ -39,16 +39,23 @@ jobs:
           printf 'no\n' | avdmanager create avd --name qa_probe --package 'system-images;android-34;google_apis;x86_64' --device pixel_2
           adb="$sdk/platform-tools/adb"
           "$adb" start-server
-          "$sdk/emulator/emulator" -avd qa_probe -port 5556 -accel on -no-snapshot -no-window -no-boot-anim -no-audio -gpu software -no-metrics >"$work/emulator.log" 2>&1 &
+          "$sdk/emulator/emulator" -avd qa_probe -port 5554 -accel on -no-snapshot -no-window -no-boot-anim -no-audio -gpu swiftshader -no-metrics >"$work/emulator.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
-          end=$((SECONDS+210))
+          end=$((SECONDS+360))
+          next_observation=$SECONDS
           while ((SECONDS < end)); do
             if ! kill -0 "$pid" 2>/dev/null; then echo "::error::Emulator exited before boot"; exit 33; fi
-            boot="$("$adb" -s emulator-5556 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if ((SECONDS >= next_observation)); then
+              echo "ADB checkpoint:"
+              "$adb" devices
+              "$adb" -s emulator-5554 shell getprop init.svc.bootanim 2>/dev/null || true
+              next_observation=$((SECONDS+30))
+            fi
+            boot="$("$adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
             if [[ "$boot" = 1 ]]; then
-              api="$("$adb" -s emulator-5556 shell getprop ro.build.version.sdk | tr -d '\r')"
-              hardware="$("$adb" -s emulator-5556 shell getprop ro.hardware | tr -d '\r')"
+              api="$("$adb" -s emulator-5554 shell getprop ro.build.version.sdk | tr -d '\r')"
+              hardware="$("$adb" -s emulator-5554 shell getprop ro.hardware | tr -d '\r')"
               test "$api" = 34
               [[ "$hardware" = ranchu || "$hardware" = goldfish ]]
               echo "Verified boot: Android API $api, $hardware; no application tests were run."
@@ -56,5 +63,7 @@ jobs:
             fi
             sleep 4
           done
+          "$adb" devices
+          grep -E 'ERROR|FATAL|PANIC|HVF|Hypervisor|Boot completed|boot animation' "$work/emulator.log" | grep -viE 'pubkey|token|certificate' | tail -n 24 || true
           echo "::error::Emulator did not complete Android boot"
           exit 34
