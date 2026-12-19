@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -109,7 +110,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { pasteSession = RecipePasteSession() }) {
+                    OutlinedButton(onClick = { pasteSession = RecipePasteSession() }, modifier = Modifier.testTag("qa_recipe_open_paste")) {
                         Text(I18n.t("粘贴菜谱自动拆分", "Paste & auto-split"))
                     }
                     OutlinedButton(onClick = {
@@ -210,15 +211,15 @@ private fun PasteSheet(
             value = paste,
             onValueChange = onPasteChange,
             placeholder = { Text(I18n.t("把菜谱原文粘进来", "Paste the recipe text")) },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 260.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 260.dp).testTag("qa_recipe_paste_input"),
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onPreview, enabled = paste.isNotBlank()) {
+            Button(onClick = onPreview, enabled = paste.isNotBlank(), modifier = Modifier.testTag("qa_recipe_preview_button")) {
                 Text(I18n.t("解析预览", "Preview"))
             }
             if (preview != null) {
-                Button(onClick = onUse) {
+                Button(onClick = onUse, modifier = Modifier.testTag("qa_recipe_paste_use")) {
                     Text(I18n.t("采用 ${preview.steps.size} 步", "Use ${preview.steps.size} steps"))
                 }
             }
@@ -230,7 +231,7 @@ private fun PasteSheet(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp).testTag("qa_recipe_paste_preview")) {
                 items(p.steps.size) { i ->
                     val s = p.steps[i]
                     Text(
