@@ -45,6 +45,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
+import cn.levanll.stoveside.data.entity.Cook
+import cn.levanll.stoveside.data.entity.CookStep
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -190,7 +193,7 @@ private fun CookCard(vm: StoveViewModel, cook: CookView) {
 }
 
 @Composable
-private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
+private fun StepRow(vm: StoveViewModel?, cook: CookView, sv: StepView) {
     val step = sv.step
     val running = step.status == "running"
     val done = step.status == "done" || step.status == "skipped"
@@ -228,7 +231,7 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
                 initial = step.note,
                 onDismiss = { editingNote = false },
                 onSave = { text ->
-                    vm.updateNote(step, text)
+                    checkNotNull(vm).updateNote(step, text)
                     editingNote = false
                 },
             )
@@ -240,7 +243,8 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
                 .clickable(
                     role = Role.Button,
                     onClickLabel = I18n.t("编辑这一步本次烹饪的备注", "Edit this step’s note for this run"),
-                ) { editingNote = true },
+                ) { editingNote = true }
+                .testTag("qa-cook-note"),
         ) {
             Text(
                 step.title,
@@ -282,7 +286,7 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
         if (!done) {
             if (running) {
                 OutlinedButton(
-                    onClick = { vm.addOneMinute(step) },
+                    onClick = { checkNotNull(vm).addOneMinute(step) },
                     modifier = Modifier.height(32.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
@@ -294,14 +298,14 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
                     )
                 }
             }
-            IconButton(onClick = { if (running) vm.pauseStep(step) else vm.startStep(step) }) {
+            IconButton(onClick = { if (running) checkNotNull(vm).pauseStep(step) else checkNotNull(vm).startStep(step) }) {
                 Icon(
                     if (running) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                     if (running) I18n.t("暂停", "Pause") else I18n.t("开始", "Start"),
                     Modifier.size(18.dp),
                 )
             }
-            IconButton(onClick = { vm.completeStep(cook.cook.id, step) }) {
+            IconButton(onClick = { checkNotNull(vm).completeStep(cook.cook.id, step) }) {
                 Icon(Icons.Outlined.Check, I18n.t("完成", "Done"), Modifier.size(18.dp))
             }
         }
@@ -331,4 +335,14 @@ private fun NoteDialog(initial: String, onDismiss: () -> Unit, onSave: (String) 
             TextButton(onClick = onDismiss) { Text(I18n.t("取消", "Cancel")) }
         },
     )
+}
+
+@Composable
+internal fun QaCookNoteRow(note: String) {
+    val step = CookStep(id = 9L, cookId = 5L, stepId = 1L, orderNo = 0, title = "QA step",
+        durationSec = 0, note = note, status = "pending")
+    val sv = StepView(step, 0L)
+    val cv = CookView(Cook(id = 5L, recipeId = 2L, label = "QA cook", createdAt = 1L),
+        "QA recipe", listOf(sv))
+    StepRow(null, cv, sv)
 }
