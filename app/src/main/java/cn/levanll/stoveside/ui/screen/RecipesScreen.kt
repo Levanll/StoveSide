@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,8 +25,10 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,6 +47,11 @@ import cn.levanll.stoveside.ui.StoveViewModel
 fun RecipesScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
     val recipes by vm.recipes.collectAsState()
     var editing by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
+    val visibleRecipes = remember(recipes, search) {
+        val query = search.trim()
+        recipes.filter { recipeMatchesSearch(it.name, it.note, query) }
+    }
 
     if (editing) {
         RecipeEditorScreen(vm, onClose = { editing = false })
@@ -61,7 +69,7 @@ fun RecipesScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
         },
     ) { pad ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(pad),
+            modifier = Modifier.fillMaxSize().padding(pad).imePadding(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -86,7 +94,29 @@ fun RecipesScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
                     }
                 }
             }
-            items(recipes, key = { it.id }) { r ->
+            if (recipes.isNotEmpty()) {
+                item {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        label = { Text(I18n.t("搜索食谱名称或备注", "Search recipe names or notes")) },
+                        singleLine = true,
+                        trailingIcon = if (search.isNotEmpty()) {
+                            { TextButton(onClick = { search = "" }) { Text(I18n.t("清除", "Clear")) } }
+                        } else null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (visibleRecipes.isEmpty()) {
+                    item {
+                        Text(
+                            I18n.t("没有匹配的食谱。试试其他关键词。", "No matching recipes. Try a different search."),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            items(visibleRecipes, key = { it.id }) { r ->
                 val actionLabels = recipeActionLabels(r.name, I18n::t)
                 Card(
                     shape = RoundedCornerShape(16.dp),
