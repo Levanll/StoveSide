@@ -40,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -49,6 +50,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -58,6 +61,8 @@ import cn.levanll.stoveside.domain.RecipePasteSession
 import cn.levanll.stoveside.data.entity.Step
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
+
+internal object QaRecipeBackSheet { var owner: android.view.View? = null }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,6 +75,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
     BackHandler(enabled = pasteSession == null, onBack = onClose)
 
     Scaffold(
+        modifier = Modifier.testTag("qa-recipe-editor"),
         topBar = {
             TopAppBar(
                 title = { Text(I18n.t("新建食谱", "New recipe")) },
@@ -100,7 +106,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
                     onValueChange = { name = it },
                     label = { Text(I18n.t("菜名", "Dish name")) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                    modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus().testTag("qa-recipe-name"),
                 )
             }
             item {
@@ -113,7 +119,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { pasteSession = RecipePasteSession() }) {
+                    OutlinedButton(onClick = { pasteSession = RecipePasteSession() }, modifier = Modifier.testTag("qa-recipe-open-paste")) {
                         Text(I18n.t("粘贴菜谱自动拆分", "Paste & auto-split"))
                     }
                     OutlinedButton(onClick = {
@@ -201,10 +207,15 @@ private fun PasteSheet(
     onPreview: () -> Unit,
     onUse: () -> Unit,
 ) {
+    val owner = LocalView.current
+    DisposableEffect(owner) {
+        QaRecipeBackSheet.owner = owner
+        onDispose { if (QaRecipeBackSheet.owner === owner) QaRecipeBackSheet.owner = null }
+    }
     // One scroll container lets the user reach the preview even when the
     // input or a compact sheet leaves no room for a nested list.
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("qa-recipe-paste-sheet"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
     ) {
         item {
