@@ -50,27 +50,22 @@ object UpdateChecker {
         val tag = json.optString("tag_name", "").removePrefix("v")
         val versionCode = tag.substringAfterLast('.').toIntOrNull() ?: 0
         val assets = json.optJSONArray("assets")
-        var apkUrl = ""
-        var apkName = ""
-        var size = 0L
-        for (i in 0 until (assets?.length() ?: 0)) {
-            val a = assets!!.getJSONObject(i)
-            val name = a.optString("name")
-            if (name.endsWith(".apk")) {
-                apkUrl = a.optString("browser_download_url")
-                apkName = name
-                size = a.optLong("size")
-                break
+        val apk = selectCanonicalUpdateApk(tag, buildList {
+            for (i in 0 until (assets?.length() ?: 0)) {
+                val asset = assets?.optJSONObject(i) ?: continue
+                val name = asset.opt("name") as? String ?: continue
+                val url = asset.opt("browser_download_url") as? String ?: ""
+                add(UpdateApkAsset(name, url, asset.optLong("size")))
             }
-        }
+        })
         return Release(
             tag = tag,
             versionName = tag,
             versionCode = versionCode,
             notes = json.optString("body", ""),
-            apkUrl = apkUrl,
-            apkName = apkName,
-            sizeBytes = size,
+            apkUrl = apk?.url.orEmpty(),
+            apkName = apk?.name.orEmpty(),
+            sizeBytes = apk?.sizeBytes ?: 0L,
             sha256 = null,
         )
     }
