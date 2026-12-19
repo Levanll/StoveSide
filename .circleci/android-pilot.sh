@@ -2,6 +2,7 @@ set -euo pipefail
 export LC_ALL=C
 out=/tmp/circle-android-pilot
 mkdir -p "$out"
+phase() { printf '[%s] %s\n' "$(date -u +%FT%TZ)" "$*" ; }
 exec > >(tee "$out/run.log") 2>&1
 [[ "${CIRCLE_BRANCH:-}" == dot/circleci-android-pilot ]]
 [[ "$(git remote get-url origin)" =~ [:/]Levanll/StoveSide(\.git)?$ ]]
@@ -38,35 +39,15 @@ test -x "$sdkmanager" && test -x "$avdmanager"
 test -r "$sdk/licenses/android-sdk-license" || { echo 'Android SDK license missing on runner image'; exit 1; }
 timeout 420 "$sdkmanager" --sdk_root="$sdk" --install 'platforms;android-34' 'build-tools;34.0.0' "$image" </dev/null
 cat "$sdk/system-images/android-34/google_apis/x86_64/source.properties"
-export ANDROID_AVD_HOME="$(mktemp -d /tmp/circle-pilot-avd.XXXXXX)"
-printf 'no\n' | "$avdmanager" create avd --name circle-pilot-api34 --package "$image"
-"$adb" start-server
-[[ -z "$("$adb" devices | sed '1d;/^[[:space:]]*$/d')" ]]
-serial=emulator-5554
-d=("$adb" -s "$serial")
-"$emulator" -avd circle-pilot-api34 -port 5554 -accel on -no-snapshot -wipe-data \
-  -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-front none -camera-back none \
-  >"$out/emulator.log" 2>&1 &
-emupid=$!
-trap 'rc=$?; trap - EXIT; tail -n 100 "$out/emulator.log" || true; timeout 10 "$adb" devices -l || true; if [[ "$rc" -ne 0 ]]; then timeout 10 "${d[@]}" logcat -d -t 300 >"$out/logcat.txt" 2>&1 || true; fi; timeout 10 "${d[@]}" emu kill || true; kill "$emupid" 2>/dev/null || true; exit "$rc"' EXIT
-timeout 420 "$gradle" --no-daemon --console=plain :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest
-deadline=$((SECONDS + 320))
-booted=false
-while (( SECONDS < deadline )); do
-  kill -0 "$emupid"
-  if [[ "$(timeout 6 "${d[@]}" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]] &&
-    timeout 8 "${d[@]}" shell pm path android 2>/dev/null | grep -q '^package:'; then
-    booted=true; break
-  fi
-  sleep 4
-done
-[[ "$booted" == true ]]
-prop() { timeout 8 "${d[@]}" shell getprop "$1" | tr -d '\r'; }
-api="$(prop ro.build.version.sdk)"; abi="$(prop ro.product.cpu.abi)"
-hw="$(prop ro.hardware)"; fingerprint="$(prop ro.build.fingerprint)"
-printf 'Guest SDK=%s ABI=%s hardware=%s fingerprint=%s locale=%s\n' "$api" "$abi" "$hw" "$fingerprint" "$(prop persist.sys.locale)"
-[[ "$api" == 34 && "$abi" == x86_64 ]]
-[[ "$hw" == ranchu || "$hw" == goldfish ]]
+phase "gradle_build start (15m limit)"
+if timeout --kill-after=15s 15m "$gradle" --no-daemon --console=plain :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest; then
+  phase "gradle_build complete"
+else
+  rc=$?
+  phase "gradle_build failed (exit=$rc); emulator not started"
+  exit "$rc"
+fi
+phase "apk_identity start"
 app_id='cn.levanll.stoveside.debug'
 runner=androidx.test.runner.AndroidJUnitRunner
 aapt="$sdk/build-tools/34.0.0/aapt"
@@ -87,6 +68,38 @@ for apk in "$app" "$test_apk"; do
 done
 cmp <(grep 'certificate SHA-256 digest:' "$out/$(basename "$app").cert.txt") \
     <(grep 'certificate SHA-256 digest:' "$out/$(basename "$test_apk").cert.txt")
+phase "apk_identity complete"
+phase "emulator_boot start (320s limit)"
+export ANDROID_AVD_HOME="$(mktemp -d /tmp/circle-pilot-avd.XXXXXX)"
+printf 'no\n' | "$avdmanager" create avd --name circle-pilot-api34 --package "$image"
+"$adb" start-server
+[[ -z "$("$adb" devices | sed '1d;/^[[:space:]]*$/d')" ]]
+serial=emulator-5554
+d=("$adb" -s "$serial")
+"$emulator" -avd circle-pilot-api34 -port 5554 -accel on -no-snapshot -wipe-data \
+  -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-front none -camera-back none \
+  >"$out/emulator.log" 2>&1 &
+emupid=$!
+trap 'rc=$?; trap - EXIT; tail -n 100 "$out/emulator.log" || true; timeout 10 "$adb" devices -l || true; if [[ "$rc" -ne 0 ]]; then timeout 10 "${d[@]}" logcat -d -t 300 >"$out/logcat.txt" 2>&1 || true; fi; timeout 10 "${d[@]}" emu kill || true; kill "$emupid" 2>/dev/null || true; exit "$rc"' EXIT
+deadline=$((SECONDS + 320))
+booted=false
+while (( SECONDS < deadline )); do
+  kill -0 "$emupid"
+  if [[ "$(timeout 6 "${d[@]}" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]] &&
+    timeout 8 "${d[@]}" shell pm path android 2>/dev/null | grep -q '^package:'; then
+    booted=true; break
+  fi
+  sleep 4
+done
+[[ "$booted" == true ]] || { phase "emulator_boot failed (deadline reached)"; exit 1; }
+prop() { timeout 8 "${d[@]}" shell getprop "$1" | tr -d '\r'; }
+api="$(prop ro.build.version.sdk)"; abi="$(prop ro.product.cpu.abi)"
+hw="$(prop ro.hardware)"; fingerprint="$(prop ro.build.fingerprint)"
+printf 'Guest SDK=%s ABI=%s hardware=%s fingerprint=%s locale=%s\n' "$api" "$abi" "$hw" "$fingerprint" "$(prop persist.sys.locale)"
+[[ "$api" == 34 && "$abi" == x86_64 ]]
+[[ "$hw" == ranchu || "$hw" == goldfish ]]
+phase "emulator_boot complete"
+phase "instrumentation start (300s limit after installation)"
 installed="$(timeout 10 "${d[@]}" shell pm list packages | tr -d '\r')"
 ! grep -Fxq "package:$app_id" <<<"$installed" || exit 1
 ! grep -Fxq "package:$app_id.test" <<<"$installed" || exit 1
@@ -135,3 +148,4 @@ require(re.search(rf"(?m)^(?:INSTRUMENTATION_RESULT: stream=)?\s*OK \({len(expec
 for name in sorted(passed):
     print(f"PASS {target}#{name}")
 PY
+phase "instrumentation complete"
