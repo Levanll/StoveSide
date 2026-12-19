@@ -126,12 +126,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
                 StepEditorCard(
                     step = step,
                     displayOrdinal = index + 1,
-                    onChange = { updated ->
-                        val list = draft.toMutableList()
-                        list[index] = updated
-                        // draft 是只读快照，这里通过 vm 的替换接口落回去
-                        vm.replaceDraft(list)
-                    },
+                    onChange = { transform -> vm.updateDraftStep(index, transform) },
                     onDelete = { vm.removeDraftStep(index) },
                 )
             }
@@ -268,17 +263,12 @@ private fun Modifier.scrollIntoViewOnFocus(): Modifier {
 private fun StepEditorCard(
     step: Step,
     displayOrdinal: Int,
-    onChange: (Step) -> Unit,
+    onChange: ((Step) -> Step) -> Unit,
     onDelete: () -> Unit,
 ) {
     var title by remember(step.id, step.orderNo) { mutableStateOf(step.title) }
     var minutes by remember(step.id, step.orderNo) { mutableStateOf(if (step.durationSec > 0) (step.durationSec / 60).toString() else "") }
     var note by remember(step.id, step.orderNo) { mutableStateOf(step.note) }
-
-    fun push() {
-        val m = minutes.toIntOrNull() ?: 0
-        onChange(step.copy(title = title, durationSec = m * 60, note = note))
-    }
 
     Card(
         shape = RoundedCornerShape(14.dp),
@@ -298,7 +288,10 @@ private fun StepEditorCard(
             }
             OutlinedTextField(
                 value = title,
-                onValueChange = { title = it; push() },
+                onValueChange = { value ->
+                    title = value
+                    onChange { it.copy(title = value) }
+                },
                 label = { Text(I18n.t("这一步做什么", "What to do")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
@@ -307,7 +300,13 @@ private fun StepEditorCard(
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = minutes,
-                    onValueChange = { if (it.all { c -> c.isDigit() }) { minutes = it; push() } },
+                    onValueChange = { value ->
+                        if (value.all { it.isDigit() }) {
+                            minutes = value
+                            val durationSec = (value.toIntOrNull() ?: 0) * 60
+                            onChange { it.copy(durationSec = durationSec) }
+                        }
+                    },
                     label = { Text(I18n.t("分钟（留空=不计时）", "Minutes (blank = none)")) },
                     singleLine = true,
                     modifier = Modifier.width(180.dp).scrollIntoViewOnFocus(),
@@ -315,7 +314,10 @@ private fun StepEditorCard(
                 Spacer(Modifier.width(8.dp))
                 OutlinedTextField(
                     value = note,
-                    onValueChange = { note = it; push() },
+                    onValueChange = { value ->
+                        note = value
+                        onChange { it.copy(note = value) }
+                    },
                     label = { Text(I18n.t("备注", "Note")) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
