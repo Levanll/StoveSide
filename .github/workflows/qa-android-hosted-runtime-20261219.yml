@@ -1,0 +1,60 @@
+name: Android 14 hosted emulator capability (QA only)
+on:
+  push:
+    branches: [qa/android-hosted-runtime-20261219]
+    paths: [.github/workflows/qa-android-hosted-runtime-20261219.yml]
+permissions: {}
+jobs:
+  api34-probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ubuntu-22.04, ubuntu-26.04]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 15
+    steps:
+      - name: Check unprivileged KVM access
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          if [[ ! -c /dev/kvm ]]; then echo "::error::No KVM device on this runner"; exit 31; fi
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then echo "::error::KVM exists but is not accessible to the runner account"; exit 32; fi
+          python3 -c 'import os; os.close(os.open("/dev/kvm",os.O_RDWR))'
+      - name: Install official Android 14 SDK image and verify acceleration
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK not available}}"
+          timeout 7m sdkmanager --sdk_root="$sdk" --install emulator platform-tools 'system-images;android-34;google_apis;x86_64' </dev/null
+          "$sdk/emulator/emulator" -accel-check
+      - name: Boot an isolated emulator and verify API 34
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK not available}}"
+          work="$(mktemp -d "$RUNNER_TEMP/api34-qa.XXXXXX")"
+          export HOME="$work" ANDROID_USER_HOME="$work/android-home" ANDROID_AVD_HOME="$work/avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --name qa_probe --package 'system-images;android-34;google_apis;x86_64' --device pixel_2
+          adb="$sdk/platform-tools/adb"
+          "$adb" start-server
+          "$sdk/emulator/emulator" -avd qa_probe -port 5556 -accel on -no-snapshot -no-window -no-boot-anim -no-audio -gpu swiftshader_indirect -no-metrics >"$work/emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          end=$((SECONDS+210))
+          while ((SECONDS < end)); do
+            if ! kill -0 "$pid" 2>/dev/null; then echo "::error::Emulator exited before boot"; exit 33; fi
+            boot="$(timeout 5s "$adb" -s emulator-5556 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [[ "$boot" = 1 ]]; then
+              api="$("$adb" -s emulator-5556 shell getprop ro.build.version.sdk | tr -d '\r')"
+              hardware="$("$adb" -s emulator-5556 shell getprop ro.hardware | tr -d '\r')"
+              test "$api" = 34
+              [[ "$hardware" = ranchu || "$hardware" = goldfish ]]
+              echo "Verified boot: Android API $api, $hardware; no application tests were run."
+              exit 0
+            fi
+            sleep 4
+          done
+          echo "::error::Emulator did not complete Android boot"
+          exit 34
