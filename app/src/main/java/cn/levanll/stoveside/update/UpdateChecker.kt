@@ -47,7 +47,7 @@ object UpdateChecker {
     }
 
     private fun parse(json: JSONObject): Release {
-        val tag = json.optString("tag_name", "").removePrefix("v")
+        val tag = parseCanonicalUpdateVersion(json.opt("tag_name")) ?: error("Invalid release version")
         val versionCode = tag.substringAfterLast('.').toIntOrNull() ?: 0
         val assets = json.optJSONArray("assets")
         val apk = selectCanonicalUpdateApk(tag, buildList {
