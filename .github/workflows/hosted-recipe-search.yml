@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  QA_SOURCE_SHA: 9f1c20638082f4ca0b963b9312fff7409e4ae569
+  QA_SOURCE_SHA: bb456dc30633fd991063f60f18052ea26eb2035a
 
 jobs:
   recipe-search:
@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$QA_SOURCE_SHA"
-          test "$(git rev-parse 'HEAD^{tree}')" = "7b9209d078f182a38c98d131abce3d3d9e4b1c10"
+          test "$(git rev-parse 'HEAD^{tree}')" = "d38b6bb67cb5ce41480495709078dd2b118cc17b"
           timeout 12m gradle --no-daemon --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest
           test -s app/build/outputs/apk/debug/app-debug.apk
           test -s app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
