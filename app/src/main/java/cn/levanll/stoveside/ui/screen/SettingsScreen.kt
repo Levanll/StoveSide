@@ -2,6 +2,9 @@ package cn.levanll.stoveside.ui.screen
 
 import cn.levanll.stoveside.update.ApkInstaller
 import cn.levanll.stoveside.update.UpdateArchiveCheck
+import cn.levanll.stoveside.update.UpdateChecker
+import cn.levanll.stoveside.update.UpdateOffer
+import cn.levanll.stoveside.update.selectUpdateOffer
 import cn.levanll.stoveside.update.publishOwnedDownload
 import kotlinx.coroutines.CancellationException
 
@@ -280,6 +283,10 @@ private fun UpdateSection() {
     var checkingApk by remember { mutableStateOf(false) }
     var apkFile by remember { mutableStateOf<java.io.File?>(null) }
 
+    fun downloadableRelease() = release?.takeIf {
+        !checking && !downloading && !checkingApk && offerFor(it) == UpdateOffer.DOWNLOADABLE
+    }
+
     SectionCard(I18n.t("版本更新", "Updates")) {
         Text(
             I18n.t("当前版本 ${BuildConfig.VERSION_NAME}", "Current ${BuildConfig.VERSION_NAME}"),
@@ -292,16 +299,22 @@ private fun UpdateSection() {
                 enabled = !checking && !downloading,
                 onClick = {
                     checking = true
+                    release = null
                     status = ""
                     scope.launch {
-                        val r = cn.levanll.stoveside.update.UpdateChecker.check()
+                        val r = UpdateChecker.check()
                         checking = false
                         r.onSuccess {
                             release = it
-                            status = if (cn.levanll.stoveside.update.UpdateChecker.hasUpdate(it)) {
-                                I18n.t("发现新版本 ${it.versionName}", "New version ${it.versionName}")
-                            } else {
-                                I18n.t("已是最新版", "Already up to date")
+                            status = when (offerFor(it)) {
+                                UpdateOffer.DOWNLOADABLE ->
+                                    I18n.t("发现新版本 ${it.versionName}", "New version ${it.versionName}")
+                                UpdateOffer.UP_TO_DATE ->
+                                    I18n.t("已是最新版", "Already up to date")
+                                UpdateOffer.NO_APK -> I18n.t(
+                                    "发现新版本 ${it.versionName}，但没有可下载的 APK。",
+                                    "Version ${it.versionName} is available, but there is no APK to download.",
+                                )
                             }
                         }.onFailure {
                             status = I18n.t("检查失败：${it.message}", "Check failed: ${it.message}")
@@ -339,9 +352,9 @@ private fun UpdateSection() {
                 }) { Text(I18n.t("安装", "Install")) }
             } else {
                 OutlinedButton(
-                    enabled = release?.apkUrl?.isNotBlank() == true && !downloading && !checkingApk,
+                    enabled = downloadableRelease() != null,
                     onClick = {
-                        val rel = release ?: return@OutlinedButton
+                        val rel = downloadableRelease() ?: return@OutlinedButton
                         downloading = true
                         status = ""
                         scope.launch {
@@ -402,6 +415,9 @@ private fun UpdateSection() {
         )
     }
 }
+
+private fun offerFor(release: UpdateChecker.Release): UpdateOffer =
+    selectUpdateOffer(UpdateChecker.hasUpdate(release), release.apkUrl)
 
 private fun updateArchiveStatus(result: UpdateArchiveCheck): String = when (result) {
     UpdateArchiveCheck.READY ->
