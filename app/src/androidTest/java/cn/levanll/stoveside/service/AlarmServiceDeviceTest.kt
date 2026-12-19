@@ -1,12 +1,14 @@
 package cn.levanll.stoveside.service
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -174,7 +176,7 @@ class AlarmServiceDeviceTest {
     }
 
     @Test
-    fun realNotificationAckDoesNotRepeatOnFreshActivityInSameProcess() {
+    fun realNotificationAckDoesNotRepeatOnFreshActivityInSameProcess() = withInteractiveWindows {
         val repo = (app.applicationContext as StoveApp).repository
         val unique = UUID.randomUUID().toString()
         val recipeName = "QA re-entry $unique"
@@ -214,7 +216,7 @@ class AlarmServiceDeviceTest {
             main { TimerService.start(app) }
             startedTimer = true
 
-            awaitTimerDialog(titleA)
+            awaitTimerDialog(titleA, notificationA)
             val first = requireNotNull(awaitNotification(
                 I18n.t("到点了", "Timer done"), notificationA, expectedText = titleA,
             ))
@@ -233,8 +235,9 @@ class AlarmServiceDeviceTest {
             } }
             // A fresh activity/ViewModel in the same app process; not sticky restart or process death.
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            awaitTimerDialog(titleB)
-            assertFalse(activeWindowHasText(titleA))
+            awaitTimerDialog(titleB, ownedNotifications[1])
+            assertFalse("A must not appear in any app-owned timer dialog after its acknowledgment",
+                timerDialogRoots().any { it.hasExactVisibleText(titleA) })
             val storedA = runBlocking { withTimeout(5_000) { repo.cookStepsOf(cookId).single { it.id == a.id } } }
             assertEquals("running", storedA.status)
             assertEquals(dueA, requireNotNull(storedA.dueAt))
@@ -254,19 +257,58 @@ class AlarmServiceDeviceTest {
         }
     }
 
-    private fun awaitTimerDialog(stepTitle: String) {
-        awaitCondition("timer dialog for $stepTitle") {
-            val root = instrumentation.uiAutomation.rootInActiveWindow ?: return@awaitCondition false
-            if (root.packageName?.toString() != app.packageName) return@awaitCondition false
-            fun has(label: String) = root.findAccessibilityNodeInfosByText(label)
-                .any { it.text?.toString() == label }
-            (has("Timer done") || has("到点了")) && has(stepTitle)
+    private fun withInteractiveWindows(block: () -> Unit) {
+        val automation = instrumentation.uiAutomation
+        val serviceInfo = automation.serviceInfo
+        val originalFlags = serviceInfo.flags
+        serviceInfo.flags = originalFlags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        automation.serviceInfo = serviceInfo
+        try {
+            block()
+        } finally {
+            serviceInfo.flags = originalFlags
+            automation.serviceInfo = serviceInfo
         }
     }
 
-    private fun activeWindowHasText(label: String): Boolean {
-        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return false
-        return root.findAccessibilityNodeInfosByText(label).any { it.text?.toString() == label }
+    private fun appWindowRoots(): List<AccessibilityNodeInfo> {
+        val automation = instrumentation.uiAutomation
+        return (automation.windows.mapNotNull { it.root } + listOfNotNull(automation.rootInActiveWindow))
+            .filter { it.packageName?.toString() == app.packageName }
+            .distinctBy { it.windowId }
+    }
+
+    private fun AccessibilityNodeInfo.hasExactVisibleText(label: String): Boolean =
+        findAccessibilityNodeInfosByText(label).any { it.isVisibleToUser && it.text?.toString() == label }
+
+    private fun timerDialogRoots(roots: List<AccessibilityNodeInfo> = appWindowRoots()): List<AccessibilityNodeInfo> =
+        roots.filter {
+            (it.hasExactVisibleText("Timer done") || it.hasExactVisibleText("到点了")) &&
+                (it.hasExactVisibleText("Got it") || it.hasExactVisibleText("知道了")) &&
+                (it.hasExactVisibleText("+1 min") || it.hasExactVisibleText("+1 分钟"))
+        }
+
+    private fun awaitTimerDialog(stepTitle: String, expectedNotificationId: Int) {
+        val deadline = SystemClock.elapsedRealtime() + 10_000L
+        do {
+            if (timerDialogRoots().any { it.hasExactVisibleText(stepTitle) }) return
+            SystemClock.sleep(25)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        val roots = appWindowRoots()
+        val dialogs = timerDialogRoots(roots)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val active = manager.activeNotifications
+        val observed = active.firstOrNull { it.id == expectedNotificationId }?.notification
+        val matches = observed?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() == stepTitle
+        val activeRoot = instrumentation.uiAutomation.rootInActiveWindow
+        fail(
+            "Timed out waiting for timer dialog for $stepTitle; " +
+                "activeWindowIsApp=${activeRoot?.packageName?.toString() == app.packageName}, " +
+                "appWindows=${roots.size}, timerDialogs=${dialogs.size}, " +
+                "stepInAppWindow=${roots.any { it.hasExactVisibleText(stepTitle) }}, " +
+                "timerServiceNotification=${active.any { it.id == TimerService.NOTIFICATION_ID }}, " +
+                "expectedDueNotification=${observed != null}, dueTextMatches=$matches",
+        )
     }
 
     private fun awaitCondition(label: String, ready: () -> Boolean) {

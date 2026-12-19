@@ -40,6 +40,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$QA_SOURCE_SHA"
           test "$(git hash-object app/src/main/java/cn/levanll/stoveside/service/AlarmService.kt)" = "33b6d25f36eb625fbb60cb4050d5d7d39586ce2e"
+          test "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/service/AlarmServiceDeviceTest.kt)" = "dd38ac21ee70dcaff0a143e1fe023fdb6417aede"
           timeout 12m gradle --no-daemon --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest
           test -s app/build/outputs/apk/debug/app-debug.apk
           test -s app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
