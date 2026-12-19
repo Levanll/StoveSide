@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -30,6 +31,8 @@ import cn.levanll.stoveside.ui.StoveViewModel
 @Composable
 fun AppRoot(vm: StoveViewModel) {
     var tab by rememberSaveable { mutableStateOf(0) }
+    // Keep search across tab switches only; it may include private notes.
+    var recipeSearch by remember { mutableStateOf("") }
     val ctx = LocalContext.current
     // 语言是全局状态，读一次即可触发重组
     val lang = I18n.lang
@@ -70,7 +73,12 @@ fun AppRoot(vm: StoveViewModel) {
     ) { pad ->
         when (tab) {
             0 -> CooksScreen(vm, Modifier.padding(pad))
-            1 -> RecipesScreen(vm, Modifier.padding(pad))
+            1 -> RecipesScreen(
+                vm = vm,
+                search = recipeSearch,
+                onSearchChange = { recipeSearch = it },
+                modifier = Modifier.padding(pad),
+            )
             else -> SettingsScreen(vm, Modifier.padding(pad))
         }
     }
