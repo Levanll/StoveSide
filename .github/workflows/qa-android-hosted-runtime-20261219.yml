@@ -21,7 +21,12 @@ jobs:
         run: |
           set -euo pipefail
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK not available}}"
-          sdkmanager --sdk_root="$sdk" --install emulator platform-tools 'system-images;android-34;google_apis;x86_64' </dev/null
+          tools_bin="$sdk/cmdline-tools/latest/bin"
+          if [[ ! -x "$tools_bin/sdkmanager" ]]; then tools_bin="$sdk/cmdline-tools/16.0/bin"; fi
+          test -x "$tools_bin/sdkmanager"
+          test -x "$tools_bin/avdmanager"
+          echo "$tools_bin" >> "$GITHUB_PATH"
+          "$tools_bin/sdkmanager" --sdk_root="$sdk" --install emulator platform-tools 'system-images;android-34;google_apis;x86_64' </dev/null
           "$sdk/emulator/emulator" -accel-check
       - name: Boot an isolated emulator and verify API 34
         shell: bash
