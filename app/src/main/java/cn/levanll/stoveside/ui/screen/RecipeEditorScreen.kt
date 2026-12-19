@@ -41,6 +41,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,6 +65,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var pasteSession by remember { mutableStateOf<RecipePasteSession?>(null) }
+    var appliedPasteGeneration by remember { mutableStateOf(0L) }
 
     Scaffold(
         topBar = {
@@ -123,12 +125,19 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
             }
 
             itemsIndexed(draft) { index, step ->
-                StepEditorCard(
-                    step = step,
-                    displayOrdinal = index + 1,
-                    onChange = { transform -> vm.updateDraftStep(index, transform) },
-                    onDelete = { vm.removeDraftStep(index) },
-                )
+                val generation = appliedPasteGeneration
+                key(generation) {
+                    StepEditorCard(
+                        step = step,
+                        displayOrdinal = index + 1,
+                        onChange = { transform ->
+                            if (generation == appliedPasteGeneration) vm.updateDraftStep(index, transform)
+                        },
+                        onDelete = {
+                            if (generation == appliedPasteGeneration) vm.removeDraftStep(index)
+                        },
+                    )
+                }
             }
 
             if (draft.isEmpty()) {
@@ -170,6 +179,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
                         pasteSession?.takeIf { it.isSameOpening(opening) }
                             ?.recipeFor(displayedPreview)?.let { recipe ->
                                 if (name.isBlank()) name = recipe.name
+                                appliedPasteGeneration += 1
                                 vm.applyPreview(recipe)
                                 pasteSession = null
                             }
