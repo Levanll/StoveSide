@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
@@ -398,14 +399,7 @@ private fun UpdateSection() {
             Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         }
         release?.let { r ->
-            if (r.notes.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    r.notes.take(400),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            if (r.notes.isNotBlank()) ReleaseNotes(r.tag, r.notes)
         }
         Spacer(Modifier.height(6.dp))
         Text(
@@ -414,6 +408,28 @@ private fun UpdateSection() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+@Composable
+private fun ReleaseNotes(tag: String, notes: String) {
+    val preview = remember(tag, notes) { releaseNotesPreview(notes) }
+    var expanded by remember(tag, notes) { mutableStateOf(false) }
+    Spacer(Modifier.height(6.dp))
+    if (preview.hasMore) {
+        TextButton(onClick = { expanded = !expanded }) {
+            Text(if (expanded) I18n.t("收起更新说明", "Show less")
+                else I18n.t("查看全部更新说明", "Show full release notes"))
+        }
+    }
+    Text(
+        when {
+            expanded -> notes
+            preview.hasMore -> preview.text + "…"
+            else -> preview.text
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 private fun offerFor(release: UpdateChecker.Release): UpdateOffer =
