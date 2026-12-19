@@ -125,6 +125,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
             itemsIndexed(draft) { index, step ->
                 StepEditorCard(
                     step = step,
+                    displayOrdinal = index + 1,
                     onChange = { updated ->
                         val list = draft.toMutableList()
                         list[index] = updated
@@ -264,7 +265,12 @@ private fun Modifier.scrollIntoViewOnFocus(): Modifier {
 }
 
 @Composable
-private fun StepEditorCard(step: Step, onChange: (Step) -> Unit, onDelete: () -> Unit) {
+private fun StepEditorCard(
+    step: Step,
+    displayOrdinal: Int,
+    onChange: (Step) -> Unit,
+    onDelete: () -> Unit,
+) {
     var title by remember(step.id, step.orderNo) { mutableStateOf(step.title) }
     var minutes by remember(step.id, step.orderNo) { mutableStateOf(if (step.durationSec > 0) (step.durationSec / 60).toString() else "") }
     var note by remember(step.id, step.orderNo) { mutableStateOf(step.note) }
@@ -281,7 +287,7 @@ private fun StepEditorCard(step: Step, onChange: (Step) -> Unit, onDelete: () ->
         Column(Modifier.padding(12.dp)) {
             Row {
                 Text(
-                    "${I18n.t("第", "Step ")}${step.orderNo + 1}${I18n.t("步", "")}",
+                    "${I18n.t("第", "Step ")}${displayOrdinal}${I18n.t("步", "")}",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
