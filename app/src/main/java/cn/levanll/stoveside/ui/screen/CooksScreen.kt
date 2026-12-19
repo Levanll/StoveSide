@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -236,7 +237,10 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
         Column(
             Modifier
                 .weight(1f)
-                .clickable { editingNote = true },
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = I18n.t("编辑这一步本次烹饪的备注", "Edit this step’s note for this run"),
+                ) { editingNote = true },
         ) {
             Text(
                 step.title,
