@@ -273,7 +273,7 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
     }
 }
 @Composable
-private fun UpdateSection() {
+internal fun UpdateSection(checkRelease: suspend () -> Result<UpdateChecker.Release> = { UpdateChecker.check() }) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
@@ -302,7 +302,7 @@ private fun UpdateSection() {
                     release = null
                     status = ""
                     scope.launch {
-                        val r = UpdateChecker.check()
+                        val r = checkRelease()
                         checking = false
                         r.onSuccess {
                             release = it
