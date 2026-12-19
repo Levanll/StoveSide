@@ -186,8 +186,8 @@ fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     I18n.t(
-                        "导入前会自动快照当前数据，失败自动还原",
-                        "A snapshot is taken before import; failures roll back automatically",
+                        "导入会替换本机现有的全部食谱和烹饪记录，不会合并。建议先导出备份。",
+                        "Import replaces all recipes and cooking records on this device. It doesn't merge them. Export a backup first.",
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
