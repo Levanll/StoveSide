@@ -31,6 +31,20 @@ class UpgradeMetadataTest(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "tag must be newer"):
                 validate_upgrade_candidate("v" + name, gradle(name), "v1.0.7", "8")
 
+    def test_version_parts_fit_the_apps_signed_int_comparison(self):
+        top = "2147483647.2147483647.2147483647"
+        self.assertEqual(
+            validate_upgrade_candidate("v" + top, gradle(top), "v1.0.7", "8"),
+            (top, "9"),
+        )
+        for overflow in ("2147483648.0.0", "1.2147483648.0", "1.0.2147483648", "12345678901.0.0"):
+            with self.subTest(overflow=overflow, side="candidate"):
+                with self.assertRaisesRegex(ValueError, "Int range"):
+                    validate_upgrade_candidate("v" + overflow, gradle(overflow), "v1.0.7", "8")
+            with self.subTest(overflow=overflow, side="previous"):
+                with self.assertRaisesRegex(ValueError, "Int range"):
+                    validate_upgrade_candidate("v1.0.8", gradle(), "v" + overflow, "8")
+
     def test_no_invalid_or_invented_baselines(self):
         for code in ("", "0", "08", "-1", " 8", "2+6", "2100000001"):
             with self.subTest(code=code), self.assertRaisesRegex(ValueError, "invalid previously verified"):
