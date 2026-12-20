@@ -16,7 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class CookingSessionTallyComposeTest {
+class CookingEmptyMessageComposeTest {
     @get:Rule val rule = createComposeRule()
 
     @Test fun visibleRecipeShortcutChangesEmptyMessage() {
