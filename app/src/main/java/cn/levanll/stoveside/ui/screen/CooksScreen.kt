@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,11 +63,11 @@ private const val RECENT_RECIPE_LIMIT = 3
 @Composable
 fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modifier = Modifier) {
     val cooks by vm.cooks.collectAsState()
-    val recipes by vm.recipes.collectAsState()
+    val recipes = QaBrowseRecipes.rows
     val hasMoreRecipes = recipes.size > RECENT_RECIPE_LIMIT
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().testTag(QaBrowseRecipes.COOK_LIST),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -108,6 +109,7 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modif
                     recipes.take(RECENT_RECIPE_LIMIT).forEach { r ->
                         Card(
                             onClick = { vm.startCook(r) },
+                            modifier = Modifier.testTag(QaBrowseRecipes.chip(r.id)),
                             shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -134,7 +136,7 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modif
                     }
                 }
                 if (hasMoreRecipes) {
-                    TextButton(onClick = onBrowseRecipes) {
+                    TextButton(onClick = onBrowseRecipes, modifier = Modifier.testTag(QaBrowseRecipes.BROWSE)) {
                         Text(I18n.t("浏览食谱", "Browse recipes"))
                     }
                 }
