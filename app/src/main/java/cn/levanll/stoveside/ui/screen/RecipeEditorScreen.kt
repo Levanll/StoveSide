@@ -467,6 +467,16 @@ private fun StepEditorCard(
                         }
                     },
                     label = { Text(I18n.t("分钟（留空=不计时）", "Minutes (blank = none)")) },
+                    supportingText = if (step.durationSec > 0 && step.durationSec % 60 != 0) {
+                        {
+                            Text(
+                                I18n.t(
+                                    "当前时长：${step.durationSec} 秒。修改分钟会替换此时长。",
+                                    "Current duration: ${step.durationSec} seconds. Changing minutes replaces it.",
+                                ),
+                            )
+                        }
+                    } else null,
                     singleLine = true,
                     modifier = Modifier.scrollIntoViewOnFocus(),
                 )
