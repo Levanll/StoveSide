@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,14 +80,14 @@ fun RecipesScreen(
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { vm.clearDraft(); editing = true },
-                modifier = Modifier.onSizeChanged { newRecipeButtonHeightPx = it.height },
+                modifier = Modifier.onSizeChanged { newRecipeButtonHeightPx = it.height }.testTag("qa_recipe_fab_button"),
                 icon = { Icon(Icons.Outlined.Add, null) },
                 text = { Text(I18n.t("新建食谱", "New recipe")) },
             )
         },
     ) { pad ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(pad).imePadding(),
+            modifier = Modifier.fillMaxSize().padding(pad).imePadding().testTag("qa_recipe_fab_list"),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + fabClearance),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -136,6 +137,7 @@ fun RecipesScreen(
             items(visibleRecipes, key = { it.id }) { r ->
                 val actionLabels = recipeActionLabels(r.name, I18n::t)
                 Card(
+                    modifier = Modifier.testTag("qa_recipe_fab_row_${r.name}"),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 ) {
