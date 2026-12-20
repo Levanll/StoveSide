@@ -16,10 +16,12 @@ import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.data.entity.Step
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -73,14 +75,14 @@ class RecipeHistoryProtectionRoomTest {
 
         for (startFirst in listOf(true, false)) withDb { db, gate ->
             val repo = StoveRepository(db.dao())
-            gate.hold()
+            val firstReachedGate = gate.hold()
             coroutineScope {
                 val result = try {
                     val first = async(start = CoroutineStart.UNDISPATCHED) {
                         if (startFirst) repo.startCook(recipe) else repo.deleteRecipe(recipe)
                     }
+                    withTimeout(10_000) { firstReachedGate.await() }
                     assertFalse(first.isCompleted)
-                    check(gate.hasWork())
                     val second = async(start = CoroutineStart.UNDISPATCHED) {
                         if (startFirst) repo.deleteRecipe(recipe) else repo.startCook(recipe)
                     }
@@ -168,14 +170,25 @@ class RecipeHistoryProtectionRoomTest {
     private class Gate : Executor {
         private val worker = Executors.newSingleThreadExecutor()
         private val delayed = mutableListOf<Runnable>()
-        private var waiting = false
+        private var held: CompletableDeferred<Unit>? = null
+
         @Synchronized override fun execute(task: Runnable) {
-            if (waiting) delayed.add(task) else worker.execute(task)
+            val reached = held
+            if (reached == null) {
+                worker.execute(task)
+            } else {
+                delayed.add(task)
+                reached.complete(Unit)
+            }
         }
-        @Synchronized fun hold() { check(!waiting && delayed.isEmpty()); waiting = true }
-        @Synchronized fun hasWork() = delayed.isNotEmpty()
+
+        @Synchronized fun hold(): CompletableDeferred<Unit> {
+            check(held == null && delayed.isEmpty())
+            return CompletableDeferred<Unit>().also { held = it }
+        }
+
         @Synchronized fun release() {
-            waiting = false
+            held = null
             delayed.forEach(worker::execute)
             delayed.clear()
         }
