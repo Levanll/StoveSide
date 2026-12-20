@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -202,7 +203,9 @@ fun RecipesScreen(
                 }
             }
             items(visibleRecipes, key = { it.id }) { r ->
-                val actionLabels = recipeActionLabels(r.name, duplicateNamePositions[r.id], I18n::t)
+                val position = duplicateNamePositions[r.id]
+                val actionLabels = recipeActionLabels(r.name, position, I18n::t)
+                val viewStepsLabel = recipeViewStepsLabel(r.name, position, I18n::t)
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -215,11 +218,14 @@ fun RecipesScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.semantics { heading() },
                             )
-                            TextButton(onClick = {
-                                if (selectedRecipeId == null && recipes.any { it.id == r.id }) {
-                                    selectedRecipeId = r.id
-                                }
-                            }) { Text(I18n.t("查看步骤", "View steps")) }
+                            TextButton(
+                                onClick = {
+                                    if (selectedRecipeId == null && recipes.any { it.id == r.id }) {
+                                        selectedRecipeId = r.id
+                                    }
+                                },
+                                modifier = Modifier.semantics { contentDescription = viewStepsLabel },
+                            ) { Text(I18n.t("查看步骤", "View steps")) }
                             if (r.note.isNotBlank()) {
                                 Text(
                                     r.note,
