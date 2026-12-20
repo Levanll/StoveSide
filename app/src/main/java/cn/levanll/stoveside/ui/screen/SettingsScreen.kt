@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -103,7 +104,7 @@ fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().testTag("qa_update_disclosure_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -277,6 +278,14 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
         }
     }
 }
+internal object QaUpdateDisclosureSource {
+    val requests = java.util.concurrent.atomic.AtomicInteger(0)
+    fun check(): Result<UpdateChecker.Release> {
+        requests.incrementAndGet()
+        return Result.failure(IllegalStateException("QA no network allowed"))
+    }
+}
+
 @Composable
 private fun UpdateSection() {
     val ctx = LocalContext.current
@@ -316,7 +325,7 @@ private fun UpdateSection() {
                     release = null
                     status = ""
                     scope.launch {
-                        val r = UpdateChecker.check()
+                        val r = QaUpdateDisclosureSource.check()
                         checking = false
                         r.onSuccess {
                             release = it
