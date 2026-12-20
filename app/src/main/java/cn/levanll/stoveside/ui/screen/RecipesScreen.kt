@@ -32,11 +32,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,11 +65,21 @@ fun RecipesScreen(
         return
     }
 
+    var newRecipeButtonHeightPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    // Scaffold overlays the FAB on the content. Leave room to scroll the last recipe above it.
+    val fabClearance = if (visibleRecipes.isNotEmpty() && newRecipeButtonHeightPx > 0) {
+        with(density) { newRecipeButtonHeightPx.toDp() } + 16.dp
+    } else {
+        0.dp
+    }
+
     Scaffold(
         modifier = modifier,
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { vm.clearDraft(); editing = true },
+                modifier = Modifier.onSizeChanged { newRecipeButtonHeightPx = it.height },
                 icon = { Icon(Icons.Outlined.Add, null) },
                 text = { Text(I18n.t("新建食谱", "New recipe")) },
             )
@@ -74,7 +87,7 @@ fun RecipesScreen(
     ) { pad ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(pad).imePadding(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + fabClearance),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
