@@ -286,7 +286,7 @@ private fun PasteSheet(
             OutlinedTextField(
                 value = paste,
                 onValueChange = onPasteChange,
-                placeholder = { Text(I18n.t("把菜谱原文粘进来", "Paste the recipe text")) },
+                label = { Text(I18n.t("菜谱原文", "Recipe text")) },
                 modifier = Modifier.padding(top = 8.dp).fillMaxWidth()
                     .heightIn(min = 160.dp, max = 260.dp),
             )
