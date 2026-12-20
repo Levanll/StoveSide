@@ -29,6 +29,16 @@ interface StoveDao {
     @Insert
     suspend fun insertRecipe(recipe: Recipe): Long
 
+    @Transaction
+    suspend fun insertNewRecipeWithSteps(recipe: Recipe, steps: List<Step>): Long {
+        require(recipe.id == 0L)
+        val id = insertRecipe(recipe)
+        insertSteps(steps.mapIndexed { index, step ->
+            step.copy(id = 0, recipeId = id, orderNo = index)
+        })
+        return id
+    }
+
     @Update
     suspend fun updateRecipe(recipe: Recipe)
 
