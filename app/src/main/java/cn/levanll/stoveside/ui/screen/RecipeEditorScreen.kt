@@ -52,6 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.onFocusChanged
@@ -288,7 +289,7 @@ private fun PasteSheet(
                 onValueChange = onPasteChange,
                 label = { Text(I18n.t("菜谱原文", "Recipe text")) },
                 modifier = Modifier.padding(top = 8.dp).fillMaxWidth()
-                    .heightIn(min = 160.dp, max = 260.dp),
+                    .heightIn(min = 160.dp, max = 260.dp).testTag("qa_paste_label_field"),
             )
         }
         item {
