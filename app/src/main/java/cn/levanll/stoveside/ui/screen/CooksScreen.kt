@@ -178,10 +178,7 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modif
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("🍲", fontSize = 40.sp)
                         Spacer(Modifier.height(12.dp))
-                        Text(
-                            I18n.t("先建一份食谱，再开火", "Create a recipe, then start cooking"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        CookingEmptyMessage(hasVisibleRecipes = recipes.isNotEmpty())
                     }
                 }
             }
@@ -189,6 +186,21 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modif
 
         items(cooks, key = { it.cook.id }) { cook -> CookCard(vm, cook) }
     }
+}
+
+@Composable
+internal fun CookingEmptyMessage(hasVisibleRecipes: Boolean) {
+    Text(
+        if (hasVisibleRecipes) {
+            I18n.t(
+                "暂无可显示的烹饪流程。可从上方选择食谱开始。",
+                "No cooking sessions to show. Choose a recipe above to start one.",
+            )
+        } else {
+            I18n.t("暂无可显示的烹饪流程。", "No cooking sessions to show.")
+        },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
