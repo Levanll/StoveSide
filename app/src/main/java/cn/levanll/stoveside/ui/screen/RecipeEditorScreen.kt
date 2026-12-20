@@ -1,5 +1,6 @@
 package cn.levanll.stoveside.ui.screen
 
+import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -49,6 +51,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -60,9 +64,25 @@ import cn.levanll.stoveside.data.entity.Step
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
 
+internal object QaDiscardOwner {
+    var vm: StoveViewModel? = null
+    var sheet: View? = null
+    const val NEW = "qa_discard_new"
+    const val EDITOR = "qa_discard_editor"
+    const val DISH = "qa_discard_dish"
+    const val STEP = "qa_discard_step"
+    const val ADD = "qa_discard_add"
+    const val BACK = "qa_discard_back"
+    const val SHEET = "qa_discard_sheet"
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
+    DisposableEffect(vm) {
+        QaDiscardOwner.vm = vm
+        onDispose { if (QaDiscardOwner.vm === vm) QaDiscardOwner.vm = null }
+    }
     val draft by vm.draft.collectAsState()
     var name by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
@@ -106,7 +126,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
             TopAppBar(
                 title = { Text(I18n.t("新建食谱", "New recipe")) },
                 navigationIcon = {
-                    IconButton(onClick = ::requestClose) {
+                    IconButton(onClick = ::requestClose, modifier = Modifier.testTag(QaDiscardOwner.BACK)) {
                         Icon(Icons.Outlined.ArrowBack, I18n.t("返回", "Back"))
                     }
                 },
@@ -122,7 +142,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
         },
     ) { pad ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(pad).imePadding(),
+            Modifier.fillMaxSize().padding(pad).imePadding().testTag(QaDiscardOwner.EDITOR),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -132,7 +152,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
                     onValueChange = { name = it },
                     label = { Text(I18n.t("菜名", "Dish name")) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                    modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus().testTag(QaDiscardOwner.DISH),
                 )
             }
             item {
@@ -148,9 +168,12 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
                     OutlinedButton(onClick = { pasteSession = RecipePasteSession() }) {
                         Text(I18n.t("粘贴菜谱自动拆分", "Paste & auto-split"))
                     }
-                    OutlinedButton(onClick = {
-                        vm.addDraftStep(Step(recipeId = 0, orderNo = draft.size, title = "", durationSec = 0))
-                    }) {
+                    OutlinedButton(
+                        onClick = {
+                            vm.addDraftStep(Step(recipeId = 0, orderNo = draft.size, title = "", durationSec = 0))
+                        },
+                        modifier = Modifier.testTag(QaDiscardOwner.ADD),
+                    ) {
                         Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(I18n.t("加一步", "Add step"))
@@ -194,6 +217,11 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 // 弹层自带 IME 处理，粘贴框独占一屏，最下方文字不会再被键盘盖住
             ) {
+                val sheetView = LocalView.current
+                DisposableEffect(sheetView) {
+                    QaDiscardOwner.sheet = sheetView
+                    onDispose { if (QaDiscardOwner.sheet === sheetView) QaDiscardOwner.sheet = null }
+                }
                 PasteSheet(
                     paste = opening.source,
                     onPasteChange = { text ->
@@ -236,7 +264,7 @@ private fun PasteSheet(
     // One scroll container lets the user reach the preview even when the
     // input or a compact sheet leaves no room for a nested list.
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag(QaDiscardOwner.SHEET),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
     ) {
         item {
@@ -342,7 +370,7 @@ private fun StepEditorCard(
                 },
                 label = { Text(I18n.t("这一步做什么", "What to do")) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus().testTag(QaDiscardOwner.STEP),
             )
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
