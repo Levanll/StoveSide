@@ -377,7 +377,7 @@ private fun PasteSheet(
         if (preview != null) {
             item {
                 Text(
-                    I18n.t("识别结果可再编辑", "Parsed result is editable"),
+                    I18n.t("应用预览后，可在编辑器中修改步骤。", "You can edit the steps in the editor after applying this preview."),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),
