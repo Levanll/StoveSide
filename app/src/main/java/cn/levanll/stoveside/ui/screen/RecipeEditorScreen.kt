@@ -49,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.onFocusChanged
@@ -127,7 +128,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
         },
     ) { pad ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(pad).imePadding(),
+            Modifier.fillMaxSize().padding(pad).imePadding().testTag("qa_step_headings_editor"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -153,7 +154,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
                     OutlinedButton(onClick = { pasteSession = RecipePasteSession() }) {
                         Text(I18n.t("粘贴菜谱自动拆分", "Paste & auto-split"))
                     }
-                    OutlinedButton(onClick = {
+                    OutlinedButton(modifier = Modifier.testTag("qa_step_headings_add"), onClick = {
                         vm.addDraftStep(Step(recipeId = 0, orderNo = draft.size, title = "", durationSec = 0))
                     }) {
                         Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
@@ -347,7 +348,7 @@ private fun StepEditorCard(
                 },
                 label = { Text(I18n.t("这一步做什么", "What to do")) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus().testTag("qa_step_headings_title_$displayOrdinal"),
             )
             Spacer(Modifier.height(6.dp))
             StepDetailFields {
