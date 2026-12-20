@@ -98,6 +98,7 @@ fun RecipeEditorScreen(
     var acceptingSaveResult by remember { mutableStateOf(true) }
     val stepListState = rememberLazyListState()
     var pendingManualStepIndex by remember { mutableStateOf<Int?>(null) }
+    var nextManualOrderNo by remember { mutableStateOf(-1L) }
 
     LaunchedEffect(pendingManualStepIndex, draft.size) {
         val stepIndex = pendingManualStepIndex ?: return@LaunchedEffect
@@ -238,8 +239,14 @@ fun RecipeEditorScreen(
                     }
                     OutlinedButton(enabled = !saving, onClick = {
                         if (!canEditNow()) return@OutlinedButton
-                        val newIndex = vm.draft.value.size
-                        vm.addDraftStep(Step(recipeId = 0, orderNo = newIndex, title = "", durationSec = 0))
+                        val currentSteps = vm.draft.value
+                        val smallestOrderNo = currentSteps.minOfOrNull { it.orderNo }?.toLong() ?: 0L
+                        // Keep temporary manual identities below every current step, even after recreation.
+                        val manualOrderNo = minOf(nextManualOrderNo, smallestOrderNo - 1L)
+                        if (manualOrderNo < Int.MIN_VALUE.toLong()) return@OutlinedButton
+                        val newIndex = currentSteps.size
+                        vm.addDraftStep(Step(recipeId = 0, orderNo = manualOrderNo.toInt(), title = "", durationSec = 0))
+                        nextManualOrderNo = manualOrderNo - 1L
                         pendingManualStepIndex = newIndex
                     }) {
                         Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
