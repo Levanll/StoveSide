@@ -87,6 +87,7 @@ fun RecipesScreen(
         return
     }
 
+    val duplicateNamePositions = remember(recipes) { duplicateRecipeNamePositions(recipes) }
     var newRecipeButtonHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     // Scaffold overlays the FAB on the content. Leave room to scroll the last recipe above it.
@@ -173,7 +174,7 @@ fun RecipesScreen(
                 }
             }
             items(visibleRecipes, key = { it.id }) { r ->
-                val actionLabels = recipeActionLabels(r.name, I18n::t)
+                val actionLabels = recipeActionLabels(r.name, duplicateNamePositions[r.id], I18n::t)
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
