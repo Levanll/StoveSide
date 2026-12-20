@@ -57,10 +57,13 @@ import cn.levanll.stoveside.ui.CookView
 import cn.levanll.stoveside.ui.StepView
 import cn.levanll.stoveside.ui.StoveViewModel
 
+private const val RECENT_RECIPE_LIMIT = 3
+
 @Composable
-fun CooksScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
+fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modifier = Modifier) {
     val cooks by vm.cooks.collectAsState()
     val recipes by vm.recipes.collectAsState()
+    val hasMoreRecipes = recipes.size > RECENT_RECIPE_LIMIT
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -88,7 +91,11 @@ fun CooksScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
         if (recipes.isNotEmpty()) {
             item {
                 Text(
-                    I18n.t("从食谱开始一份", "Start a new cook"),
+                    if (hasMoreRecipes) {
+                        I18n.t("从最近更新的食谱开始", "Start from recently updated recipes")
+                    } else {
+                        I18n.t("从食谱开始一份", "Start a new cook")
+                    },
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -98,7 +105,7 @@ fun CooksScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
-                    recipes.take(3).forEach { r ->
+                    recipes.take(RECENT_RECIPE_LIMIT).forEach { r ->
                         Card(
                             onClick = { vm.startCook(r) },
                             shape = RoundedCornerShape(14.dp),
@@ -124,6 +131,11 @@ fun CooksScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
                                 )
                             }
                         }
+                    }
+                }
+                if (hasMoreRecipes) {
+                    TextButton(onClick = onBrowseRecipes) {
+                        Text(I18n.t("浏览食谱", "Browse recipes"))
                     }
                 }
                 Spacer(Modifier.height(8.dp))
