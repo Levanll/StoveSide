@@ -67,7 +67,11 @@ import cn.levanll.stoveside.ui.StoveViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
+fun RecipeEditorScreen(
+    vm: StoveViewModel,
+    onClose: () -> Unit,
+    onSaved: (Recipe) -> Unit,
+) {
     val draft by vm.draft.collectAsState()
     var name by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
@@ -118,7 +122,8 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
                 actions = {
                     TextButton(
                         onClick = {
-                            vm.saveRecipe(Recipe(name = name.ifBlank { I18n.t("未命名食谱", "Untitled") }, note = note)) { onClose() }
+                            val recipe = Recipe(name = name.ifBlank { I18n.t("未命名食谱", "Untitled") }, note = note)
+                            vm.saveRecipe(recipe) { onSaved(recipe) }
                         },
                         enabled = draft.isNotEmpty(),
                     ) { Text(I18n.t("保存", "Save")) }

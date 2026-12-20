@@ -35,6 +35,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
+import kotlinx.coroutines.isActive
 
 @Composable
 fun RecipesScreen(
@@ -55,13 +58,30 @@ fun RecipesScreen(
 ) {
     val recipes by vm.recipes.collectAsState()
     var editing by remember { mutableStateOf(false) }
+    var showHiddenSaveNotice by remember { mutableStateOf(false) }
+    val currentSearch by rememberUpdatedState(search)
+
+    fun changeSearch(value: String) {
+        showHiddenSaveNotice = false
+        onSearchChange(value)
+    }
     val visibleRecipes = remember(recipes, search) {
         val query = search.trim()
         recipes.filter { recipeMatchesSearch(it.name, it.note, query) }
     }
 
     if (editing) {
-        RecipeEditorScreen(vm, onClose = { editing = false })
+        val editorScope = rememberCoroutineScope()
+        RecipeEditorScreen(
+            vm,
+            onClose = { editing = false },
+            onSaved = { recipe ->
+                if (editorScope.isActive && editing) {
+                    showHiddenSaveNotice = !recipeMatchesSearch(recipe.name, recipe.note, currentSearch.trim())
+                    editing = false
+                }
+            },
+        )
         return
     }
 
@@ -78,7 +98,11 @@ fun RecipesScreen(
         modifier = modifier,
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = { vm.clearDraft(); editing = true },
+                onClick = {
+                    showHiddenSaveNotice = false
+                    vm.clearDraft()
+                    editing = true
+                },
                 modifier = Modifier.onSizeChanged { newRecipeButtonHeightPx = it.height },
                 icon = { Icon(Icons.Outlined.Add, null) },
                 text = { Text(I18n.t("新建食谱", "New recipe")) },
@@ -115,14 +139,27 @@ fun RecipesScreen(
                 item {
                     OutlinedTextField(
                         value = search,
-                        onValueChange = onSearchChange,
+                        onValueChange = ::changeSearch,
                         label = { Text(I18n.t("搜索食谱名称或备注", "Search recipe names or notes")) },
                         singleLine = true,
                         trailingIcon = if (search.isNotEmpty()) {
-                            { TextButton(onClick = { onSearchChange("") }) { Text(I18n.t("清除", "Clear")) } }
+                            { TextButton(onClick = { changeSearch("") }) { Text(I18n.t("清除", "Clear")) } }
                         } else null,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+                if (showHiddenSaveNotice && search.isNotBlank()) {
+                    item {
+                        Column {
+                            Text(
+                                I18n.t("食谱已保存，但不符合当前搜索。", "Recipe saved. It’s hidden by the current search."),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(onClick = { changeSearch("") }) {
+                                Text(I18n.t("查看全部", "Show all"))
+                            }
+                        }
+                    }
                 }
                 if (visibleRecipes.isEmpty()) {
                     item {
