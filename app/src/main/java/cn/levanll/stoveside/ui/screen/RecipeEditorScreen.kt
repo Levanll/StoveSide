@@ -295,7 +295,11 @@ private fun StepEditorCard(
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Outlined.Delete, I18n.t("删除", "Delete"), Modifier.size(16.dp))
+                    Icon(
+                        Icons.Outlined.Delete,
+                        I18n.t("删除第${displayOrdinal}步", "Delete step $displayOrdinal"),
+                        Modifier.size(16.dp),
+                    )
                 }
             }
             OutlinedTextField(
