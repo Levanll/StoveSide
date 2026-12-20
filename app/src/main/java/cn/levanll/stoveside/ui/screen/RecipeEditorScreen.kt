@@ -52,6 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -193,7 +194,7 @@ fun RecipeEditorScreen(
         },
     ) { pad ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(pad).imePadding(),
+            Modifier.fillMaxSize().padding(pad).imePadding().testTag("qa_reject_editor"),
             state = stepListState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -205,7 +206,7 @@ fun RecipeEditorScreen(
                     enabled = !saving,
                     label = { Text(I18n.t("菜名", "Dish name")) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                    modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus().testTag("qa_reject_dish"),
                 )
             }
             item {
@@ -214,7 +215,7 @@ fun RecipeEditorScreen(
                     onValueChange = { if (canEditNow()) note = it },
                     enabled = !saving,
                     label = { Text(I18n.t("整体备注（可选）", "Notes (optional)")) },
-                    modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                    modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus().testTag("qa_reject_note"),
                 )
             }
             item {
@@ -429,7 +430,7 @@ private fun StepEditorCard(
                 },
                 label = { Text(I18n.t("这一步做什么", "What to do")) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus().testTag("qa_reject_step_$displayOrdinal"),
             )
             Spacer(Modifier.height(6.dp))
             StepDetailFields {

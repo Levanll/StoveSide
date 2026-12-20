@@ -231,10 +231,13 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         val steps = _draft.value
         viewModelScope.launch {
             try {
+                QaRecipeRejectionGate.beforeWrite()
                 repo.saveRecipe(recipe, steps)
             } catch (e: SQLiteConstraintException) {
                 if (recipe.id != 0L || onNewRecipeConstraintRejected == null) throw e
+                QaRecipeRejectionGate.beforeFeedback(e)
                 if (canApplyEditorResult()) onNewRecipeConstraintRejected()
+                QaRecipeRejectionGate.afterFeedback()
                 return@launch
             }
             if (canApplyEditorResult()) {
@@ -334,4 +337,9 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleLang(): I18n.Lang = I18n.toggle()
+}
+internal object QaRecipeRejectionGate {
+    var beforeWrite: suspend () -> Unit = {}
+    var beforeFeedback: suspend (SQLiteConstraintException) -> Unit = {}
+    var afterFeedback: () -> Unit = {}
 }
