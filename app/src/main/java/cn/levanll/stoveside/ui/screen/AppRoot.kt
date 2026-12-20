@@ -72,7 +72,11 @@ fun AppRoot(vm: StoveViewModel) {
         },
     ) { pad ->
         when (tab) {
-            0 -> CooksScreen(vm, Modifier.padding(pad))
+            0 -> CooksScreen(
+                vm = vm,
+                onBrowseRecipes = { tab = 1 },
+                modifier = Modifier.padding(pad),
+            )
             1 -> RecipesScreen(
                 vm = vm,
                 search = recipeSearch,
