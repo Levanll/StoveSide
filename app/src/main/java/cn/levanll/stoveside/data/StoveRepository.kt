@@ -23,13 +23,12 @@ class StoveRepository(private val dao: StoveDao) {
 
     suspend fun saveRecipe(recipe: Recipe, steps: List<Step>): Long {
         val now = System.currentTimeMillis()
-        val id = if (recipe.id == 0L) {
-            dao.insertRecipe(recipe.copy(createdAt = now, updatedAt = now))
-        } else {
-            dao.updateRecipe(recipe.copy(updatedAt = now))
-            dao.deleteStepsOf(recipe.id)
-            recipe.id
+        if (recipe.id == 0L) {
+            return dao.insertNewRecipeWithSteps(recipe.copy(createdAt = now, updatedAt = now), steps)
         }
+        dao.updateRecipe(recipe.copy(updatedAt = now))
+        dao.deleteStepsOf(recipe.id)
+        val id = recipe.id
         dao.insertSteps(steps.mapIndexed { i, s -> s.copy(id = 0, recipeId = id, orderNo = i) })
         return id
     }
