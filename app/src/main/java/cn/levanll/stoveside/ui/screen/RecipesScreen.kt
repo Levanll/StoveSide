@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.levanll.stoveside.i18n.I18n
+import cn.levanll.stoveside.ui.RecipeCatalogReadState
 import cn.levanll.stoveside.ui.StoveViewModel
 import kotlinx.coroutines.isActive
 
@@ -58,7 +59,14 @@ fun RecipesScreen(
     onSearchChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val recipes by vm.recipes.collectAsState()
+    val catalog by vm.recipeCatalog.collectAsState()
+    val loadedCatalog = catalog as? RecipeCatalogReadState.Loaded
+    val recipes = loadedCatalog?.recipes.orEmpty()
+    val readStatus = when (catalog) {
+        RecipeCatalogReadState.Loading -> I18n.t("正在读取食谱…", "Loading recipes…")
+        RecipeCatalogReadState.InitialReadFailed -> I18n.t("无法读取食谱。", "Could not load recipes.")
+        is RecipeCatalogReadState.Loaded -> null
+    }
     var editing by remember { mutableStateOf(false) }
     var showHiddenSaveNotice by remember { mutableStateOf(false) }
     val currentSearch by rememberUpdatedState(search)
@@ -124,7 +132,12 @@ fun RecipesScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
             }
-            if (recipes.isEmpty()) {
+            if (readStatus != null) {
+                item {
+                    Text(readStatus, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (loadedCatalog != null && recipes.isEmpty()) {
                 item {
                     Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -138,7 +151,7 @@ fun RecipesScreen(
                     }
                 }
             }
-            if (recipes.isNotEmpty()) {
+            if (loadedCatalog != null && recipes.isNotEmpty()) {
                 item {
                     OutlinedTextField(
                         value = search,

@@ -2,6 +2,7 @@ package cn.levanll.stoveside.ui
 
 import android.app.Application
 import android.database.sqlite.SQLiteConstraintException
+import android.database.sqlite.SQLiteException
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cn.levanll.stoveside.StoveApp
@@ -62,12 +63,20 @@ data class AlarmPrompt(
     val step: CookStep?,
 )
 
+internal sealed interface RecipeCatalogReadState {
+    data object Loading : RecipeCatalogReadState
+    data class Loaded(val recipes: List<Recipe>) : RecipeCatalogReadState
+    data object InitialReadFailed : RecipeCatalogReadState
+}
+
 class StoveViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo: StoveRepository = (app as StoveApp).repository
 
     private val _recipes = MutableStateFlow<List<Recipe>>(emptyList())
     val recipes: StateFlow<List<Recipe>> = _recipes.asStateFlow()
+    private val _recipeCatalog = MutableStateFlow<RecipeCatalogReadState>(RecipeCatalogReadState.Loading)
+    internal val recipeCatalog: StateFlow<RecipeCatalogReadState> = _recipeCatalog.asStateFlow()
 
     private val _cooks = MutableStateFlow<List<CookView>>(emptyList())
     val cooks: StateFlow<List<CookView>> = _cooks.asStateFlow()
@@ -91,7 +100,15 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     // The first refresh can resume on IO before the constructor returns.
     init {
         viewModelScope.launch {
-            repo.recipesFlow().collect { list -> _recipes.value = list }
+            try {
+                repo.recipesFlow().collect { list ->
+                    _recipes.value = list
+                    _recipeCatalog.value = RecipeCatalogReadState.Loaded(list)
+                }
+            } catch (e: SQLiteException) {
+                if (_recipeCatalog.value != RecipeCatalogReadState.Loading) throw e
+                _recipeCatalog.value = RecipeCatalogReadState.InitialReadFailed
+            }
         }
         // 单一刷新循环：数据量很小（几十条），用快照重建比层层 Flow 组合更好读，
         // 也保证"数据库是唯一真相"——UI 不持有任何独立的计时状态。
