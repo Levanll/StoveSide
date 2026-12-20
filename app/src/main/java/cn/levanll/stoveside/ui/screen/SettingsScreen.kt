@@ -403,7 +403,7 @@ private fun UpdateSection() {
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            I18n.t("安装包下载到本应用私有目录，不占用系统内部存储", "APK goes to this app's own folder, not system storage"),
+            I18n.t("安装包保存在本应用专用目录中。下载需要设备有足够的可用空间。", "The APK is saved in this app's own folder. Make sure your device has enough free space before downloading."),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
