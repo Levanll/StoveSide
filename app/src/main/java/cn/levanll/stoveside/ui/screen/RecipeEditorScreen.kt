@@ -50,7 +50,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import cn.levanll.stoveside.data.entity.Recipe
@@ -345,7 +348,7 @@ private fun StepEditorCard(
                 modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
             )
             Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            StepDetailFields {
                 OutlinedTextField(
                     value = minutes,
                     onValueChange = { value ->
@@ -357,9 +360,8 @@ private fun StepEditorCard(
                     },
                     label = { Text(I18n.t("分钟（留空=不计时）", "Minutes (blank = none)")) },
                     singleLine = true,
-                    modifier = Modifier.width(180.dp).scrollIntoViewOnFocus(),
+                    modifier = Modifier.scrollIntoViewOnFocus(),
                 )
-                Spacer(Modifier.width(8.dp))
                 OutlinedTextField(
                     value = note,
                     onValueChange = { value ->
@@ -368,8 +370,42 @@ private fun StepEditorCard(
                     },
                     label = { Text(I18n.t("备注", "Note")) },
                     singleLine = true,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.scrollIntoViewOnFocus(),
                 )
+            }
+        }
+    }
+}
+
+/** Keep the same fields mounted when the editor's available width changes. */
+@Composable
+private fun StepDetailFields(content: @Composable () -> Unit) {
+    Layout(content = content, modifier = Modifier.fillMaxWidth()) { fields, constraints ->
+        val gap = 8.dp.roundToPx()
+        val wide = constraints.hasBoundedWidth && constraints.maxWidth >= 340.dp.roundToPx()
+        fun fieldConstraints(width: Int) = constraints.copy(minWidth = width, maxWidth = width, minHeight = 0)
+        val minutes = fields[0].measure(when {
+            wide -> fieldConstraints(180.dp.roundToPx())
+            constraints.hasBoundedWidth -> fieldConstraints(constraints.maxWidth)
+            else -> constraints.copy(minWidth = 0, minHeight = 0)
+        })
+        val note = fields[1].measure(when {
+            wide -> fieldConstraints(constraints.maxWidth - minutes.width - gap)
+            constraints.hasBoundedWidth -> fieldConstraints(constraints.maxWidth)
+            else -> constraints.copy(minWidth = 0, minHeight = 0)
+        })
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth
+                    else constraints.constrainWidth(maxOf(minutes.width, note.width))
+        val height = constraints.constrainHeight(
+            if (wide) maxOf(minutes.height, note.height) else minutes.height + gap + note.height
+        )
+        layout(width, height) {
+            if (wide) {
+                minutes.placeRelative(0, (height - minutes.height).coerceAtLeast(0) / 2)
+                note.placeRelative(minutes.width + gap, (height - note.height).coerceAtLeast(0) / 2)
+            } else {
+                minutes.placeRelative(0, 0)
+                note.placeRelative(0, minutes.height + gap)
             }
         }
     }
