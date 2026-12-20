@@ -299,6 +299,15 @@ private fun UpdateSection() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
+        Text(
+            I18n.t(
+                "检查更新会连接 GitHub 并发送当前应用版本，不会发送食谱或烹饪记录。",
+                "Checking for updates connects to GitHub and sends the app version, not your recipes or cooking history.",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
                 enabled = !checking && !downloading,
