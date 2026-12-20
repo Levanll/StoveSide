@@ -27,6 +27,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,9 +53,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.levanll.stoveside.i18n.I18n
+import cn.levanll.stoveside.ui.CatalogActionResult
 import cn.levanll.stoveside.ui.RecipeCatalogReadState
 import cn.levanll.stoveside.ui.StoveViewModel
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 @Composable
 fun RecipesScreen(
@@ -73,6 +77,22 @@ fun RecipesScreen(
     var editing by remember { mutableStateOf(false) }
     var showHiddenSaveNotice by remember { mutableStateOf(false) }
     val currentSearch by rememberUpdatedState(search)
+    val actionScope = rememberCoroutineScope()
+    val actionMessages = remember { SnackbarHostState() }
+    var catalogActionPending by remember { mutableStateOf(false) }
+
+    fun actRecipe(operation: ((CatalogActionResult) -> Unit) -> Unit) {
+        if (catalogActionPending) return
+        catalogActionPending = true
+        actionMessages.currentSnackbarData?.dismiss()
+        operation { result ->
+            if (actionScope.isActive) {
+                catalogActionPending = false
+                val message = if (editing) null else catalogActionMessage(result)
+                if (message != null) actionScope.launch { actionMessages.showSnackbar(message) }
+            }
+        }
+    }
 
     fun changeSearch(value: String) {
         showHiddenSaveNotice = false
@@ -123,6 +143,7 @@ fun RecipesScreen(
 
     Scaffold(
         modifier = modifier,
+        snackbarHost = { SnackbarHost(actionMessages) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = {
@@ -234,10 +255,18 @@ fun RecipesScreen(
                                 )
                             }
                         }
-                        IconButton(onClick = { vm.startCook(r) }, modifier = Modifier.align(Alignment.Top)) {
+                        IconButton(
+                            onClick = { actRecipe { vm.startCook(r, it) } },
+                            enabled = !catalogActionPending,
+                            modifier = Modifier.align(Alignment.Top),
+                        ) {
                             Icon(Icons.Outlined.PlayArrow, actionLabels.cook)
                         }
-                        IconButton(onClick = { vm.deleteRecipe(r) }, modifier = Modifier.align(Alignment.Top)) {
+                        IconButton(
+                            onClick = { actRecipe { vm.deleteRecipe(r, it) } },
+                            enabled = !catalogActionPending,
+                            modifier = Modifier.align(Alignment.Top),
+                        ) {
                             Icon(Icons.Outlined.Delete, actionLabels.delete, Modifier.size(18.dp))
                         }
                     }
@@ -245,4 +274,18 @@ fun RecipesScreen(
             }
         }
     }
+}
+
+internal fun catalogActionMessage(result: CatalogActionResult): String? = when (result) {
+    CatalogActionResult.Completed -> null
+    CatalogActionResult.ProtectedByCook -> I18n.t(
+        "此食谱有关联的烹饪记录，未删除食谱或记录。",
+        "This recipe has cooking records. The recipe and its records were kept.",
+    )
+    CatalogActionResult.Missing -> I18n.t("此食谱已不存在。", "This recipe no longer exists.")
+    CatalogActionResult.Changed -> I18n.t("食谱已更改，未执行操作。", "The recipe changed. No action was taken.")
+    CatalogActionResult.StorageUnconfirmed -> I18n.t(
+        "无法确认操作结果，请先检查当前列表。",
+        "Couldn't confirm the result. Check the current list first.",
+    )
 }

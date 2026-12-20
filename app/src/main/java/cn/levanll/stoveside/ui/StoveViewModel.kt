@@ -7,6 +7,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cn.levanll.stoveside.StoveApp
 import cn.levanll.stoveside.data.StoveRepository
+import cn.levanll.stoveside.data.dao.RecipeDeleteResult
+import cn.levanll.stoveside.data.dao.RecipeStartResult
 import cn.levanll.stoveside.data.entity.Cook
 import cn.levanll.stoveside.data.entity.CookStep
 import cn.levanll.stoveside.data.entity.Recipe
@@ -25,6 +27,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal enum class CatalogActionResult { Completed, ProtectedByCook, Missing, Changed, StorageUnconfirmed }
 
 /** 单步运行态：数据来自 Room，倒计时由 ticker 派生，不落库 */
 data class StepView(val step: CookStep, val remainingMs: Long) {
@@ -262,13 +266,45 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deleteRecipe(recipe: Recipe) = launchAction { repo.deleteRecipe(recipe.id) }
+    internal fun deleteRecipe(recipe: Recipe, onResult: (CatalogActionResult) -> Unit) {
+        runCatalogAction(onResult) {
+            when (repo.deleteRecipe(recipe)) {
+                RecipeDeleteResult.Deleted -> CatalogActionResult.Completed
+                RecipeDeleteResult.ProtectedByCook -> CatalogActionResult.ProtectedByCook
+                RecipeDeleteResult.Missing -> CatalogActionResult.Missing
+                RecipeDeleteResult.Changed -> CatalogActionResult.Changed
+            }
+        }
+    }
+
+    private fun runCatalogAction(
+        onResult: (CatalogActionResult) -> Unit,
+        operation: suspend () -> CatalogActionResult,
+    ) {
+        viewModelScope.launch {
+            val result = try {
+                operation()
+            } catch (_: SQLiteException) {
+                CatalogActionResult.StorageUnconfirmed
+            }
+            onResult(result)
+            if (result == CatalogActionResult.Completed) refresh()
+        }
+    }
 
     // ---------- 实例 ----------
 
     internal suspend fun readRecipeSteps(recipeId: Long): List<Step> = repo.stepsOf(recipeId)
 
-    fun startCook(recipe: Recipe) = launchAction { repo.startCook(recipe) }
+    internal fun startCook(recipe: Recipe, onResult: (CatalogActionResult) -> Unit) {
+        runCatalogAction(onResult) {
+            when (repo.startCook(recipe)) {
+                is RecipeStartResult.Started -> CatalogActionResult.Completed
+                RecipeStartResult.Missing -> CatalogActionResult.Missing
+                RecipeStartResult.Changed -> CatalogActionResult.Changed
+            }
+        }
+    }
 
     fun deleteCook(cook: Cook) = launchAction {
         repo.deleteCook(cook.id)
