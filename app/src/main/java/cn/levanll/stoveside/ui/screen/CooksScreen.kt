@@ -86,11 +86,7 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modif
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        I18n.t("${cooks.size} 个流程 · 每秒刷新", "${cooks.size} running · live"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    CookingSessionTally(cooks.size)
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -193,6 +189,15 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modif
 
         items(cooks, key = { it.cook.id }) { cook -> CookCard(vm, cook) }
     }
+}
+
+@Composable
+internal fun CookingSessionTally(shownCount: Int) {
+    Text(
+        I18n.t("显示 $shownCount 个烹饪流程", "Cooking sessions shown: $shownCount"),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
