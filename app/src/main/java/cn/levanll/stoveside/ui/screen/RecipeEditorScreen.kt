@@ -52,7 +52,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.Layout
@@ -61,6 +63,7 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.domain.RecipeParser
@@ -85,6 +88,10 @@ fun RecipeEditorScreen(
     var pasteSession by remember { mutableStateOf<RecipePasteSession?>(null) }
     var appliedPasteGeneration by remember { mutableStateOf(0L) }
     var confirmingDiscard by remember { mutableStateOf(false) }
+    val saveScope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var showSaveRejected by remember { mutableStateOf(false) }
+    var acceptingSaveResult by remember { mutableStateOf(true) }
     val stepListState = rememberLazyListState()
     var pendingManualStepIndex by remember { mutableStateOf<Int?>(null) }
 
@@ -98,11 +105,19 @@ fun RecipeEditorScreen(
         if (pendingManualStepIndex == stepIndex) pendingManualStepIndex = null
     }
 
+    fun canEditNow() = !saving && acceptingSaveResult
+
+    fun closeEditor() {
+        acceptingSaveResult = false
+        onClose()
+    }
+
     fun requestClose() {
+        if (saving || !acceptingSaveResult) return
         if (name.isNotEmpty() || note.isNotEmpty() || vm.draft.value.isNotEmpty()) {
             confirmingDiscard = true
         } else {
-            onClose()
+            closeEditor()
         }
     }
 
@@ -121,7 +136,7 @@ fun RecipeEditorScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmingDiscard = false
-                    onClose()
+                    closeEditor()
                 }) {
                     Text(I18n.t("放弃草稿", "Discard draft"))
                 }
@@ -131,23 +146,50 @@ fun RecipeEditorScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(I18n.t("新建食谱", "New recipe")) },
-                navigationIcon = {
-                    IconButton(onClick = ::requestClose) {
-                        Icon(Icons.Outlined.ArrowBack, I18n.t("返回", "Back"))
-                    }
-                },
-                actions = {
-                    TextButton(
-                        onClick = {
-                            val recipe = Recipe(name = name.ifBlank { I18n.t("未命名食谱", "Untitled") }, note = note)
-                            vm.saveRecipe(recipe) { onSaved(recipe) }
-                        },
-                        enabled = draft.isNotEmpty(),
-                    ) { Text(I18n.t("保存", "Save")) }
-                },
-            )
+            Column {
+                TopAppBar(
+                    title = { Text(I18n.t("新建食谱", "New recipe")) },
+                    navigationIcon = {
+                        IconButton(onClick = ::requestClose, enabled = !saving) {
+                            Icon(Icons.Outlined.ArrowBack, I18n.t("返回", "Back"))
+                        }
+                    },
+                    actions = {
+                        TextButton(
+                            onClick = {
+                                if (saving || !acceptingSaveResult || pasteSession != null ||
+                                    confirmingDiscard || vm.draft.value.isEmpty()
+                                ) return@TextButton
+                                saving = true
+                                showSaveRejected = false
+                                val recipe = Recipe(name = name.ifBlank { I18n.t("未命名食谱", "Untitled") }, note = note)
+                                vm.saveRecipe(
+                                    recipe,
+                                    canApplyEditorResult = { acceptingSaveResult && saveScope.isActive },
+                                    onNewRecipeConstraintRejected = {
+                                        saving = false
+                                        showSaveRejected = true
+                                    },
+                                ) {
+                                    acceptingSaveResult = false
+                                    onSaved(recipe)
+                                }
+                            },
+                            enabled = draft.isNotEmpty() && !saving,
+                        ) {
+                            Text(if (saving) I18n.t("正在保存", "Saving") else I18n.t("保存", "Save"))
+                        }
+                    },
+                )
+                if (showSaveRejected) {
+                    Text(
+                        I18n.t("未能保存食谱，草稿仍在。", "Could not save the recipe. Your draft is still here."),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+            }
         },
     ) { pad ->
         LazyColumn(
@@ -159,7 +201,8 @@ fun RecipeEditorScreen(
             item {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { if (canEditNow()) name = it },
+                    enabled = !saving,
                     label = { Text(I18n.t("菜名", "Dish name")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
@@ -168,17 +211,19 @@ fun RecipeEditorScreen(
             item {
                 OutlinedTextField(
                     value = note,
-                    onValueChange = { note = it },
+                    onValueChange = { if (canEditNow()) note = it },
+                    enabled = !saving,
                     label = { Text(I18n.t("整体备注（可选）", "Notes (optional)")) },
                     modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
                 )
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { pasteSession = RecipePasteSession() }) {
+                    OutlinedButton(enabled = !saving, onClick = { if (canEditNow()) pasteSession = RecipePasteSession() }) {
                         Text(I18n.t("粘贴菜谱自动拆分", "Paste & auto-split"))
                     }
-                    OutlinedButton(onClick = {
+                    OutlinedButton(enabled = !saving, onClick = {
+                        if (!canEditNow()) return@OutlinedButton
                         val newIndex = vm.draft.value.size
                         vm.addDraftStep(Step(recipeId = 0, orderNo = newIndex, title = "", durationSec = 0))
                         pendingManualStepIndex = newIndex
@@ -196,11 +241,13 @@ fun RecipeEditorScreen(
                     StepEditorCard(
                         step = step,
                         displayOrdinal = index + 1,
+                        enabled = !saving,
+                        canEditNow = ::canEditNow,
                         onChange = { transform ->
-                            if (generation == appliedPasteGeneration) vm.updateDraftStep(index, transform)
+                            if (canEditNow() && generation == appliedPasteGeneration) vm.updateDraftStep(index, transform)
                         },
                         onDelete = {
-                            if (generation == appliedPasteGeneration) {
+                            if (canEditNow() && generation == appliedPasteGeneration) {
                                 pendingManualStepIndex = null
                                 vm.removeDraftStep(index)
                             }
@@ -245,7 +292,7 @@ fun RecipeEditorScreen(
                         }
                     },
                     onUse = {
-                        pasteSession?.takeIf { it.isSameOpening(opening) }
+                        pasteSession.takeIf { canEditNow() }?.takeIf { it.isSameOpening(opening) }
                             ?.recipeFor(displayedPreview)?.let { recipe ->
                                 if (name.isBlank()) name = recipe.name
                                 appliedPasteGeneration += 1
@@ -343,6 +390,8 @@ private fun Modifier.scrollIntoViewOnFocus(): Modifier {
 private fun StepEditorCard(
     step: Step,
     displayOrdinal: Int,
+    enabled: Boolean,
+    canEditNow: () -> Boolean,
     onChange: ((Step) -> Step) -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -362,7 +411,7 @@ private fun StepEditorCard(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f).semantics { heading() },
                 )
-                IconButton(onClick = onDelete) {
+                IconButton(onClick = onDelete, enabled = enabled) {
                     Icon(
                         Icons.Outlined.Delete,
                         I18n.t("删除第${displayOrdinal}步", "Delete step $displayOrdinal"),
@@ -371,8 +420,10 @@ private fun StepEditorCard(
                 }
             }
             OutlinedTextField(
+                enabled = enabled,
                 value = title,
                 onValueChange = { value ->
+                    if (!canEditNow()) return@OutlinedTextField
                     title = value
                     onChange { it.copy(title = value) }
                 },
@@ -383,8 +434,10 @@ private fun StepEditorCard(
             Spacer(Modifier.height(6.dp))
             StepDetailFields {
                 OutlinedTextField(
+                    enabled = enabled,
                     value = minutes,
                     onValueChange = { value ->
+                        if (!canEditNow()) return@OutlinedTextField
                         if (value.all { it.isDigit() }) {
                             minutes = value
                             val durationSec = (value.toIntOrNull() ?: 0) * 60
@@ -396,8 +449,10 @@ private fun StepEditorCard(
                     modifier = Modifier.scrollIntoViewOnFocus(),
                 )
                 OutlinedTextField(
+                    enabled = enabled,
                     value = note,
                     onValueChange = { value ->
+                        if (!canEditNow()) return@OutlinedTextField
                         note = value
                         onChange { it.copy(note = value) }
                     },

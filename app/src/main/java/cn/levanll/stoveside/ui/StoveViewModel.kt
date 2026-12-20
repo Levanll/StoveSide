@@ -1,6 +1,7 @@
 package cn.levanll.stoveside.ui
 
 import android.app.Application
+import android.database.sqlite.SQLiteConstraintException
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cn.levanll.stoveside.StoveApp
@@ -221,12 +222,26 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveRecipe(recipe: Recipe, onDone: () -> Unit = {}) {
+    fun saveRecipe(
+        recipe: Recipe,
+        canApplyEditorResult: () -> Boolean = { true },
+        onNewRecipeConstraintRejected: (() -> Unit)? = null,
+        onDone: () -> Unit = {},
+    ) {
         val steps = _draft.value
-        launchAction {
-            repo.saveRecipe(recipe, steps)
-            _draft.value = emptyList()
-            onDone()
+        viewModelScope.launch {
+            try {
+                repo.saveRecipe(recipe, steps)
+            } catch (e: SQLiteConstraintException) {
+                if (recipe.id != 0L || onNewRecipeConstraintRejected == null) throw e
+                if (canApplyEditorResult()) onNewRecipeConstraintRejected()
+                return@launch
+            }
+            if (canApplyEditorResult()) {
+                _draft.value = emptyList()
+                onDone()
+            }
+            refresh()
         }
     }
 
