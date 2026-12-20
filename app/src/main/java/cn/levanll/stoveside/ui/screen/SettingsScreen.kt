@@ -44,6 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -277,6 +278,20 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
         }
     }
 }
+internal object QaUpdateStatusSource {
+    val requests = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile var response = kotlinx.coroutines.CompletableDeferred<Result<UpdateChecker.Release>>()
+
+    suspend fun check(): Result<UpdateChecker.Release> {
+        val pending = response
+        requests.incrementAndGet()
+        return pending.await()
+    }
+}
+
+@Composable
+internal fun QaUpdateStatusSection() = UpdateSection()
+
 @Composable
 private fun UpdateSection() {
     val ctx = LocalContext.current
@@ -307,7 +322,7 @@ private fun UpdateSection() {
                     release = null
                     status = ""
                     scope.launch {
-                        val r = UpdateChecker.check()
+                        val r = QaUpdateStatusSource.check()
                         checking = false
                         r.onSuccess {
                             release = it
@@ -398,7 +413,7 @@ private fun UpdateSection() {
                 ) { Text(if (downloading) I18n.t("下载中…", "Downloading…") else I18n.t("下载到手机", "Download")) }
             }
         }
-        Box(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+        Box(Modifier.testTag("qa_update_live_status").semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
             if (status.isNotBlank()) {
                 Text(
                     status, modifier = Modifier.padding(top = 6.dp),
