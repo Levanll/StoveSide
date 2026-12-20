@@ -52,6 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -207,7 +208,7 @@ fun RecipeEditorScreen(
         },
     ) { pad ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(pad).imePadding(),
+            Modifier.fillMaxSize().padding(pad).imePadding().testTag("qa_blank_editor"),
             state = stepListState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -219,7 +220,7 @@ fun RecipeEditorScreen(
                     enabled = !saving,
                     label = { Text(I18n.t("菜名", "Dish name")) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                    modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus().testTag("qa_blank_name"),
                 )
             }
             item {
@@ -443,7 +444,7 @@ private fun StepEditorCard(
                 },
                 label = { Text(I18n.t("这一步做什么", "What to do")) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus().testTag("qa_blank_title_$displayOrdinal"),
             )
             Spacer(Modifier.height(6.dp))
             StepDetailFields {
@@ -472,7 +473,7 @@ private fun StepEditorCard(
                     },
                     label = { Text(I18n.t("备注", "Note")) },
                     singleLine = true,
-                    modifier = Modifier.scrollIntoViewOnFocus(),
+                    modifier = Modifier.scrollIntoViewOnFocus().testTag("qa_blank_step_note_$displayOrdinal"),
                 )
             }
         }
