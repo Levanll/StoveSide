@@ -15,14 +15,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.data.entity.Step
 import cn.levanll.stoveside.i18n.I18n
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+
+internal object QaRecipeStepsRead {
+    class Gate(val target: Long, val fail: Boolean) {
+        val entered = CompletableDeferred<Long>()
+        val release = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+    }
+
+    @Volatile var pending: Gate? = null
+}
 
 private sealed interface RecipeStepsRead {
     data object Loading : RecipeStepsRead
@@ -38,7 +51,18 @@ internal fun RecipeStepsDialog(
 ) {
     val read by produceState<RecipeStepsRead>(RecipeStepsRead.Loading, recipe.id) {
         val result = try {
-            RecipeStepsRead.Loaded(readSteps(recipe.id))
+            val steps = readSteps(recipe.id)
+            QaRecipeStepsRead.pending?.takeIf { it.target == recipe.id }?.let { gate ->
+                gate.entered.complete(recipe.id)
+                try {
+                    gate.release.await()
+                } catch (e: CancellationException) {
+                    gate.cancelled.complete(Unit)
+                    throw e
+                }
+                if (gate.fail) throw SQLiteException("QA recipe steps preview")
+            }
+            RecipeStepsRead.Loaded(steps)
         } catch (_: SQLiteException) {
             RecipeStepsRead.Failed
         }
@@ -50,7 +74,7 @@ internal fun RecipeStepsDialog(
         title = { Text(I18n.t("食谱步骤", "Recipe steps")) },
         text = {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).testTag("qa_recipe_preview_list"),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {
