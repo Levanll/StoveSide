@@ -18,6 +18,22 @@ internal fun duplicateRecipeNamePositions(recipes: List<Recipe>): Map<Long, Reci
     }
 }
 
+private fun RecipeNamePosition?.zhSuffix(): String =
+    this?.let { "（同名食谱第 ${it.ordinal} 份，共 ${it.total} 份）" }.orEmpty()
+
+private fun RecipeNamePosition?.enSuffix(): String =
+    this?.let { " (${it.ordinal} of ${it.total} recipes with this name)" }.orEmpty()
+
+internal fun recipeViewStepsLabel(
+    name: String,
+    position: RecipeNamePosition?,
+    translate: (zh: String, en: String) -> String,
+): String = if (name.isBlank()) {
+    translate("查看步骤", "View steps")
+} else {
+    translate("查看步骤：$name${position.zhSuffix()}", "View steps: $name${position.enSuffix()}")
+}
+
 internal data class RecipeActionLabels(val cook: String, val delete: String)
 
 internal fun recipeActionLabels(
@@ -30,8 +46,8 @@ internal fun recipeActionLabels(
         delete = translate("删除食谱", "Delete recipe"),
     )
 } else {
-    val zhPosition = position?.let { "（同名食谱第 ${it.ordinal} 份，共 ${it.total} 份）" }.orEmpty()
-    val enPosition = position?.let { " (${it.ordinal} of ${it.total} recipes with this name)" }.orEmpty()
+    val zhPosition = position.zhSuffix()
+    val enPosition = position.enSuffix()
     RecipeActionLabels(
         cook = translate("开始制作：$name$zhPosition", "Cook: $name$enPosition"),
         delete = translate("删除食谱：$name$zhPosition", "Delete recipe: $name$enPosition"),
