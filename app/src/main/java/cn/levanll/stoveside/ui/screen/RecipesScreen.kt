@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -137,7 +138,7 @@ fun RecipesScreen(
         },
     ) { pad ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(pad).imePadding(),
+            modifier = Modifier.fillMaxSize().padding(pad).imePadding().testTag("qa_steps_labels_catalog"),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + fabClearance),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -177,7 +178,7 @@ fun RecipesScreen(
                         trailingIcon = if (search.isNotEmpty()) {
                             { TextButton(onClick = { changeSearch("") }) { Text(I18n.t("清除", "Clear")) } }
                         } else null,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().testTag("qa_steps_labels_search"),
                     )
                 }
                 if (showHiddenSaveNotice && search.isNotBlank()) {
