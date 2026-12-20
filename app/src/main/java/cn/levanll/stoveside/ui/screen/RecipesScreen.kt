@@ -40,10 +40,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,7 +104,7 @@ fun RecipesScreen(
                     vm.clearDraft()
                     editing = true
                 },
-                modifier = Modifier.onSizeChanged { newRecipeButtonHeightPx = it.height },
+                modifier = Modifier.onSizeChanged { newRecipeButtonHeightPx = it.height }.testTag("qa_paste_replace_new_recipe"),
                 icon = { Icon(Icons.Outlined.Add, null) },
                 text = { Text(I18n.t("新建食谱", "New recipe")) },
             )
@@ -180,12 +179,7 @@ fun RecipesScreen(
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(
-                                r.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.semantics { heading() },
-                            )
+                            Text(r.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             if (r.note.isNotBlank()) {
                                 Text(
                                     r.note,

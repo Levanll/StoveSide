@@ -52,6 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -207,7 +208,7 @@ fun RecipeEditorScreen(
         },
     ) { pad ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(pad).imePadding(),
+            Modifier.fillMaxSize().padding(pad).imePadding().testTag("qa_paste_replace_editor"),
             state = stepListState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -351,7 +352,7 @@ private fun PasteSheet(
                 onValueChange = onPasteChange,
                 label = { Text(I18n.t("菜谱原文", "Recipe text")) },
                 modifier = Modifier.padding(top = 8.dp).fillMaxWidth()
-                    .heightIn(min = 160.dp, max = 260.dp),
+                    .heightIn(min = 160.dp, max = 260.dp).testTag("qa_paste_replace_text"),
             )
         }
         item {
@@ -450,7 +451,7 @@ private fun StepEditorCard(
                 },
                 label = { Text(I18n.t("这一步做什么", "What to do")) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus().testTag("qa_paste_replace_manual_$displayOrdinal"),
             )
             Spacer(Modifier.height(6.dp))
             StepDetailFields {
