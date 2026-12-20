@@ -75,6 +75,9 @@ import cn.levanll.stoveside.ui.StoveViewModel
 // Dish name, recipe notes, and add/paste controls precede the draft steps.
 private const val RECIPE_EDITOR_HEADER_ITEMS = 3
 
+internal fun hasMeaningfulRecipeStep(steps: List<Step>): Boolean =
+    steps.any { it.title.isNotBlank() || it.note.isNotBlank() || it.durationSec > 0 }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecipeEditorScreen(
@@ -83,6 +86,7 @@ fun RecipeEditorScreen(
     onSaved: (Recipe) -> Unit,
 ) {
     val draft by vm.draft.collectAsState()
+    val canSaveDraft = hasMeaningfulRecipeStep(draft)
     var name by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var pasteSession by remember { mutableStateOf<RecipePasteSession?>(null) }
@@ -158,7 +162,7 @@ fun RecipeEditorScreen(
                         TextButton(
                             onClick = {
                                 if (saving || !acceptingSaveResult || pasteSession != null ||
-                                    confirmingDiscard || vm.draft.value.isEmpty()
+                                    confirmingDiscard || !hasMeaningfulRecipeStep(vm.draft.value)
                                 ) return@TextButton
                                 saving = true
                                 showSaveRejected = false
@@ -175,12 +179,22 @@ fun RecipeEditorScreen(
                                     onSaved(recipe)
                                 }
                             },
-                            enabled = draft.isNotEmpty() && !saving,
+                            enabled = canSaveDraft && !saving,
                         ) {
                             Text(if (saving) I18n.t("正在保存", "Saving") else I18n.t("保存", "Save"))
                         }
                     },
                 )
+                if (draft.isNotEmpty() && !canSaveDraft && !saving) {
+                    Text(
+                        I18n.t(
+                            "请为至少一个步骤填写内容、备注或大于零的时长。",
+                            "Add a title, note, or positive duration to at least one step.",
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    )
+                }
                 if (showSaveRejected) {
                     Text(
                         I18n.t("未能保存食谱，草稿仍在。", "Could not save the recipe. Your draft is still here."),
