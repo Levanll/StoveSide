@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -67,14 +68,45 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
     var note by remember { mutableStateOf("") }
     var pasteSession by remember { mutableStateOf<RecipePasteSession?>(null) }
     var appliedPasteGeneration by remember { mutableStateOf(0L) }
-    BackHandler(enabled = pasteSession == null, onBack = onClose)
+    var confirmingDiscard by remember { mutableStateOf(false) }
+
+    fun requestClose() {
+        if (name.isNotEmpty() || note.isNotEmpty() || vm.draft.value.isNotEmpty()) {
+            confirmingDiscard = true
+        } else {
+            onClose()
+        }
+    }
+
+    BackHandler(enabled = pasteSession == null && !confirmingDiscard, onBack = ::requestClose)
+
+    if (confirmingDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmingDiscard = false },
+            title = { Text(I18n.t("放弃未保存的食谱？", "Discard unsaved recipe?")) },
+            text = { Text(I18n.t("如果离开，未保存的草稿不会保留。", "If you leave, the unsaved draft won’t be kept.")) },
+            dismissButton = {
+                TextButton(onClick = { confirmingDiscard = false }) {
+                    Text(I18n.t("继续编辑", "Keep editing"))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmingDiscard = false
+                    onClose()
+                }) {
+                    Text(I18n.t("放弃草稿", "Discard draft"))
+                }
+            },
+        )
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(I18n.t("新建食谱", "New recipe")) },
                 navigationIcon = {
-                    IconButton(onClick = onClose) {
+                    IconButton(onClick = ::requestClose) {
                         Icon(Icons.Outlined.ArrowBack, I18n.t("返回", "Back"))
                     }
                 },
