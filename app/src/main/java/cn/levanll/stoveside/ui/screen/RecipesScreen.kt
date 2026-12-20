@@ -187,10 +187,10 @@ fun RecipesScreen(
                                 )
                             }
                         }
-                        IconButton(onClick = { vm.startCook(r) }) {
+                        IconButton(onClick = { vm.startCook(r) }, modifier = Modifier.align(Alignment.Top)) {
                             Icon(Icons.Outlined.PlayArrow, actionLabels.cook)
                         }
-                        IconButton(onClick = { vm.deleteRecipe(r) }) {
+                        IconButton(onClick = { vm.deleteRecipe(r) }, modifier = Modifier.align(Alignment.Top)) {
                             Icon(Icons.Outlined.Delete, actionLabels.delete, Modifier.size(18.dp))
                         }
                     }
