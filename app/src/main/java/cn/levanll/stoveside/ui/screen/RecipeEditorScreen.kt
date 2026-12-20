@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -41,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -48,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.domain.RecipeParser
@@ -64,6 +68,9 @@ import cn.levanll.stoveside.domain.RecipePasteSession
 import cn.levanll.stoveside.data.entity.Step
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
+
+// Dish name, recipe notes, and add/paste controls precede the draft steps.
+private const val RECIPE_EDITOR_HEADER_ITEMS = 3
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,6 +85,18 @@ fun RecipeEditorScreen(
     var pasteSession by remember { mutableStateOf<RecipePasteSession?>(null) }
     var appliedPasteGeneration by remember { mutableStateOf(0L) }
     var confirmingDiscard by remember { mutableStateOf(false) }
+    val stepListState = rememberLazyListState()
+    var pendingManualStepIndex by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(pendingManualStepIndex, draft.size) {
+        val stepIndex = pendingManualStepIndex ?: return@LaunchedEffect
+        if (stepIndex >= draft.size) return@LaunchedEffect
+        val listIndex = RECIPE_EDITOR_HEADER_ITEMS + stepIndex
+        snapshotFlow { stepListState.layoutInfo.totalItemsCount }.first { it > listIndex }
+        if (pendingManualStepIndex != stepIndex) return@LaunchedEffect
+        stepListState.scrollToItem(listIndex)
+        if (pendingManualStepIndex == stepIndex) pendingManualStepIndex = null
+    }
 
     fun requestClose() {
         if (name.isNotEmpty() || note.isNotEmpty() || vm.draft.value.isNotEmpty()) {
@@ -133,6 +152,7 @@ fun RecipeEditorScreen(
     ) { pad ->
         LazyColumn(
             Modifier.fillMaxSize().padding(pad).imePadding(),
+            state = stepListState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -159,7 +179,9 @@ fun RecipeEditorScreen(
                         Text(I18n.t("粘贴菜谱自动拆分", "Paste & auto-split"))
                     }
                     OutlinedButton(onClick = {
-                        vm.addDraftStep(Step(recipeId = 0, orderNo = draft.size, title = "", durationSec = 0))
+                        val newIndex = vm.draft.value.size
+                        vm.addDraftStep(Step(recipeId = 0, orderNo = newIndex, title = "", durationSec = 0))
+                        pendingManualStepIndex = newIndex
                     }) {
                         Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -178,7 +200,10 @@ fun RecipeEditorScreen(
                             if (generation == appliedPasteGeneration) vm.updateDraftStep(index, transform)
                         },
                         onDelete = {
-                            if (generation == appliedPasteGeneration) vm.removeDraftStep(index)
+                            if (generation == appliedPasteGeneration) {
+                                pendingManualStepIndex = null
+                                vm.removeDraftStep(index)
+                            }
                         },
                     )
                 }
@@ -224,6 +249,7 @@ fun RecipeEditorScreen(
                             ?.recipeFor(displayedPreview)?.let { recipe ->
                                 if (name.isBlank()) name = recipe.name
                                 appliedPasteGeneration += 1
+                                pendingManualStepIndex = null
                                 vm.applyPreview(recipe)
                                 pasteSession = null
                             }
