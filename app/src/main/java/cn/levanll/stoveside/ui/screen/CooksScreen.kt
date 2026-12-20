@@ -43,8 +43,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +60,7 @@ import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.CookView
 import cn.levanll.stoveside.ui.StepView
 import cn.levanll.stoveside.ui.StoveViewModel
+import kotlinx.coroutines.isActive
 
 private const val RECENT_RECIPE_LIMIT = 3
 
@@ -64,6 +69,9 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modif
     val cooks by vm.cooks.collectAsState()
     val recipes by vm.recipes.collectAsState()
     val hasMoreRecipes = recipes.size > RECENT_RECIPE_LIMIT
+    val quickStartScope = rememberCoroutineScope()
+    var quickStartPending by remember { mutableStateOf(false) }
+    var quickStartError by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -88,6 +96,20 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modif
             Spacer(Modifier.height(8.dp))
         }
 
+        quickStartError?.let { message ->
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        message,
+                        modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    TextButton(onClick = { quickStartError = null }) {
+                        Text(I18n.t("知道了", "Got it"))
+                    }
+                }
+            }
+        }
+
         if (recipes.isNotEmpty()) {
             item {
                 Text(
@@ -107,7 +129,19 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modif
                 ) {
                     recipes.take(RECENT_RECIPE_LIMIT).forEach { r ->
                         Card(
-                            onClick = { vm.startCook(r) },
+                            onClick = {
+                                if (!quickStartPending) {
+                                    quickStartPending = true
+                                    quickStartError = null
+                                    vm.startCook(r) { result ->
+                                        if (quickStartScope.isActive) {
+                                            quickStartPending = false
+                                            quickStartError = catalogActionMessage(result)
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !quickStartPending,
                             shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,

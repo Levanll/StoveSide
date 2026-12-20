@@ -33,30 +33,9 @@ class StoveRepository(private val dao: StoveDao) {
         return id
     }
 
-    suspend fun deleteRecipe(id: Long) = dao.deleteRecipe(id)
+    suspend fun deleteRecipe(recipe: Recipe) = dao.deleteRecipeFromCatalog(recipe)
 
-    /**
-     * 开一份新的烹饪实例：把模板步骤整体拷贝一份。
-     * 拷贝而非引用，是为了让"这次烹饪"独立于模板之后的任何修改。
-     */
-    suspend fun startCook(recipe: Recipe): Long {
-        val steps = dao.steps(recipe.id)
-        val seq = dao.activeCookCount(recipe.id) + 1
-        val cookId = dao.insertCook(Cook(recipeId = recipe.id, label = "#$seq"))
-        dao.insertCookSteps(
-            steps.map { s ->
-                CookStep(
-                    cookId = cookId,
-                    stepId = s.id,
-                    orderNo = s.orderNo,
-                    title = s.title,
-                    durationSec = s.durationSec,
-                    note = s.note,
-                )
-            }
-        )
-        return cookId
-    }
+    suspend fun startCook(recipe: Recipe) = dao.startCookFromCatalog(recipe)
 
     suspend fun deleteCook(id: Long) = dao.deleteCook(id)
     suspend fun updateCook(cook: Cook) = dao.updateCook(cook)

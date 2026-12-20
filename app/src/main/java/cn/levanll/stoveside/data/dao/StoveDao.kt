@@ -12,6 +12,14 @@ import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.data.entity.Step
 import kotlinx.coroutines.flow.Flow
 
+enum class RecipeDeleteResult { Deleted, ProtectedByCook, Missing, Changed }
+
+sealed interface RecipeStartResult {
+    data class Started(val id: Long) : RecipeStartResult
+    data object Missing : RecipeStartResult
+    data object Changed : RecipeStartResult
+}
+
 @Dao
 interface StoveDao {
 
@@ -42,8 +50,19 @@ interface StoveDao {
     @Update
     suspend fun updateRecipe(recipe: Recipe)
 
-    @Query("DELETE FROM recipes WHERE id = :id")
-    suspend fun deleteRecipe(id: Long)
+    @Query("DELETE FROM recipes WHERE id = :id AND NOT EXISTS (SELECT 1 FROM cooks WHERE recipe_id = :id)")
+    suspend fun deleteRecipeWithoutCooks(id: Long): Int
+
+    @Transaction
+    suspend fun deleteRecipeFromCatalog(expected: Recipe): RecipeDeleteResult {
+        val current = recipe(expected.id) ?: return RecipeDeleteResult.Missing
+        if (current != expected) return RecipeDeleteResult.Changed
+        return if (deleteRecipeWithoutCooks(expected.id) == 1) {
+            RecipeDeleteResult.Deleted
+        } else {
+            RecipeDeleteResult.ProtectedByCook
+        }
+    }
 
     @Query("SELECT * FROM steps WHERE recipe_id = :recipeId ORDER BY order_no")
     fun observeSteps(recipeId: Long): Flow<List<Step>>
@@ -83,6 +102,32 @@ interface StoveDao {
 
     @Query("SELECT COUNT(*) FROM cooks WHERE recipe_id = :recipeId AND status != 'archived'")
     suspend fun activeCookCount(recipeId: Long): Int
+
+    /**
+     * 开一份新的烹饪实例：把模板步骤整体拷贝一份。
+     * 拷贝而非引用，是为了让"这次烹饪"独立于模板之后的任何修改。
+     */
+    @Transaction
+    suspend fun startCookFromCatalog(expected: Recipe): RecipeStartResult {
+        val current = recipe(expected.id) ?: return RecipeStartResult.Missing
+        if (current != expected) return RecipeStartResult.Changed
+        val steps = steps(current.id)
+        val seq = activeCookCount(current.id) + 1
+        val cookId = insertCook(Cook(recipeId = current.id, label = "#$seq"))
+        insertCookSteps(
+            steps.map { s ->
+                CookStep(
+                    cookId = cookId,
+                    stepId = s.id,
+                    orderNo = s.orderNo,
+                    title = s.title,
+                    durationSec = s.durationSec,
+                    note = s.note,
+                )
+            }
+        )
+        return RecipeStartResult.Started(cookId)
+    }
 
     @Insert
     suspend fun insertCook(cook: Cook): Long
