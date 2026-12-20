@@ -266,6 +266,8 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- 实例 ----------
 
+    internal suspend fun readRecipeSteps(recipeId: Long): List<Step> = repo.stepsOf(recipeId)
+
     fun startCook(recipe: Recipe) = launchAction { repo.startCook(recipe) }
 
     fun deleteCook(cook: Cook) = launchAction {

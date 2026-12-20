@@ -30,6 +30,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -93,6 +95,19 @@ fun RecipesScreen(
             },
         )
         return
+    }
+
+    var selectedRecipeId by remember { mutableStateOf<Long?>(null) }
+    val selectedRecipe = selectedRecipeId?.let { id -> recipes.firstOrNull { it.id == id } }
+    LaunchedEffect(selectedRecipeId, selectedRecipe?.id) {
+        if (selectedRecipeId != null && selectedRecipe == null) selectedRecipeId = null
+    }
+    selectedRecipe?.let { recipe ->
+        key(recipe.id) {
+            RecipeStepsDialog(recipe, readSteps = vm::readRecipeSteps) {
+                if (selectedRecipeId == recipe.id) selectedRecipeId = null
+            }
+        }
     }
 
     val duplicateNamePositions = remember(recipes) { duplicateRecipeNamePositions(recipes) }
@@ -200,6 +215,11 @@ fun RecipesScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.semantics { heading() },
                             )
+                            TextButton(onClick = {
+                                if (selectedRecipeId == null && recipes.any { it.id == r.id }) {
+                                    selectedRecipeId = r.id
+                                }
+                            }) { Text(I18n.t("查看步骤", "View steps")) }
                             if (r.note.isNotBlank()) {
                                 Text(
                                     r.note,
