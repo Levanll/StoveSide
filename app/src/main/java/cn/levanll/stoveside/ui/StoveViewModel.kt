@@ -5,6 +5,8 @@ import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteException
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CompletableDeferred
+import java.util.concurrent.atomic.AtomicInteger
 import cn.levanll.stoveside.StoveApp
 import cn.levanll.stoveside.data.StoveRepository
 import cn.levanll.stoveside.data.entity.Cook
@@ -63,6 +65,16 @@ data class AlarmPrompt(
     val step: CookStep?,
 )
 
+internal object QaInitialRecipeRead {
+    class Gate(val fail: Boolean) {
+        val entered = CompletableDeferred<Int>()
+        val release = CompletableDeferred<Unit>()
+        val firstObservations = AtomicInteger()
+    }
+
+    @Volatile var pending: Gate? = null
+}
+
 internal sealed interface RecipeCatalogReadState {
     data object Loading : RecipeCatalogReadState
     data class Loaded(val recipes: List<Recipe>) : RecipeCatalogReadState
@@ -102,6 +114,14 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 repo.recipesFlow().collect { list ->
+                    if (_recipeCatalog.value == RecipeCatalogReadState.Loading) {
+                        QaInitialRecipeRead.pending?.let { gate ->
+                            gate.firstObservations.incrementAndGet()
+                            gate.entered.complete(list.size)
+                            gate.release.await()
+                            if (gate.fail) throw SQLiteException("QA first recipe observation")
+                        }
+                    }
                     _recipes.value = list
                     _recipeCatalog.value = RecipeCatalogReadState.Loaded(list)
                 }
