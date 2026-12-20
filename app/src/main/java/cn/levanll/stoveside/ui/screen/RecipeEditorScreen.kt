@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -51,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
@@ -63,9 +65,22 @@ import cn.levanll.stoveside.data.entity.Step
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
 
+internal object QaResponsiveNoteOwner {
+    var vm: StoveViewModel? = null
+    const val NEW = "qa_responsive_note_new"
+    const val EDITOR = "qa_responsive_note_editor"
+    const val ADD = "qa_responsive_note_add"
+    const val MINUTES = "qa_responsive_note_minutes"
+    const val NOTE = "qa_responsive_note_note"
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
+    DisposableEffect(vm) {
+        QaResponsiveNoteOwner.vm = vm
+        onDispose { if (QaResponsiveNoteOwner.vm === vm) QaResponsiveNoteOwner.vm = null }
+    }
     val draft by vm.draft.collectAsState()
     var name by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
@@ -125,7 +140,7 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
         },
     ) { pad ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(pad).imePadding(),
+            Modifier.fillMaxSize().padding(pad).imePadding().testTag(QaResponsiveNoteOwner.EDITOR),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -151,9 +166,12 @@ fun RecipeEditorScreen(vm: StoveViewModel, onClose: () -> Unit) {
                     OutlinedButton(onClick = { pasteSession = RecipePasteSession() }) {
                         Text(I18n.t("粘贴菜谱自动拆分", "Paste & auto-split"))
                     }
-                    OutlinedButton(onClick = {
-                        vm.addDraftStep(Step(recipeId = 0, orderNo = draft.size, title = "", durationSec = 0))
-                    }) {
+                    OutlinedButton(
+                        onClick = {
+                            vm.addDraftStep(Step(recipeId = 0, orderNo = draft.size, title = "", durationSec = 0))
+                        },
+                        modifier = Modifier.testTag(QaResponsiveNoteOwner.ADD),
+                    ) {
                         Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(I18n.t("加一步", "Add step"))
@@ -360,7 +378,7 @@ private fun StepEditorCard(
                     },
                     label = { Text(I18n.t("分钟（留空=不计时）", "Minutes (blank = none)")) },
                     singleLine = true,
-                    modifier = Modifier.scrollIntoViewOnFocus(),
+                    modifier = Modifier.scrollIntoViewOnFocus().testTag(QaResponsiveNoteOwner.MINUTES),
                 )
                 OutlinedTextField(
                     value = note,
@@ -370,7 +388,7 @@ private fun StepEditorCard(
                     },
                     label = { Text(I18n.t("备注", "Note")) },
                     singleLine = true,
-                    modifier = Modifier.scrollIntoViewOnFocus(),
+                    modifier = Modifier.scrollIntoViewOnFocus().testTag(QaResponsiveNoteOwner.NOTE),
                 )
             }
         }
