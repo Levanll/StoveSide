@@ -42,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -207,7 +208,7 @@ fun RecipeEditorScreen(
         },
     ) { pad ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(pad).imePadding(),
+            Modifier.fillMaxSize().padding(pad).imePadding().testTag("qa_duration_editor"),
             state = stepListState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -335,7 +336,7 @@ private fun PasteSheet(
     // One scroll container lets the user reach the preview even when the
     // input or a compact sheet leaves no room for a nested list.
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("qa_duration_paste_sheet"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
     ) {
         item {
@@ -351,7 +352,7 @@ private fun PasteSheet(
                 onValueChange = onPasteChange,
                 label = { Text(I18n.t("菜谱原文", "Recipe text")) },
                 modifier = Modifier.padding(top = 8.dp).fillMaxWidth()
-                    .heightIn(min = 160.dp, max = 260.dp),
+                    .heightIn(min = 160.dp, max = 260.dp).testTag("qa_duration_paste_field"),
             )
         }
         item {
@@ -422,6 +423,7 @@ private fun StepEditorCard(
     var note by remember(step.id, step.orderNo) { mutableStateOf(step.note) }
 
     Card(
+        modifier = Modifier.testTag("qa_duration_step_$displayOrdinal"),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
@@ -478,7 +480,7 @@ private fun StepEditorCard(
                         }
                     } else null,
                     singleLine = true,
-                    modifier = Modifier.scrollIntoViewOnFocus(),
+                    modifier = Modifier.scrollIntoViewOnFocus().testTag("qa_duration_minutes_$displayOrdinal"),
                 )
                 OutlinedTextField(
                     enabled = enabled,
