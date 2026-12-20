@@ -298,6 +298,7 @@ fun RecipeEditorScreen(
                         }
                     },
                     preview = displayedPreview?.recipe,
+                    replacesDraftSteps = draft.isNotEmpty(),
                     onPreview = {
                         pasteSession?.takeIf {
                             it.isSameOpening(opening) && it.source == opening.source
@@ -327,6 +328,7 @@ private fun PasteSheet(
     paste: String,
     onPasteChange: (String) -> Unit,
     preview: RecipeParser.ParsedRecipe?,
+    replacesDraftSteps: Boolean,
     onPreview: () -> Unit,
     onUse: () -> Unit,
 ) {
@@ -362,7 +364,12 @@ private fun PasteSheet(
                 }
                 if (preview != null) {
                     Button(onClick = onUse) {
-                        Text(I18n.t("采用 ${preview.steps.size} 步", "Use ${preview.steps.size} steps"))
+                        val count = preview.steps.size
+                        val steps = if (count == 1) "step" else "steps"
+                        Text(
+                            if (replacesDraftSteps) I18n.t("替换为 ${count} 步", "Replace with $count $steps")
+                            else I18n.t("采用 ${count} 步", "Use $count $steps")
+                        )
                     }
                 }
             }
