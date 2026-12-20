@@ -44,10 +44,14 @@ import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
 
 @Composable
-fun RecipesScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
+fun RecipesScreen(
+    vm: StoveViewModel,
+    search: String,
+    onSearchChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val recipes by vm.recipes.collectAsState()
     var editing by remember { mutableStateOf(false) }
-    var search by remember { mutableStateOf("") }
     val visibleRecipes = remember(recipes, search) {
         val query = search.trim()
         recipes.filter { recipeMatchesSearch(it.name, it.note, query) }
@@ -98,11 +102,11 @@ fun RecipesScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
                 item {
                     OutlinedTextField(
                         value = search,
-                        onValueChange = { search = it },
+                        onValueChange = onSearchChange,
                         label = { Text(I18n.t("搜索食谱名称或备注", "Search recipe names or notes")) },
                         singleLine = true,
                         trailingIcon = if (search.isNotEmpty()) {
-                            { TextButton(onClick = { search = "" }) { Text(I18n.t("清除", "Clear")) } }
+                            { TextButton(onClick = { onSearchChange("") }) { Text(I18n.t("清除", "Clear")) } }
                         } else null,
                         modifier = Modifier.fillMaxWidth(),
                     )
