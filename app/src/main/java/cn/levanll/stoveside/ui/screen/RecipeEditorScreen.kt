@@ -384,8 +384,9 @@ private fun PasteSheet(
                 )
             }
             itemsIndexed(preview.steps) { i, step ->
+                val duration = if (step.durationSec > 0) "${step.durationSec}s" else I18n.t("不计时", "No timer")
                 Text(
-                    "${i + 1}. ${step.title}  ·  ${step.durationSec}s  ${step.note}",
+                    "${i + 1}. ${step.title}  ·  $duration  ${step.note}",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
