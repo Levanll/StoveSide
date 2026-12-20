@@ -52,6 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -335,7 +336,7 @@ private fun PasteSheet(
     // One scroll container lets the user reach the preview even when the
     // input or a compact sheet leaves no room for a nested list.
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("qa_preview_duration_list"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
     ) {
         item {
@@ -351,7 +352,7 @@ private fun PasteSheet(
                 onValueChange = onPasteChange,
                 label = { Text(I18n.t("菜谱原文", "Recipe text")) },
                 modifier = Modifier.padding(top = 8.dp).fillMaxWidth()
-                    .heightIn(min = 160.dp, max = 260.dp),
+                    .heightIn(min = 160.dp, max = 260.dp).testTag("qa_paste_replace_text"),
             )
         }
         item {
