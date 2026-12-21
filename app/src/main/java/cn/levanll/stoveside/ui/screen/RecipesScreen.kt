@@ -234,7 +234,7 @@ fun RecipesScreen(
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                r.name,
+                                recipeDisplayTitle(r.name, position, I18n::t),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.semantics { heading() },
