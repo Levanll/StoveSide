@@ -209,11 +209,7 @@ fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
             SectionCard(I18n.t("关于", "About")) {
                 Text("StoveSide ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    I18n.t("本地计时，不上传任何数据", "All timers are local; nothing is uploaded"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                AboutDataDisclosure()
             }
         }
 
@@ -461,4 +457,16 @@ private fun updateArchiveStatus(result: UpdateArchiveCheck): String = when (resu
         I18n.t("此安装包不属于当前应用，无法继续安装。", "This APK is for a different app and cannot be installed here.")
     UpdateArchiveCheck.NOT_NEWER ->
         I18n.t("此安装包的版本不高于已安装版本。", "This APK is not newer than the installed version.")
+}
+
+@Composable
+internal fun AboutDataDisclosure() {
+    Text(
+        I18n.t(
+            "食谱和烹饪记录默认保存在本机。导出备份时，文件会保存到你选择的位置。检查更新会连接到 GitHub 并发送应用版本。",
+            "Recipes and cooking records stay on this device by default. If you export a backup, the file is saved to the location you choose. Checking for updates connects to GitHub and sends the app version.",
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
