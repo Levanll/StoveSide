@@ -78,7 +78,9 @@ object RecipeParser {
             return build(body, m.range.first, m.range.last + 1, (baseValue * 3600 + 1800).toInt())
         }
         val m = timePattern.find(body) ?: return untimedStep(body)
-        return build(body, m.range.first, m.range.last + 1, toSeconds(m.groupValues[1], m.groupValues[2]))
+        val seconds = toSeconds(m.groupValues[1], m.groupValues[2])
+        if (seconds == 0) return untimedStep(body)
+        return build(body, m.range.first, m.range.last + 1, seconds)
     }
 
     private fun untimedStep(body: String): ParsedStep {
