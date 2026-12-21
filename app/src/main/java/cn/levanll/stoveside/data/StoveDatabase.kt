@@ -23,12 +23,10 @@ abstract class StoveDatabase : RoomDatabase() {
         private var instance: StoveDatabase? = null
 
         fun get(context: Context): StoveDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(
+            instance ?: Room.inMemoryDatabaseBuilder(
                 context.applicationContext,
                 StoveDatabase::class.java,
-                "stoveside.db",
             )
-                .fallbackToDestructiveMigrationOnDowngrade()
                 .build()
                 .also { instance = it }
         }
