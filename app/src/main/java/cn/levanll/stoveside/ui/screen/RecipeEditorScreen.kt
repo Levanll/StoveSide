@@ -426,6 +426,7 @@ private fun StepEditorCard(
 ) {
     var title by remember(step.id, step.orderNo) { mutableStateOf(step.title) }
     var minutes by remember(step.id, step.orderNo) { mutableStateOf(if (step.durationSec > 0) (step.durationSec / 60).toString() else "") }
+    var minutesOutOfRange by remember(step.id, step.orderNo) { mutableStateOf(false) }
     var note by remember(step.id, step.orderNo) { mutableStateOf(step.note) }
 
     Card(
@@ -467,14 +468,24 @@ private fun StepEditorCard(
                     value = minutes,
                     onValueChange = { value ->
                         if (!canEditNow()) return@OutlinedTextField
-                        if (value.all { it.isDigit() }) {
-                            minutes = value
-                            val durationSec = (value.toIntOrNull() ?: 0) * 60
-                            onChange { it.copy(durationSec = durationSec) }
+                        if (!value.all { it.isDigit() }) return@OutlinedTextField
+                        val durationSec = if (value.isEmpty()) 0 else value.toIntOrNull()
+                            ?.takeIf { it in 0..(Int.MAX_VALUE / 60) }?.times(60)
+                        if (durationSec == null) {
+                            minutesOutOfRange = true
+                            return@OutlinedTextField
                         }
+                        minutesOutOfRange = false
+                        minutes = value
+                        onChange { it.copy(durationSec = durationSec) }
                     },
                     label = { Text(I18n.t("分钟（留空=不计时）", "Minutes (blank = none)")) },
-                    supportingText = if (step.durationSec > 0 && step.durationSec % 60 != 0) {
+                    isError = minutesOutOfRange,
+                    supportingText = if (minutesOutOfRange) {
+                        {
+                            Text(I18n.t("分钟数超出范围，已保留原时长。", "Minutes out of range. Previous duration kept."))
+                        }
+                    } else if (step.durationSec > 0 && step.durationSec % 60 != 0) {
                         {
                             Text(
                                 I18n.t(
