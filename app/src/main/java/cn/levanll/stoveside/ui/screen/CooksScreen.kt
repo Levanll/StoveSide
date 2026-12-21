@@ -69,6 +69,9 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modif
     val cooks by vm.cooks.collectAsState()
     val recipes by vm.recipes.collectAsState()
     val hasMoreRecipes = recipes.size > RECENT_RECIPE_LIMIT
+    val duplicateNamePositions = remember(recipes) { duplicateRecipeNamePositions(recipes) }
+    val recentRecipes = remember(recipes) { recipes.take(RECENT_RECIPE_LIMIT) }
+    val hasAmbiguousShortcut = recentRecipes.any { it.id in duplicateNamePositions }
     val quickStartScope = rememberCoroutineScope()
     var quickStartPending by remember { mutableStateOf(false) }
     var quickStartError by remember { mutableStateOf<String?>(null) }
@@ -123,7 +126,7 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modif
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
-                    recipes.take(RECENT_RECIPE_LIMIT).forEach { r ->
+                    recentRecipes.forEach { r ->
                         Card(
                             onClick = {
                                 if (!quickStartPending) {
@@ -155,7 +158,7 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modif
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    r.name,
+                                    recipeDisplayTitle(r.name, duplicateNamePositions[r.id], I18n::t),
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     style = MaterialTheme.typography.labelLarge,
                                 )
@@ -163,7 +166,7 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modif
                         }
                     }
                 }
-                if (hasMoreRecipes) {
+                if (hasMoreRecipes || hasAmbiguousShortcut) {
                     TextButton(onClick = onBrowseRecipes) {
                         Text(I18n.t("浏览食谱", "Browse recipes"))
                     }

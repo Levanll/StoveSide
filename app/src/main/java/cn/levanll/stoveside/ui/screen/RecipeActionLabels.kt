@@ -53,3 +53,12 @@ internal fun recipeActionLabels(
         delete = translate("删除食谱：$name$zhPosition", "Delete recipe: $name$enPosition"),
     )
 }
+
+internal fun recipeDisplayTitle(
+    name: String,
+    position: RecipeNamePosition?,
+    translate: (zh: String, en: String) -> String,
+): String = if (position == null) name else {
+    val suffix = translate("同名 ${position.ordinal}/${position.total}", "Same name ${position.ordinal}/${position.total}")
+    "$name\n$suffix"
+}
