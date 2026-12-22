@@ -32,6 +32,12 @@ jobs:
           gradle-version: '8.9'
           cache-disabled: true
 
+      - name: Verify offline release guard
+        run: python3 -m unittest discover -s scripts -p 'test_*release*.py'
+
+      - name: Verify offline Android upgrade preflight
+        run: python3 -m unittest discover -s scripts -p 'test_check_upgrade_metadata.py'
+
       - name: Check Android SDK
         shell: bash
         run: |
