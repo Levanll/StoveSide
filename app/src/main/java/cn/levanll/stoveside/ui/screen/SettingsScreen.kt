@@ -281,8 +281,8 @@ private fun UpdateSection() {
 internal fun AboutDataDisclosure() {
     Text(
         I18n.t(
-            "食谱和烹饪记录默认保存在本机。应用本身不提供云同步；根据设备和 Android 设置，系统可能备份或转移应用数据。导出数据副本时，文件会保存到你选择的位置，存储提供方可能同步到云端。Next 暂不支持应用内导入或恢复。Next 的应用内更新渠道暂未启用。",
-            "Recipes and cooking records stay on this device by default. The app does not sync to the cloud; depending on your device and Android settings, the system may back up or transfer app data. If you export a data copy, the file is saved to the location you choose, and the storage provider may sync it to the cloud. In-app import and restore are unavailable in Next. The in-app Next update channel is not available yet.",
+            "食谱和烹饪记录保存在本机。应用本身不提供云同步。Next 请求关闭 Android 自动备份，并配置云备份和设备间转移排除规则；遵守规则的设备在重装或换机时不会自动恢复食谱、烹饪记录或设置，厂商行为可能不同。导出数据副本会保存到你选择的位置，存储提供方可能同步到云端。Next 暂不支持应用内导入或恢复，应用内更新渠道也暂未启用。",
+            "Recipes and cooking records stay on this device. The app does not sync to the cloud. Next requests that Android disable automatic backups and has exclusion rules for cloud backup and device transfer. Devices that honor the rules will not automatically restore recipes, cooking records or settings after reinstalling or moving devices; manufacturer behavior may vary. Exported data copies are saved to the location you choose, and the storage provider may sync them to the cloud. In-app import, restore and the Next update channel are unavailable.",
         ),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -298,8 +298,8 @@ internal fun FullDataCopySection(onExport: () -> Unit) {
         Spacer(Modifier.height(6.dp))
         Text(
             I18n.t(
-                "Next 暂不支持应用内导入或恢复。导出文件仅是数据副本，尚未验证能否用于恢复；你选择的存储提供方可能将文件同步到云端。请保留旧版应用及其数据。",
-                "In-app import and restore are unavailable in Next. Exports are data copies, not verified recovery backups; your selected storage provider may sync the file to the cloud. Keep the legacy app and its data.",
+                "Next 请求 Android 关闭自动备份，并配置云备份和设备间转移的应用数据排除规则。在遵守规则的设备上，换机或重装不会自动恢复食谱、烹饪记录或设置；不同厂商的迁移行为可能不同。应用内导入或恢复暂不可用。导出文件仅是数据副本，尚未验证能否用于恢复；存储提供方可能将文件同步到云端。请保留旧版应用及其数据。",
+                "Next requests that Android disable automatic backups and excludes app data in its cloud-backup and device-transfer rules. On devices that honor these rules, recipes, cooking records and settings will not be restored automatically after reinstalling or moving devices; manufacturer transfer behavior may vary. In-app import and restore are unavailable. Exports are data copies, not verified recovery backups; the storage provider may sync the file to the cloud. Keep the legacy app and its data.",
             ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

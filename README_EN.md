@@ -3,7 +3,7 @@
 > **Separate development branch `next`, not a release channel.** For development and synthetic testing only. The application ID is `cn.levanll.stoveside.next` (debug builds add `.debug`); it is separate from legacy `cn.levanll.stoveside`. Keep the legacy app and data; there is no automatic migration.
 
 - There is no official Next APK. Independent production signing and the update channel are not configured or verified. Debug APKs are not official upgrades.
-- Safe full-backup restoration for Next has not been verified. Do not import legacy backups or backups containing active timers. Template export is a recipe data copy; template restore is not available yet.
+- Next requests that Android disable automatic backups and excludes all app data in cloud-backup and device-transfer rules. Devices that honor these rules will not automatically restore recipes, cooking records or settings after reinstalling or moving devices; manufacturer transfer behavior may vary. This does not delete existing local data. In-app import and full restore are unavailable; data copies and recipe-template exports are not verified recovery backups. Keep the legacy app and existing data.
 - The legacy publishing, release-asset modification, manual legacy-emulator QA and build-helper scripts are disabled on this branch. Do not follow the legacy publishing flow.
 - Development verification uses Next-only read-permission GitHub Actions and separately reviewed isolated synthetic tests. The default branch, legacy releases, and website are unchanged.
 
