@@ -1,0 +1,66 @@
+name: Unrelated synthetic Android keyless ZIP fixture (no release)
+on:
+  push:
+    branches: [qa/android-synthetic-keyless-phase-a-20261223]
+permissions:
+  contents: read
+concurrency:
+  group: synthetic-keyless-phase-a
+  cancel-in-progress: false
+jobs:
+  keyless-only:
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/android-synthetic-keyless-phase-a-20261223'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: /usr/bin/bash --noprofile --norc -p -e -o pipefail {0}
+    steps:
+      - name: Checkout exact QA-only source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact unrelated fixture source and run structural synthetic tests
+        env:
+          BASH_ENV: /dev/null
+          ENV: /dev/null
+          LD_PRELOAD: ""
+          LD_LIBRARY_PATH: ""
+          LD_AUDIT: ""
+          LD_DEBUG: ""
+          LD_PROFILE: ""
+          PYTHONPATH: ""
+          PYTHONHOME: ""
+        run: |
+          set -euo pipefail
+          base=b18c489401ad5e7057a521d3367b50c99d80c979
+          [[ "$(/usr/bin/git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(/usr/bin/git cat-file -p HEAD | /usr/bin/sed -n 's/^parent //p')" == "$base" ]]
+          [[ "$(/usr/bin/git rev-parse "$base^{tree}")" == 9ff99ca4c8c476bdaa36f2764e88525ed1c8bbe2 ]]
+          /usr/bin/diff -u <(printf '%s\n' .github/workflows/qa-next-synthetic-keyless-phase-a.yml qa/next-synthetic-keyless/apk_payload.py qa/next-synthetic-keyless/fixture.py qa/next-synthetic-keyless/test_fixture_extras.py) <(/usr/bin/git diff --name-only "$base" HEAD | LC_ALL=C /usr/bin/sort)
+          [[ "$(/usr/bin/git hash-object qa/next-synthetic-keyless/apk_payload.py)" == 6810afeb8faf0e0b4d5d7a2372cd23d0777cf6b5 ]]
+          [[ "$(/usr/bin/git hash-object qa/next-synthetic-keyless/fixture.py)" == d4591b84c81464abc35dd31c1ee6bb0999c3cce4 ]]
+          [[ "$(/usr/bin/git hash-object qa/next-synthetic-keyless/test_fixture_extras.py)" == 052416db07c5fb58d779e8993f6fcb4bf986e9fd ]]
+          cd qa/next-synthetic-keyless
+          /usr/bin/python3 -B -E -s -S -m unittest -v test_fixture_extras
+      - name: Keyless synthetic package and strict ZIP diagnostic only (no installs, upload or signing)
+        env:
+          BASH_ENV: /dev/null
+          ENV: /dev/null
+          LD_PRELOAD: ""
+          LD_LIBRARY_PATH: ""
+          LD_AUDIT: ""
+          LD_DEBUG: ""
+          LD_PROFILE: ""
+          PYTHONPATH: ""
+          PYTHONHOME: ""
+          JAVA_TOOL_OPTIONS: ""
+          JDK_JAVA_OPTIONS: ""
+          _JAVA_OPTIONS: ""
+          CLASSPATH: ""
+        run: |
+          set -euo pipefail
+          cd qa/next-synthetic-keyless
+          /usr/bin/timeout 7m /usr/bin/python3 -B -E -s -S fixture.py
