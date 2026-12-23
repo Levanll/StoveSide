@@ -25,8 +25,9 @@ internal class TemplateCatalogCapture(private val db: StoveDatabase) {
         }
     }
 
-    // Private until the separately reviewed writer can reuse it inside its own transaction.
-    private suspend fun readInsideTransaction(): CatalogCaptureResult {
+    /** Trusted callers must enter this database's own Room transaction first. */
+    internal suspend fun readInsideTransaction(): CatalogCaptureResult {
+        check(db.inTransaction())
         val dao = db.dao()
         val recipeBound = TemplateAppendPlanner.MAX_CATALOG_RECIPES + 1
         val stepBound = TemplateAppendPlanner.MAX_CATALOG_STEPS + 1
