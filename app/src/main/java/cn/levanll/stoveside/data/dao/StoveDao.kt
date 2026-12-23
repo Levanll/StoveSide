@@ -156,6 +156,9 @@ interface StoveDao {
     @Update
     suspend fun updateCookStep(step: CookStep)
 
+    @Query("UPDATE cook_steps SET note = :note WHERE id = :id AND cook_id = :cookId AND step_id = :stepId AND note = :expectedNote")
+    suspend fun updateCookStepNote(id: Long, cookId: Long, stepId: Long, expectedNote: String, note: String): Int
+
     @Update
     suspend fun updateCookSteps(steps: List<CookStep>)
 

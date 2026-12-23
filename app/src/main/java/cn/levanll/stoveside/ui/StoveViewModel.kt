@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal enum class CatalogActionResult { Completed, ProtectedByCook, Missing, Changed, StorageUnconfirmed }
+internal enum class NoteSaveResult { Saved, ChangedOrMissing, StorageUnconfirmed }
 
 /** 单步运行态：数据来自 Room，倒计时由 ticker 派生，不落库 */
 data class StepView(val step: CookStep, val remainingMs: Long) {
@@ -379,8 +380,17 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         _alarmPrompt.value = null
     }
 
-    fun updateNote(step: CookStep, note: String) = launchAction {
-        repo.updateCookStep(step.copy(note = note))
+    internal fun updateNote(step: CookStep, note: String, onResult: (NoteSaveResult) -> Unit) {
+        viewModelScope.launch {
+            val result = try {
+                if (repo.updateCookStepNote(step, note) == 1) NoteSaveResult.Saved
+                else NoteSaveResult.ChangedOrMissing
+            } catch (_: SQLiteException) {
+                NoteSaveResult.StorageUnconfirmed
+            }
+            onResult(result)
+            if (result == NoteSaveResult.Saved) refresh()
+        }
     }
 
     private fun activate(step: CookStep, now: Long): CookStep {

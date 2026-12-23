@@ -55,9 +55,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.levanll.stoveside.data.entity.CookStep
 import cn.levanll.stoveside.domain.TimeText
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.CookView
+import cn.levanll.stoveside.ui.NoteSaveResult
 import cn.levanll.stoveside.ui.StepView
 import cn.levanll.stoveside.ui.StoveViewModel
 import kotlinx.coroutines.isActive
@@ -288,15 +290,12 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
             }
         }
         Spacer(Modifier.width(10.dp))
-        var editingNote by remember(step.id) { mutableStateOf(false) }
-        if (editingNote) {
+        var noteTarget by remember(step.id, step.cookId, step.stepId) { mutableStateOf<CookStep?>(null) }
+        noteTarget?.let { expected ->
             NoteDialog(
-                initial = step.note,
-                onDismiss = { editingNote = false },
-                onSave = { text ->
-                    vm.updateNote(step, text)
-                    editingNote = false
-                },
+                initial = expected.note,
+                onDismiss = { noteTarget = null },
+                onSave = { text, onResult -> vm.updateNote(expected, text, onResult) },
             )
         }
         // 备注整块可点：有备注显示内容，没备注显示占位提示——两处都能进入编辑
@@ -306,7 +305,7 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
                 .clickable(
                     role = Role.Button,
                     onClickLabel = I18n.t("编辑这一步本次烹饪的备注", "Edit this step’s note for this run"),
-                ) { editingNote = true },
+                ) { noteTarget = step },
         ) {
             Text(
                 step.title,
@@ -376,25 +375,67 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
 
 /** 实例备注编辑：只改这次烹饪的 CookStep.note，不回写模板。 */
 @Composable
-private fun NoteDialog(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+private fun NoteDialog(
+    initial: String,
+    onDismiss: () -> Unit,
+    onSave: (String, (NoteSaveResult) -> Unit) -> Unit,
+) {
     var text by remember(initial) { mutableStateOf(initial) }
+    var saving by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<NoteSaveResult?>(null) }
+    val scope = rememberCoroutineScope()
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(I18n.t("这次的备注", "Note for this run")) },
         text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                label = { Text(I18n.t("比如：火大了，下次少两分钟", "e.g. heat was high, cut 2 min next time")) },
-                minLines = 3,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    enabled = !saving,
+                    label = { Text(I18n.t("比如：火大了，下次少两分钟", "e.g. heat was high, cut 2 min next time")) },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val error = when (result) {
+                    NoteSaveResult.ChangedOrMissing -> I18n.t(
+                        "备注已更改或步骤已不存在，未保存。可复制草稿，然后关闭并重新打开备注。",
+                        "The note changed or the step no longer exists. Not saved. Copy your draft, then close and reopen the note.",
+                    )
+                    NoteSaveResult.StorageUnconfirmed -> I18n.t(
+                        "无法确认备注已保存。请重试。",
+                        "Could not confirm that the note was saved. Please retry.",
+                    )
+                    else -> null
+                }
+                error?.let {
+                    Text(
+                        it,
+                        modifier = Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(text.trim()) }) { Text(I18n.t("保存", "Save")) }
+            TextButton(
+                enabled = !saving && result != NoteSaveResult.ChangedOrMissing,
+                onClick = {
+                    if (saving) return@TextButton
+                    saving = true
+                    result = null
+                    onSave(text.trim()) { completion ->
+                        if (scope.isActive) {
+                            saving = false
+                            if (completion == NoteSaveResult.Saved) onDismiss()
+                            else result = completion
+                        }
+                    }
+                },
+            ) { Text(if (saving) I18n.t("保存中…", "Saving…") else I18n.t("保存", "Save")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(I18n.t("取消", "Cancel")) }
+            TextButton(enabled = !saving, onClick = onDismiss) { Text(I18n.t("取消", "Cancel")) }
         },
     )
 }
