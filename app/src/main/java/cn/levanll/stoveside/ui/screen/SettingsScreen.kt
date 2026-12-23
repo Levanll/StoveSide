@@ -1,19 +1,11 @@
 package cn.levanll.stoveside.ui.screen
 
-import cn.levanll.stoveside.update.ApkInstaller
-import cn.levanll.stoveside.update.UpdateArchiveCheck
-import cn.levanll.stoveside.update.UpdateChecker
-import cn.levanll.stoveside.update.UpdateOffer
-import cn.levanll.stoveside.update.selectUpdateOffer
-import cn.levanll.stoveside.update.publishOwnedDownload
-import kotlinx.coroutines.CancellationException
 
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,7 +24,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
@@ -58,14 +49,22 @@ import cn.levanll.stoveside.backup.BackupService
 import cn.levanll.stoveside.backup.ImportResult
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
+import cn.levanll.stoveside.ui.TemplateExportPhase
+import cn.levanll.stoveside.ui.TemplateExportView
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @Composable
-fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
+internal fun SettingsScreen(
+    vm: StoveViewModel,
+    modifier: Modifier = Modifier,
+    templateView: TemplateExportView,
+    onPrepareTemplates: (TemplateExportView) -> Unit,
+    onChooseTemplateDestination: (TemplateExportView) -> Unit,
+    onCancelTemplates: (TemplateExportView) -> Unit,
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val app = StoveApp.instance
@@ -191,8 +190,8 @@ fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     I18n.t(
-                        "导入会替换本机现有的全部食谱和烹饪记录，不会合并。建议先导出备份。",
-                        "Import replaces all recipes and cooking records on this device. It doesn't merge them. Export a backup first.",
+                        "导入会替换 Next 中现有的全部食谱和烹饪记录，不会合并。建议先导出备份。请勿导入含进行中计时的备份；旧版迁移尚未经过验证。",
+                        "Import replaces all recipes and cooking records in Next. It doesn't merge them. Export a backup first. Do not import backups with active timers; migration from the legacy edition has not been verified.",
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -202,12 +201,27 @@ fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
 
 
         item {
+            TemplateExportSection(
+                templateView, onPrepareTemplates, onChooseTemplateDestination, onCancelTemplates,
+            )
+        }
+
+        item {
             UpdateSection()
         }
 
         item {
             SectionCard(I18n.t("关于", "About")) {
-                Text("StoveSide ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                Text(I18n.t("灶暖 Next", "StoveSide Next") + " ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    I18n.t(
+                        "Next 与旧版是两个独立应用，数据不会自动迁移。请保留旧版及其数据。",
+                        "Next and the legacy edition are separate apps. Data does not migrate automatically. Keep the legacy app and its data.",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(Modifier.height(4.dp))
                 AboutDataDisclosure()
             }
@@ -275,19 +289,6 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
 }
 @Composable
 private fun UpdateSection() {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var checking by remember { mutableStateOf(false) }
-    var release by remember { mutableStateOf<cn.levanll.stoveside.update.UpdateChecker.Release?>(null) }
-    var status by remember { mutableStateOf("") }
-    var downloading by remember { mutableStateOf(false) }
-    var checkingApk by remember { mutableStateOf(false) }
-    var apkFile by remember { mutableStateOf<java.io.File?>(null) }
-
-    fun downloadableRelease() = release?.takeIf {
-        !checking && !downloading && !checkingApk && offerFor(it) == UpdateOffer.DOWNLOADABLE
-    }
-
     SectionCard(I18n.t("版本更新", "Updates")) {
         Text(
             I18n.t("当前版本 ${BuildConfig.VERSION_NAME}", "Current ${BuildConfig.VERSION_NAME}"),
@@ -297,176 +298,104 @@ private fun UpdateSection() {
         Spacer(Modifier.height(8.dp))
         Text(
             I18n.t(
-                "检查更新会连接 GitHub 并发送当前应用版本，不会发送食谱或烹饪记录。",
-                "Checking for updates connects to GitHub and sends the app version, not your recipes or cooking history.",
+                "Next 的独立更新渠道暂未启用。应用内不会检查、下载或安装旧版更新。",
+                "Next's independent update channel is not available yet. The app will not check, download, or install legacy updates.",
             ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                enabled = !checking && !downloading,
-                onClick = {
-                    checking = true
-                    release = null
-                    status = ""
-                    scope.launch {
-                        val r = UpdateChecker.check()
-                        checking = false
-                        r.onSuccess {
-                            release = it
-                            status = when (offerFor(it)) {
-                                UpdateOffer.DOWNLOADABLE ->
-                                    I18n.t("发现新版本 ${it.versionName}", "New version ${it.versionName}")
-                                UpdateOffer.UP_TO_DATE ->
-                                    I18n.t("已是最新版", "Already up to date")
-                                UpdateOffer.NO_APK -> I18n.t(
-                                    "发现新版本 ${it.versionName}，但没有可下载的 APK。",
-                                    "Version ${it.versionName} is available, but there is no APK to download.",
-                                )
-                            }
-                        }.onFailure {
-                            status = I18n.t("检查失败：${it.message}", "Check failed: ${it.message}")
-                        }
-                    }
-                },
-            ) { Text(if (checking) I18n.t("检查中…", "Checking…") else I18n.t("检查更新", "Check")) }
-
-            if (apkFile != null) {
-                OutlinedButton(enabled = !checkingApk, onClick = {
-                    val file = apkFile ?: return@OutlinedButton
-                    checkingApk = true
-                    scope.launch {
-                        try {
-                            val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                ApkInstaller.checkDownloadedArchive(ctx, file)
-                            }
-                            if (result != UpdateArchiveCheck.READY) {
-                                apkFile = null
-                                status = updateArchiveStatus(result)
-                            } else if (ApkInstaller.canInstall(ctx)) {
-                                ApkInstaller.install(ctx, file)
-                            } else {
-                                ApkInstaller.openInstallPermission(ctx)
-                                status = I18n.t("请允许安装未知来源应用后返回", "Allow installs from this app, then return")
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            status = I18n.t("无法打开系统安装界面。", "Could not open the Android installer.")
-                        } finally {
-                            checkingApk = false
-                        }
-                    }
-                }) { Text(I18n.t("安装", "Install")) }
-            } else {
-                OutlinedButton(
-                    enabled = downloadableRelease() != null,
-                    onClick = {
-                        val rel = downloadableRelease() ?: return@OutlinedButton
-                        downloading = true
-                        status = ""
-                        scope.launch {
-                            try {
-                                publishOwnedDownload(
-                                    create = {
-                                        val dir = ApkInstaller.updatesDir(ctx)
-                                        // File location is app-controlled, not a remote asset name.
-                                        java.io.File.createTempFile("update-", ".apk", dir)
-                                    },
-                                    fill = { target ->
-                                        java.net.URL(rel.apkUrl).openStream().use { input ->
-                                            target.outputStream().use { output -> input.copyTo(output) }
-                                        }
-                                        ApkInstaller.checkDownloadedArchive(ctx, target)
-                                    },
-                                    publish = { file, result ->
-                                        status = updateArchiveStatus(result)
-                                        if (result == UpdateArchiveCheck.READY) {
-                                            apkFile = file
-                                            true
-                                        } else {
-                                            false
-                                        }
-                                    },
-                                )
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                status = I18n.t("无法下载更新安装包。", "Could not download the update APK.")
-                            } finally {
-                                downloading = false
-                            }
-                        }
-                    },
-                ) { Text(if (downloading) I18n.t("下载中…", "Downloading…") else I18n.t("下载到手机", "Download")) }
-            }
-        }
-        Box(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
-            if (status.isNotBlank()) {
-                Text(
-                    status, modifier = Modifier.padding(top = 6.dp),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        }
-        release?.let { r ->
-            if (r.notes.isNotBlank()) ReleaseNotes(r.tag, r.notes)
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            I18n.t("安装包保存在本应用专用目录中。下载需要设备有足够的可用空间。", "The APK is saved in this app's own folder. Make sure your device has enough free space before downloading."),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
-}
-
-@Composable
-private fun ReleaseNotes(tag: String, notes: String) {
-    val preview = remember(tag, notes) { releaseNotesPreview(notes) }
-    var expanded by remember(tag, notes) { mutableStateOf(false) }
-    Spacer(Modifier.height(6.dp))
-    if (preview.hasMore) {
-        TextButton(onClick = { expanded = !expanded }) {
-            Text(if (expanded) I18n.t("收起更新说明", "Show less")
-                else I18n.t("查看全部更新说明", "Show full release notes"))
-        }
-    }
-    Text(
-        when {
-            expanded -> notes
-            preview.hasMore -> preview.text + "…"
-            else -> preview.text
-        },
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-private fun offerFor(release: UpdateChecker.Release): UpdateOffer =
-    selectUpdateOffer(UpdateChecker.hasUpdate(release), release.apkUrl)
-
-private fun updateArchiveStatus(result: UpdateArchiveCheck): String = when (result) {
-    UpdateArchiveCheck.READY ->
-        I18n.t("下载完成，点「安装」。", "Downloaded. Tap Install.")
-    UpdateArchiveCheck.UNREADABLE ->
-        I18n.t("无法读取更新安装包信息，请重新下载。", "Could not read the update APK. Download it again.")
-    UpdateArchiveCheck.WRONG_PACKAGE ->
-        I18n.t("此安装包不属于当前应用，无法继续安装。", "This APK is for a different app and cannot be installed here.")
-    UpdateArchiveCheck.NOT_NEWER ->
-        I18n.t("此安装包的版本不高于已安装版本。", "This APK is not newer than the installed version.")
 }
 
 @Composable
 internal fun AboutDataDisclosure() {
     Text(
         I18n.t(
-            "食谱和烹饪记录默认保存在本机。应用本身不提供云同步；根据设备和 Android 设置，系统可能备份或转移应用数据。导出备份时，文件会保存到你选择的位置。检查更新会连接到 GitHub 并发送应用版本。",
-            "Recipes and cooking records stay on this device by default. The app does not sync to the cloud; depending on your device and Android settings, the system may back up or transfer app data. If you export a backup, the file is saved to the location you choose. Checking for updates connects to GitHub and sends the app version.",
+            "食谱和烹饪记录默认保存在本机。应用本身不提供云同步；根据设备和 Android 设置，系统可能备份或转移应用数据。导出备份时，文件会保存到你选择的位置。Next 的应用内更新渠道暂未启用。",
+            "Recipes and cooking records stay on this device by default. The app does not sync to the cloud; depending on your device and Android settings, the system may back up or transfer app data. If you export a backup, the file is saved to the location you choose. The in-app Next update channel is not available yet.",
         ),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+@Composable
+internal fun TemplateExportSection(
+    view: TemplateExportView,
+    onPrepare: (TemplateExportView) -> Unit,
+    onChoose: (TemplateExportView) -> Unit,
+    onCancel: (TemplateExportView) -> Unit,
+) {
+    SectionCard(I18n.t("食谱模板文件", "Recipe template file")) {
+        Text(
+            I18n.t(
+                "仅包含已保存的食谱、步骤、时长和备注，不含烹饪历史、进行中的计时、设置或本机记录 ID。这不是完整备份，暂不能从此文件恢复 Next。你选择的存储提供方可能将文件同步到云端。",
+                "Saved recipes, steps, durations and notes only. No cooking history, active timers, settings or local record IDs. This is not a full backup and cannot currently be restored into Next. Your selected storage provider may sync the file to the cloud.",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            I18n.t(
+                "请选择位置并保持应用打开。界面重建或进程退出后不会恢复请求；已开始的写入可能仍会结束。若保存中断，请检查可能的空文件或不完整文件。",
+                "Choose a location and keep the app open. The request is not resumed after recreation or process loss; a write already started may still finish. If interrupted, check for an empty or incomplete file.",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Spacer(Modifier.height(8.dp))
+        when (view.phase) {
+            TemplateExportPhase.Ready -> {
+                OutlinedButton(onClick = { onChoose(view) }) { Text(I18n.t("选择保存位置", "Choose where to save")) }
+                OutlinedButton(onClick = { onCancel(view) }) { Text(I18n.t("取消", "Cancel")) }
+            }
+            TemplateExportPhase.Capturing -> {
+                OutlinedButton(onClick = { onCancel(view) }) { Text(I18n.t("取消", "Cancel")) }
+            }
+            TemplateExportPhase.AwaitingDocument, TemplateExportPhase.Writing -> Unit
+            else -> OutlinedButton(onClick = { onPrepare(view) }) {
+                Text(I18n.t("准备模板文件", "Prepare template file"))
+            }
+        }
+        val status = when (view.phase) {
+            TemplateExportPhase.Idle -> null
+            TemplateExportPhase.Capturing -> I18n.t("正在准备快照…", "Preparing snapshot…")
+            TemplateExportPhase.Ready -> I18n.t(
+                "已准备 ${view.count} 份食谱的快照；之后的编辑不会包含在此文件中。",
+                "Snapshot of ${view.count} recipes prepared; later edits are not included.",
+            )
+            TemplateExportPhase.AwaitingDocument -> I18n.t("等待选择保存位置…", "Waiting for save location…")
+            TemplateExportPhase.Writing -> I18n.t("正在写入文件…", "Writing file…")
+            TemplateExportPhase.Empty -> I18n.t("暂无已保存的食谱。", "No saved recipes yet.")
+            TemplateExportPhase.Limit -> I18n.t(
+                "食谱数量或内容超过模板文件限制，未创建文件。",
+                "Recipe count or content exceeds template limits. No file was created.",
+            )
+            TemplateExportPhase.Invalid -> I18n.t(
+                "食谱内容无法生成有效的模板文件，未创建文件。",
+                "Recipe content cannot produce a valid template file. No file was created.",
+            )
+            TemplateExportPhase.StorageUnconfirmed -> I18n.t(
+                "未能读取食谱快照，未创建文件。",
+                "Could not read the recipe snapshot. No file was created.",
+            )
+            TemplateExportPhase.Canceled -> I18n.t(
+                "已取消，未写入模板内容。",
+                "Canceled; no template bytes were written.",
+            )
+            TemplateExportPhase.Written -> I18n.t(
+                "模板文件已写入；未验证提供方同步或长期保存。",
+                "Template file written; provider sync and long-term storage have not been verified.",
+            )
+            TemplateExportPhase.Unconfirmed -> I18n.t(
+                "未能确认模板文件完整保存；所选位置可能存在空文件或不完整文件，请检查后再手动处理。",
+                "Complete saving could not be confirmed. The selected location may contain an empty or incomplete file; check it before handling it manually.",
+            )
+        }
+        if (status != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(status, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
