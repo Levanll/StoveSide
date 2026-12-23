@@ -2,6 +2,7 @@
 import ast
 from pathlib import Path
 import unittest
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -57,6 +58,51 @@ class NextDevelopmentGuardTest(unittest.TestCase):
         for forbidden in ("workflow_dispatch:", "pull_request_target:", "contents: write",
                           "secrets.", "assembleRelease", "upload-artifact", "gh release", "git push"):
             self.assertNotIn(forbidden, source)
+
+
+    def test_next_manifest_requests_backup_opt_out_and_both_rule_formats(self):
+        manifest = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertNotIn("<!DOCTYPE", manifest.upper())
+        self.assertNotIn("<!ENTITY", manifest.upper())
+        apps = ET.fromstring(manifest).findall("application")
+        self.assertEqual(len(apps), 1)
+        android = "{http://schemas.android.com/apk/res/android}"
+        self.assertEqual(apps[0].get(android + "allowBackup"), "false")
+        self.assertEqual(apps[0].get(android + "fullBackupContent"), "@xml/next_backup_exclusions")
+        self.assertEqual(apps[0].get(android + "dataExtractionRules"), "@xml/next_data_extraction_rules")
+        self.assertNotIn(android + "backupAgent", apps[0].attrib)
+        gradle = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
+        for declaration in ("minSdk = 24", "targetSdk = 34", "compileSdk = 34"):
+            self.assertEqual(sum(line.strip() == declaration for line in gradle.splitlines()), 1)
+
+    def test_backup_rules_exclude_every_domain_in_both_formats(self):
+        domains = {"root", "file", "database", "sharedpref", "external",
+                   "device_root", "device_file", "device_database", "device_sharedpref"}
+        root = ROOT / "app/src/main/res/xml"
+        def read(name):
+            source = (root / name).read_text(encoding="utf-8")
+            self.assertNotIn("<!DOCTYPE", source.upper())
+            self.assertNotIn("<!ENTITY", source.upper())
+            return ET.fromstring(source)
+
+        def excludes(section):
+            self.assertEqual(section.attrib, {})
+            self.assertEqual(len(section), len(domains))
+            self.assertEqual({child.get("domain") for child in section}, domains)
+            for child in section:
+                self.assertEqual(child.tag, "exclude")
+                self.assertEqual(child.attrib, {"domain": child.get("domain"), "path": "."})
+                self.assertEqual(len(child), 0)
+
+        old = read("next_backup_exclusions.xml")
+        self.assertEqual(old.tag, "full-backup-content")
+        excludes(old)
+        modern = read("next_data_extraction_rules.xml")
+        self.assertEqual(modern.tag, "data-extraction-rules")
+        self.assertEqual(modern.attrib, {})
+        self.assertEqual([child.tag for child in modern], ["cloud-backup", "device-transfer"])
+        for section in modern:
+            excludes(section)
 
 
 if __name__ == "__main__":
