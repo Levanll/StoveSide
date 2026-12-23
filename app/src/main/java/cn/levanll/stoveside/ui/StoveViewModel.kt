@@ -14,7 +14,7 @@ import cn.levanll.stoveside.data.entity.CookStep
 import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.data.entity.Step
 import cn.levanll.stoveside.domain.RecipeParser
-import cn.levanll.stoveside.domain.TimeText
+import cn.levanll.stoveside.domain.planStepExtension
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.service.AlarmAck
 import cn.levanll.stoveside.service.AlarmService
@@ -391,21 +391,22 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
      * 反过来，未到点时若直接用 now 当基准，会把「还剩 5 分钟」重置成 60 秒，
      * 所以取两者较晚的一个，两种场景才对。
      */
-    fun addOneMinute(step: CookStep) = launchAction {
-        val due = step.dueAt
-        if (due == null) {
-            repo.updateCookStep(step.copy(durationSec = step.durationSec + 60))
-            return@launchAction
+    internal fun addOneMinute(step: CookStep, onRejected: () -> Unit) {
+        viewModelScope.launch {
+            val extension = planStepExtension(step.status, step.durationSec, step.dueAt, System.currentTimeMillis())
+            if (extension == null) {
+                onRejected()
+                return@launch
+            }
+            repo.updateCookStep(step.copy(durationSec = extension.durationSec, dueAt = extension.dueAt))
+            if (step.dueAt != null) {
+                // Retain the existing reminder effects for a valid extension.
+                AlarmService.stop(getApplication())
+                AlarmAck.forget(step.id)
+                _alarmPrompt.value = null
+            }
+            refresh()
         }
-        val newDue = TimeText.extendDue(dueAt = due, now = System.currentTimeMillis())
-        repo.updateCookStep(
-            step.copy(dueAt = newDue, durationSec = step.durationSec + 60)
-        )
-        // 用户跑到这一步点「+1 分钟」，等于已经知道到点了，铃声不该继续在耳边叫
-        AlarmService.stop(getApplication())
-        // 延期后旧的一轮到点作废：放开记忆，下次再归零才会重新弹窗
-        AlarmAck.forget(step.id)
-        _alarmPrompt.value = null
     }
 
     internal fun updateNote(step: CookStep, note: String, onResult: (NoteSaveResult) -> Unit) {

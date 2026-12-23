@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.levanll.stoveside.data.entity.CookStep
 import cn.levanll.stoveside.domain.TimeText
+import cn.levanll.stoveside.domain.extensionTarget
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.CookView
 import cn.levanll.stoveside.ui.NoteSaveResult
@@ -297,6 +298,7 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
         var startResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepStartResult?>(null) }
         var pausePending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
         var pauseResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepPauseResult?>(null) }
+        var extensionRejected by remember(step.extensionTarget()) { mutableStateOf(false) }
         var noteTarget by remember(step.id, step.cookId, step.stepId) { mutableStateOf<CookStep?>(null) }
         noteTarget?.let { expected ->
             NoteDialog(
@@ -360,7 +362,11 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
                 )
                 else -> null
             }
-            listOfNotNull(startMessage, pauseMessage).forEach { message ->
+            val extensionMessage = if (extensionRejected) I18n.t(
+                "步骤不支持延时或已超出可用计时范围，未增加时间。",
+                "The step cannot be extended or the timer limit would be exceeded. No time was added.",
+            ) else null
+            listOfNotNull(startMessage, pauseMessage, extensionMessage).forEach { message ->
                 Text(
                     message,
                     modifier = Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -394,7 +400,12 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
         if (!done) {
             if (running) {
                 OutlinedButton(
-                    onClick = { vm.addOneMinute(step) },
+                    onClick = {
+                        extensionRejected = false
+                        vm.addOneMinute(step) {
+                            if (stepActionScope.isActive) extensionRejected = true
+                        }
+                    },
                     modifier = Modifier.height(32.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
