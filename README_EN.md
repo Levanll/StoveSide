@@ -22,7 +22,7 @@ A **kitchen timer for Android** — but it does not remember recipes. It remembe
 
 Split a dish into timed steps, then start a **cooking session** for each time you actually cook. **With several pots going, every step runs its own clock** and alerts you when it is done. The note you scribble — "heat was too high this time" — stays with *this* run and never pollutes the recipe. Cooking the same dish three times tonight? Start three sessions: **each advances and records independently**.
 
-Everything lives in a local Room database. **No account, no cloud sync.** Moving to a new phone means exporting one JSON file and importing it back.
+Recipes and cooking records are stored in a local Room database. **No account or app-provided cloud sync.** Android may back up or transfer app data depending on your device and settings. For a move to a new phone, export a JSON backup and import it on the new device.
 
 ---
 
@@ -170,7 +170,7 @@ Without a `keystore/` directory the build produces `app-release-unsigned.apk` in
 | Account | None |
 | Where data lives | Local Room database on the device |
 | Network | Only "Check for updates", which calls the GitHub Releases API |
-| Uploads | No user data is ever uploaded |
+| Uploads | The app does not upload recipes or cooking records; system backup or device-to-device transfer depends on the device and Android settings ([official documentation](https://developer.android.com/identity/data/autobackup)) |
 | Permissions | Notifications, vibration, network, install unknown apps |
 
 ---
