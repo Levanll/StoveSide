@@ -60,6 +60,7 @@ import cn.levanll.stoveside.domain.TimeText
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.CookView
 import cn.levanll.stoveside.ui.NoteSaveResult
+import cn.levanll.stoveside.ui.StepStartResult
 import cn.levanll.stoveside.ui.StepView
 import cn.levanll.stoveside.ui.StoveViewModel
 import kotlinx.coroutines.isActive
@@ -290,6 +291,9 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
             }
         }
         Spacer(Modifier.width(10.dp))
+        val startScope = rememberCoroutineScope()
+        var startPending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
+        var startResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepStartResult?>(null) }
         var noteTarget by remember(step.id, step.cookId, step.stepId) { mutableStateOf<CookStep?>(null) }
         noteTarget?.let { expected ->
             NoteDialog(
@@ -298,29 +302,54 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
                 onSave = { text, onResult -> vm.updateNote(expected, text, onResult) },
             )
         }
-        // 备注整块可点：有备注显示内容，没备注显示占位提示——两处都能进入编辑
-        Column(
-            Modifier
-                .weight(1f)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = I18n.t("编辑这一步本次烹饪的备注", "Edit this step’s note for this run"),
-                ) { noteTarget = step },
-        ) {
-            Text(
-                step.title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                step.note.ifBlank { I18n.t("点这里写这次的做法", "Tap to note this run") },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Column(Modifier.weight(1f)) {
+            // 备注整块可点：有备注显示内容，没备注显示占位提示——两处都能进入编辑
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = I18n.t("编辑这一步本次烹饪的备注", "Edit this step’s note for this run"),
+                    ) { noteTarget = step },
+            ) {
+                Text(
+                    step.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    step.note.ifBlank { I18n.t("点这里写这次的做法", "Tap to note this run") },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val startMessage = when (startResult) {
+                StepStartResult.ChangedOrUnsupported -> I18n.t(
+                    "步骤已更改或不支持启动，未执行启动。",
+                    "The step changed or cannot be started. No start was applied.",
+                )
+                StepStartResult.StorageUnconfirmed -> I18n.t(
+                    "无法确认步骤是否已启动，请检查当前状态。",
+                    "Could not confirm whether the step started. Check its current state.",
+                )
+                StepStartResult.ServiceRequestFailed -> I18n.t(
+                    "步骤已启动，但后台计时服务请求失败。请勿单独依赖本应用的提醒。",
+                    "The step started, but the background timer service could not be requested. Do not rely on this app alone for reminders.",
+                )
+                else -> null
+            }
+            startMessage?.let {
+                Text(
+                    it,
+                    modifier = Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
         if (step.durationSec > 0) {
             Column(horizontalAlignment = Alignment.End) {
@@ -359,7 +388,23 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
                     )
                 }
             }
-            IconButton(onClick = { if (running) vm.pauseStep(step) else vm.startStep(step) }) {
+            IconButton(
+                enabled = !startPending,
+                onClick = {
+                    if (running) {
+                        vm.pauseStep(step)
+                    } else if (!startPending) {
+                        startPending = true
+                        startResult = null
+                        vm.startStep(step) { result ->
+                            if (startScope.isActive) {
+                                startPending = false
+                                startResult = result
+                            }
+                        }
+                    }
+                },
+            ) {
                 Icon(
                     if (running) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                     if (running) I18n.t("暂停", "Pause") else I18n.t("开始", "Start"),

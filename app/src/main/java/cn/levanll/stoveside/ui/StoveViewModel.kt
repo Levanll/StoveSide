@@ -339,9 +339,24 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         AlarmService.stop(getApplication())
     }
 
-    fun startStep(step: CookStep) = launchAction {
-        repo.updateCookStep(activate(step, System.currentTimeMillis()))
-        TimerService.start(getApplication())
+    internal fun startStep(step: CookStep, onResult: (StepStartResult) -> Unit) {
+        viewModelScope.launch {
+            val result = if (step.status != "pending") {
+                StepStartResult.ChangedOrUnsupported
+            } else {
+                val now = System.currentTimeMillis()
+                val newDue = activate(step, now).dueAt
+                val affected = try {
+                    repo.startCookStepIfCurrent(step, now, newDue)
+                } catch (_: SQLiteException) {
+                    null
+                }
+                if (affected == null) StepStartResult.StorageUnconfirmed
+                else requestTimerServiceAfterStart(affected) { TimerService.start(getApplication()) }
+            }
+            onResult(result)
+            if (result != StepStartResult.StorageUnconfirmed) refresh()
+        }
     }
 
     fun pauseStep(step: CookStep) = launchAction {
