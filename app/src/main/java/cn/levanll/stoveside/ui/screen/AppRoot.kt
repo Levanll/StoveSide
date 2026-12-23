@@ -19,14 +19,20 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import cn.levanll.stoveside.domain.TimeText
+import cn.levanll.stoveside.domain.extensionTarget
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.AlarmPrompt
 import cn.levanll.stoveside.ui.StoveViewModel
+import kotlinx.coroutines.isActive
 
 @Composable
 fun AppRoot(vm: StoveViewModel) {
@@ -40,10 +46,23 @@ fun AppRoot(vm: StoveViewModel) {
 
     // 弹窗挂在 Scaffold 外层：不论当前在哪个 tab，到点都会弹
     prompt?.let { p ->
+        val target = p.step?.extensionTarget()
+        val promptScope = rememberCoroutineScope()
+        var extensionRejected by remember(target) { mutableStateOf(false) }
         AlarmDialog(
             prompt = p,
+            extensionRejected = extensionRejected,
             onAck = { vm.ackAlarm() },
-            onExtend = { p.step?.let { vm.addOneMinute(it) } },
+            onExtend = {
+                p.step?.let { step ->
+                    extensionRejected = false
+                    vm.addOneMinute(step) {
+                        if (promptScope.isActive && vm.alarmPrompt.value?.step?.extensionTarget() == target) {
+                            extensionRejected = true
+                        }
+                    }
+                }
+            },
         )
     }
 
@@ -95,6 +114,7 @@ fun AppRoot(vm: StoveViewModel) {
 @Composable
 private fun AlarmDialog(
     prompt: AlarmPrompt,
+    extensionRejected: Boolean,
     onAck: () -> Unit,
     onExtend: () -> Unit,
 ) {
@@ -125,6 +145,17 @@ private fun AlarmDialog(
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (extensionRejected) {
+                    Text(
+                        I18n.t(
+                            "步骤不支持延时或已超出可用计时范围，未增加时间。",
+                            "The step cannot be extended or the timer limit would be exceeded. No time was added.",
+                        ),
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
                     )
                 }
                 if (prompt.extraCount > 0) {
