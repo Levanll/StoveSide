@@ -1,0 +1,293 @@
+name: StoveSide Next template atomic append API34 Room QA
+on:
+  push:
+    branches: [qa/stove-next-template-atomic-append-runtime-20261223]
+permissions:
+  contents: read
+concurrency:
+  group: stove-next-template-atomic-append-runtime
+  cancel-in-progress: false
+jobs:
+  room-runtime:
+    if: github.repository == 'Levanll/StoveSide'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Check out exact Next-only QA source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: fixture
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Verify source and minimal Next-only instrumentation overlay
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          parent=d48f88226c73183d71819f5339a746623f8b76ce
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git cat-file -p HEAD | sed -n 's/^parent //p')" == "$parent" ]]
+          [[ "$(git rev-parse "$parent^{tree}")" == a033e63c793c87fa529ee0c4629a3bee4df999c8 ]]
+          diff -u <(printf '%s\n' .github/workflows/qa-stove-next-template-atomic-append-runtime.yml app/build.gradle.kts app/src/androidTest/java/cn/levanll/stoveside/data/TemplateCatalogAppendRoomTest.kt) <(git diff --name-only "$parent" HEAD | sort)
+          [[ "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/data/TemplateCatalogAppendRoomTest.kt)" == "f99cdffb7914d9f9635edd7028b8938023a2739e" ]]
+          [[ "$(git hash-object app/build.gradle.kts)" == "e7ff5fdf7396b3831bf8be9896d4e5e90372c8be" ]]
+          [[ "$(git rev-parse "$parent:app/build.gradle.kts")" == 0537eb0f255603a85a93bc72dde68766bb1b7298 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/dao/StoveDao.kt)" == cac623e8ef06c3d253fb62e83f21da4c2719f2b2 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/TemplateCatalogCapture.kt)" == c058a177dbb947af0f23adeeb6e94fddd82469bd ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/TemplateCatalogMapping.kt)" == 7697305ab42c71d5dd99003901b12ec898f872af ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/TemplateAppendGuards.kt)" == 918b3c6d6c55a1ebdf24656d6991fd003c9120e9 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/TemplateCatalogAppender.kt)" == e01f48973d1c92c4c3ba9c7cd1bd0eccf512bad2 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/dao/TemplateCatalogRecipeRow.kt)" == e8383fb95fcaf413f2c3061cf01fcd5231b708d5 ]]
+          [[ "$(git status --porcelain)" == "" ]]
+          test ! -e keystore/keystore.properties
+          test ! -e keystore/release.jks
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          base = subprocess.check_output(["git","show","d48f88226c73183d71819f5339a746623f8b76ce:app/build.gradle.kts"]).decode("utf-8")
+          assert base.count('        targetSdk = 34\n') == 1
+          assert base.count('    androidTestImplementation(composeBom)\n') == 1
+          assert 'applicationId = "cn.levanll.stoveside.next"' in base
+          expected = base.replace('        targetSdk = 34\n', '        targetSdk = 34\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n').replace(
+              '    androidTestImplementation(composeBom)\n',
+              '    androidTestImplementation(composeBom)\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n'
+          )
+          assert expected == Path("app/build.gradle.kts").read_text()
+          print("NEXT_TEMPLATE_ATOMIC_APPEND_MINIMAL_OVERLAY=verified")
+          PY
+      - name: Build Next debug app and instrumentation APKs
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -x "$sdk_root/build-tools/34.0.0/aapt"
+          test -x "$sdk_root/build-tools/34.0.0/apksigner"
+          test -x "$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          timeout 17m gradle --no-daemon --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify exact debug app and test APK identities before runtime
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          tools="$sdk_root/build-tools/34.0.0"
+          analyzer="$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          dir="$(mktemp -d "$RUNNER_TEMP/stove-template-atomic-append.XXXXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          app=app/build/outputs/apk/debug/app-debug.apk
+          test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          for role in app test; do
+            file="$app"
+            [[ "$role" != test ]] || file="$test_apk"
+            test -s "$file"
+            timeout 30s "$tools/aapt" dump badging "$file" > "$dir/$role.badging"
+            timeout 30s "$analyzer" manifest print "$file" > "$dir/$role.xml"
+            timeout 30s "$tools/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$file" > "$dir/$role.signer"
+            sha256sum "$file"
+          done
+          python3 - "$dir" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          A='{http://schemas.android.com/apk/res/android}'
+          pkg="cn.levanll.stoveside.next.debug"
+          def read(role, ext):
+              path=root/(role+"."+ext)
+              assert 0 < path.stat().st_size <= 1024*1024
+              return path.read_text(encoding="utf-8")
+          def manifest(role):
+              raw=read(role,"xml")
+              assert "<!DOCTYPE" not in raw.upper() and "<!ENTITY" not in raw.upper()
+              m=ET.fromstring(raw)
+              assert m.tag=="manifest"
+              return m
+          def signer(role):
+              lines=read(role,"signer").splitlines()
+              assert "Verifies" in lines
+              assert [x for x in lines if x.startswith("Number of signers:")]==["Number of signers: 1"]
+              digests=[x.split(": ",1)[1] for x in lines if re.match(r"Signer #[0-9]+ certificate SHA-256 digest:",x)]
+              assert len(digests)==1 and re.fullmatch(r"[0-9a-f]{64}",digests[0])
+              return digests[0]
+          for role, expected in [("app",pkg),("test",pkg+".test")]:
+              badging=read(role,"badging").splitlines()
+              packages=[x for x in badging if x.startswith("package:")]
+              assert len(packages)==1 and packages[0].startswith("package: name='"+expected+"' ")
+              assert [x for x in badging if x.startswith("sdkVersion:")]==["sdkVersion:'24'"]
+              assert [x for x in badging if x.startswith("targetSdkVersion:")]==["targetSdkVersion:'34'"]
+              manifest_xml=manifest(role)
+              assert manifest_xml.get("package")==expected
+              sdk=manifest_xml.findall("uses-sdk")
+              assert len(sdk)==1 and sdk[0].get(A+"minSdkVersion")=="24" and sdk[0].get(A+"targetSdkVersion")=="34"
+              if role=="app":
+                  assert "versionCode='8' versionName='1.0.7'" in packages[0]
+                  assert "application-debuggable" in badging
+                  assert "application-label:'灶暖 Next'" in badging
+                  assert "application-label-en:'StoveSide Next'" in badging
+                  apps=manifest_xml.findall("application")
+                  assert len(apps)==1
+                  a=apps[0]
+                  assert a.get(A+"name")=="cn.levanll.stoveside.StoveApp" and a.get(A+"debuggable")=="true"
+                  launch=[x for x in a.findall("activity") if x.get(A+"name")=="cn.levanll.stoveside.MainActivity"]
+                  assert len(launch)==1 and launch[0].get(A+"exported")=="true"
+                  providers=[x for x in a.findall("provider") if x.get(A+"name")=="androidx.core.content.FileProvider"]
+                  assert len(providers)==1 and providers[0].get(A+"authorities")==pkg+".fileprovider"
+                  assert providers[0].get(A+"exported")=="false"
+              else:
+                  ins=manifest_xml.findall("instrumentation")
+                  assert len(ins)==1 and ins[0].get(A+"name")=="androidx.test.runner.AndroidJUnitRunner" and ins[0].get(A+"targetPackage")==pkg
+              print("QA_DEBUG_APK="+expected)
+          cert=signer("app")
+          assert signer("test")==cert
+          print("QA_DEBUG_SIGNER_SHA256="+cert)
+          print("NEXT_TEMPLATE_ATOMIC_APPEND_RUNTIME_BUILD_ACCEPTANCE=passed")
+          PY
+      - name: Install official Android emulator and API 34 SDK system image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          sdkmanager=""
+          for d in "$sdk_root/cmdline-tools/latest/bin" "$sdk_root/cmdline-tools/12.0/bin" "$sdk_root/tools/bin"; do
+            if [[ -x "$d/sdkmanager" && -x "$d/avdmanager" ]]; then sdkmanager="$d/sdkmanager"; break; fi
+          done
+          if [[ -z "$sdkmanager" ]]; then echo ANDROID_CMDLINE_TOOLS_MISSING; exit 1; fi
+          dirname -- "$sdkmanager" >> "$GITHUB_PATH"
+          timeout 8m "$sdkmanager" --sdk_root="$sdk_root" --install emulator platform-tools 'system-images;android-34;google_apis;x86_64' </dev/null
+      - name: Validate six pinned synthetic Room methods on one fresh disposable Next-only API34 emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          adb="$sdk_root/platform-tools/adb"
+          emulator="$sdk_root/emulator/emulator"
+          [[ -c /dev/kvm && -x "$adb" && -x "$emulator" ]]
+          command -v setfacl >/dev/null
+          command -v getfacl >/dev/null
+          runner_user="$(id -un)"
+          [[ "$(id -u)" != 0 ]]
+          scratch="$(mktemp -d "$RUNNER_TEMP/stove-next-room.XXXXXXXX")"
+          acl="$scratch/kvm-acl"
+          getfacl --absolute-names /dev/kvm > "$acl"
+          proc=""
+          cleanup() {
+            if [[ -n "$proc" ]]; then kill "$proc" 2>/dev/null || true; fi
+            sudo -n setfacl --restore="$acl"
+          }
+          trap cleanup EXIT
+          sudo -n setfacl -m "u:$runner_user:rw" /dev/kvm
+          [[ -r /dev/kvm && -w /dev/kvm ]]
+          timeout 30s "$emulator" -accel-check
+          echo EMULATOR_ACCEL_CHECK=passed
+          export ANDROID_USER_HOME="$scratch/user"
+          export ANDROID_AVD_HOME="$scratch/avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          name="github_next_room_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
+          serial=emulator-5582
+          [[ "$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" == "" ]]
+          timeout 90s avdmanager create avd --name "$name" --package 'system-images;android-34;google_apis;x86_64' <<< no
+          "$emulator" -avd "$name" -port 5582 -accel on -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$scratch/emulator.log" 2>&1 &
+          proc=$!
+          booted=0
+          deadline=$((SECONDS + 360))
+          while (( SECONDS < deadline )); do
+            if ! kill -0 "$proc" 2>/dev/null; then tail -n 30 "$scratch/emulator.log"; echo AVD_PROCESS_EXITED; exit 1; fi
+            ready="$(timeout 8s "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [[ "$ready" == 1 ]] && timeout 8s "$adb" -s "$serial" shell pm path android >/dev/null 2>&1; then
+              details="$(timeout 8s "$adb" -s "$serial" emu avd name | tr -d '\r')"
+              [[ "$(printf '%s\n' "$details" | sed -n '1p')" == "$name" ]]
+              booted=1
+              break
+            fi
+            sleep 3
+          done
+          [[ "$booted" == 1 ]]
+          [[ "$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" == "$serial"$'\t'device ]]
+          api="$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')"
+          fingerprint="$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.fingerprint | tr -d '\r')"
+          hardware="$(timeout 8s "$adb" -s "$serial" shell getprop ro.hardware | tr -d '\r')"
+          model="$(timeout 8s "$adb" -s "$serial" shell getprop ro.product.model | tr -d '\r')"
+          printf 'QA_ANDROID_API=%s\nQA_ANDROID_HARDWARE=%s\nQA_ANDROID_MODEL=%s\nQA_ANDROID_FINGERPRINT=%s\n' "$api" "$hardware" "$model" "$fingerprint"
+          [[ "$api" == 34 && "$hardware" == ranchu && "$model" == sdk_gphone64_x86_64 ]]
+          [[ "$fingerprint" == google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys ]]
+          echo ANDROID_API34_BOOT=passed
+
+          # No user app or data. Never replace any package. No legacy builds/install, no Activity or timer/service.
+          for pkg in cn.levanll.stoveside cn.levanll.stoveside.debug cn.levanll.stoveside.next.debug cn.levanll.stoveside.next.debug.test cn.levanll.stoveside.next cn.levanll.stoveside.debug.test; do
+            existing="$(timeout 12s "$adb" -s "$serial" shell pm list packages -u "$pkg" | tr -d '\r')"
+            if grep -Fxq "package:$pkg" <<< "$existing"; then echo PACKAGE_ALREADY_PRESENT; exit 1; fi
+          done
+          timeout 60s "$adb" -s "$serial" install fixture/app/build/outputs/apk/debug/app-debug.apk
+          timeout 60s "$adb" -s "$serial" install fixture/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          target="$(timeout 12s "$adb" -s "$serial" shell pm list instrumentation cn.levanll.stoveside.next.debug | tr -d '\r')"
+          [[ "$target" == "instrumentation:cn.levanll.stoveside.next.debug.test/androidx.test.runner.AndroidJUnitRunner (target=cn.levanll.stoveside.next.debug)" ]]
+          test_class=cn.levanll.stoveside.data.TemplateCatalogAppendRoomTest
+          methods=(
+            freshAppendExactDuplicatesSameNamesAndCookingRowsPreserved
+            staleMetadataAndStepContentsRejectBeforeDml
+            noAddForeignReceiptInvalidClockAndOwnerLossBeforeWrite
+            currentCatalogCapacityRejectsWholeAppendBeforeDml
+            laterStepConstraintFailureRollsBackEarlierRecipeAndStep
+            ownershipLossOrCancellationAfterInsertAttemptRollsBack
+          )
+          for method in "${methods[@]}"; do
+            echo "NEXT_TEMPLATE_APPEND_ROOM_METHOD_START=$method"
+            log="$scratch/$method.log"
+            set +e
+            timeout 4m "$adb" -s "$serial" shell am instrument -w -r \
+              -e class "$test_class#$method" \
+              -e template_append_disposable true -e template_append_synthetic true \
+              cn.levanll.stoveside.next.debug.test/androidx.test.runner.AndroidJUnitRunner \
+              2>&1 | head -c 1048577 > "$log"
+            codes=("${PIPESTATUS[@]}")
+            set -e
+            [[ "$(wc -c < "$log")" -le 1048576 ]]
+            cat "$log"
+            printf 'NEXT_TEMPLATE_APPEND_ROOM_METHOD_EXIT=%s:%s:%s\n' "$method" "${codes[0]}" "${codes[1]}"
+            [[ "${#codes[@]}" == 2 && "${codes[0]}" == 0 && "${codes[1]}" == 0 ]]
+            python3 - "$log" "$test_class" "$method" <<'PY'
+          import sys
+          from pathlib import Path
+          file, cls, method = sys.argv[1:]
+          lines = Path(file).read_text(encoding="utf-8").splitlines()
+          statuses, results, bundle = [], [], {}
+          for line in lines:
+              if line.startswith(("INSTRUMENTATION_FAILED:", "INSTRUMENTATION_ABORTED:",
+                                  "INSTRUMENTATION_RESULT: shortMsg=", "INSTRUMENTATION_RESULT: longMsg=")):
+                  sys.exit("Android instrumentation did not run cleanly")
+              if line.startswith("INSTRUMENTATION_STATUS: "):
+                  key, sep, value = line.removeprefix("INSTRUMENTATION_STATUS: ").partition("=")
+                  if not sep or key in bundle:
+                      sys.exit("Malformed or duplicate instrumentation status field")
+                  bundle[key] = value
+              if line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+                  code = line.removeprefix("INSTRUMENTATION_STATUS_CODE: ")
+                  statuses.append((code, bundle.get("class"), bundle.get("test"),
+                                   bundle.get("numtests"), bundle.get("current")))
+                  bundle = {}
+              if line.startswith("INSTRUMENTATION_CODE: "):
+                  results.append(line.removeprefix("INSTRUMENTATION_CODE: "))
+          expected = [(status, cls, method, "1", "1") for status in ("1", "0")]
+          if bundle or statuses != expected or results != ["-1"] or lines.count("OK (1 test)") != 1:
+              sys.exit("Expected exactly one matching test start/pass, one JUnit success and normal completion")
+          if any("skipped" in line.lower() or "ignored" in line.lower() or "FAILURES!!!" in line
+                 for line in lines):
+              sys.exit("Unexpected skipped, ignored or failed test evidence")
+          print("NEXT_TEMPLATE_APPEND_ROOM_METHOD_PASS=" + method)
+          PY
+          done
+          echo "NEXT_TEMPLATE_ATOMIC_APPEND_ROOM_ACCEPTANCE=passed (6 tests)"
