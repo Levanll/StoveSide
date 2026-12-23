@@ -395,6 +395,33 @@ interface StoveDao {
     """)
     suspend fun readTemplateStepsBounded(bound: Int): List<TemplateExportStepRow>
 
+    // ---- Local catalog observation for template import preview (read only) ----
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM recipes
+            WHERE typeof(created_at) != 'integer' OR typeof(updated_at) != 'integer'
+               OR typeof(is_builtin) != 'integer' OR is_builtin NOT IN (0, 1))
+    """)
+    suspend fun hasInvalidCatalogRecipeMetadata(): Boolean
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM steps
+            WHERE typeof(id) != 'integer' OR id <= 0
+               OR typeof(recipe_id) != 'integer' OR recipe_id <= 0
+               OR typeof(order_no) != 'integer' OR order_no < -2147483648 OR order_no > 2147483647
+               OR typeof(duration_sec) != 'integer' OR duration_sec < -2147483648 OR duration_sec > 2147483647
+               OR typeof(title) != 'text' OR typeof(note) != 'text'
+               OR instr(title, char(0)) > 0 OR instr(note, char(0)) > 0)
+    """)
+    suspend fun hasInvalidCatalogStepStorage(): Boolean
+
+    @Query("""
+        SELECT id, created_at AS createdAt, updated_at AS updatedAt,
+            is_builtin AS builtin, name, note
+        FROM recipes ORDER BY id LIMIT :bound
+    """)
+    suspend fun readCatalogRecipeRowsBounded(bound: Int): List<TemplateCatalogRecipeRow>
+
     // ---- 导入导出 ----
 
     @Query("DELETE FROM cooks")
