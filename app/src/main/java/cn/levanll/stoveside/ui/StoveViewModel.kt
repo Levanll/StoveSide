@@ -126,26 +126,31 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun hasRunning(): Boolean = lastSnapshot.any { it.runningCount > 0 }
 
-    private suspend fun refresh() = withContext(Dispatchers.IO) {
-        val cooks = repo.cooks().filter { it.status != "archived" }
-        val names = repo.recipes().associate { it.id to it.name }
-        val now = System.currentTimeMillis()
-        val views = cooks.map { cook ->
-            CookView(
-                cook = cook,
-                recipeName = names[cook.recipeId] ?: "",
-                steps = repo.cookStepsOf(cook.id).map { s ->
-                    StepView(s, (s.dueAt ?: 0L) - now)
-                },
+    private suspend fun refresh() {
+        val views = withContext(Dispatchers.IO) {
+            val cooks = repo.cooks().filter { it.status != "archived" }
+            val names = repo.recipes().associate { it.id to it.name }
+            val now = System.currentTimeMillis()
+            cooks.map { cook ->
+                CookView(
+                    cook = cook,
+                    recipeName = names[cook.recipeId] ?: "",
+                    steps = repo.cookStepsOf(cook.id).map { s ->
+                        StepView(s, (s.dueAt ?: 0L) - now)
+                    },
+                )
+            }.sortedWith(
+                compareBy<CookView> { if (it.runningCount > 0) 0 else 1 }
+                    .thenBy { it.soonest }
+                    .thenByDescending { it.cook.createdAt }
             )
-        }.sortedWith(
-            compareBy<CookView> { if (it.runningCount > 0) 0 else 1 }
-                .thenBy { it.soonest }
-                .thenByDescending { it.cook.createdAt }
-        )
-        lastSnapshot = views
-        _cooks.value = views
-        deriveAlarmPrompt(views)
+        }
+        // Keep all snapshot publication and prompt/ack state reads on the UI thread.
+        withContext(Dispatchers.Main.immediate) {
+            lastSnapshot = views
+            _cooks.value = views
+            deriveAlarmPrompt(views)
+        }
     }
 
     private fun deriveAlarmPrompt(views: List<CookView>) {
