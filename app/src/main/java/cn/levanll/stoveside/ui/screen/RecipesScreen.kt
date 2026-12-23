@@ -68,10 +68,13 @@ import kotlinx.coroutines.launch
 private class RecipeDeletionTarget(val recipe: Recipe, val namePosition: RecipeNamePosition?)
 
 @Composable
-fun RecipesScreen(
+internal fun RecipesScreen(
     vm: StoveViewModel,
     search: String,
     onSearchChange: (String) -> Unit,
+    editorSession: RecipeEditorSession?,
+    onOpenEditor: () -> Boolean,
+    onCloseEditor: (RecipeEditorSession) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val catalog by vm.recipeCatalog.collectAsState()
@@ -82,7 +85,7 @@ fun RecipesScreen(
         RecipeCatalogReadState.InitialReadFailed -> I18n.t("无法读取食谱。", "Could not load recipes.")
         is RecipeCatalogReadState.Loaded -> null
     }
-    var editing by remember { mutableStateOf(false) }
+    val currentEditing by rememberUpdatedState(editorSession != null)
     var showHiddenSaveNotice by remember { mutableStateOf(false) }
     val currentSearch by rememberUpdatedState(search)
     val actionScope = rememberCoroutineScope()
@@ -90,13 +93,13 @@ fun RecipesScreen(
     var catalogActionPending by remember { mutableStateOf(false) }
 
     fun actRecipe(operation: ((CatalogActionResult) -> Unit) -> Unit) {
-        if (catalogActionPending) return
+        if (!actionScope.isActive || catalogActionPending || currentEditing) return
         catalogActionPending = true
         actionMessages.currentSnackbarData?.dismiss()
         operation { result ->
             if (actionScope.isActive) {
                 catalogActionPending = false
-                val message = if (editing) null else catalogActionMessage(result)
+                val message = if (currentEditing) null else catalogActionMessage(result)
                 if (message != null) actionScope.launch { actionMessages.showSnackbar(message) }
             }
         }
@@ -111,18 +114,21 @@ fun RecipesScreen(
         recipes.filter { recipeMatchesSearch(it.name, it.note, query) }
     }
 
-    if (editing) {
-        val editorScope = rememberCoroutineScope()
-        RecipeEditorScreen(
-            vm,
-            onClose = { editing = false },
-            onSaved = { recipe ->
-                if (editorScope.isActive && editing) {
-                    showHiddenSaveNotice = !recipeMatchesSearch(recipe.name, recipe.note, currentSearch.trim())
-                    editing = false
-                }
-            },
-        )
+    if (editorSession != null) {
+        key(editorSession) {
+            val editorScope = rememberCoroutineScope()
+            RecipeEditorScreen(
+                vm,
+                onClose = {
+                    if (editorScope.isActive) onCloseEditor(editorSession)
+                },
+                onSaved = { recipe ->
+                    if (editorScope.isActive && onCloseEditor(editorSession)) {
+                        showHiddenSaveNotice = !recipeMatchesSearch(recipe.name, recipe.note, currentSearch.trim())
+                    }
+                },
+            )
+        }
         return
     }
 
@@ -174,7 +180,7 @@ fun RecipesScreen(
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                         onClick = {
                             if (confirmationScope.isActive && actionScope.isActive && deletionTarget === target &&
-                                !editing && !catalogActionPending
+                                !currentEditing && !catalogActionPending
                             ) {
                                 deletionTarget = null
                                 // Preserve the immutable recipe from this click. The existing DAO
@@ -204,10 +210,10 @@ fun RecipesScreen(
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = {
-                    if (deletionTarget == null) {
+                    if (actionScope.isActive && deletionTarget == null && selectedRecipeId == null &&
+                        !currentEditing && onOpenEditor()
+                    ) {
                         showHiddenSaveNotice = false
-                        vm.clearDraft()
-                        editing = true
                     }
                 },
                 modifier = Modifier.onSizeChanged { newRecipeButtonHeightPx = it.height },
@@ -323,7 +329,7 @@ fun RecipesScreen(
                         }
                         IconButton(
                             onClick = {
-                                if (deletionTarget == null && selectedRecipeId == null && !catalogActionPending && !editing) {
+                                if (deletionTarget == null && selectedRecipeId == null && !catalogActionPending && !currentEditing) {
                                     deletionTarget = RecipeDeletionTarget(r, position)
                                 }
                             },

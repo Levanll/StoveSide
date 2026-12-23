@@ -40,9 +40,13 @@ import cn.levanll.stoveside.ui.failureMessage
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+/** Ephemeral ownership of one editor opening; reference identity rejects stale close callbacks. */
+internal class RecipeEditorSession
+
 @Composable
 fun AppRoot(vm: StoveViewModel) {
     var tab by rememberSaveable { mutableStateOf(0) }
+    var editorSession by remember { mutableStateOf<RecipeEditorSession?>(null) }
     // Keep search across tab switches only; it may include private notes.
     var recipeSearch by remember { mutableStateOf("") }
     val ctx = LocalContext.current
@@ -51,6 +55,24 @@ fun AppRoot(vm: StoveViewModel) {
     val prompt by vm.alarmPrompt.collectAsState()
     val rootScope = rememberCoroutineScope()
     val snackbars = remember { SnackbarHostState() }
+
+    fun navigateTo(target: Int) {
+        if (rootScope.isActive && editorSession == null) tab = target
+    }
+
+    fun openRecipeEditor(): Boolean {
+        if (!rootScope.isActive || tab != 1 || editorSession != null) return false
+        editorSession = RecipeEditorSession()
+        // Only the opening that acquired the root owner may clear the previous draft.
+        vm.clearDraft()
+        return true
+    }
+
+    fun closeRecipeEditor(owner: RecipeEditorSession): Boolean {
+        if (!rootScope.isActive || tab != 1 || editorSession !== owner) return false
+        editorSession = null
+        return true
+    }
 
     // 弹窗挂在 Scaffold 外层：不论当前在哪个 tab，到点都会弹
     prompt?.let { p ->
@@ -97,22 +119,22 @@ fun AppRoot(vm: StoveViewModel) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbars) },
         bottomBar = {
-            NavigationBar {
+            if (editorSession == null) NavigationBar {
                 NavigationBarItem(
                     selected = tab == 0,
-                    onClick = { tab = 0 },
+                    onClick = { navigateTo(0) },
                     icon = { Icon(Icons.Outlined.Timer, contentDescription = null) },
                     label = { Text(I18n.t("在煮", "Cooking")) },
                 )
                 NavigationBarItem(
                     selected = tab == 1,
-                    onClick = { tab = 1 },
+                    onClick = { navigateTo(1) },
                     icon = { Icon(Icons.Outlined.MenuBook, contentDescription = null) },
                     label = { Text(I18n.t("食谱", "Recipes")) },
                 )
                 NavigationBarItem(
                     selected = tab == 2,
-                    onClick = { tab = 2 },
+                    onClick = { navigateTo(2) },
                     icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
                     label = { Text(I18n.t("设置", "Settings")) },
                 )
@@ -122,7 +144,7 @@ fun AppRoot(vm: StoveViewModel) {
         when (tab) {
             0 -> CooksScreen(
                 vm = vm,
-                onBrowseRecipes = { tab = 1 },
+                onBrowseRecipes = { navigateTo(1) },
                 onCookActionMessage = { message ->
                     if (rootScope.isActive) rootScope.launch { snackbars.showSnackbar(message) }
                 },
@@ -132,6 +154,9 @@ fun AppRoot(vm: StoveViewModel) {
                 vm = vm,
                 search = recipeSearch,
                 onSearchChange = { recipeSearch = it },
+                editorSession = editorSession,
+                onOpenEditor = ::openRecipeEditor,
+                onCloseEditor = ::closeRecipeEditor,
                 modifier = Modifier.padding(pad),
             )
             else -> SettingsScreen(vm, Modifier.padding(pad))
