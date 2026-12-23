@@ -46,7 +46,6 @@ import cn.levanll.stoveside.service.AlarmPrefs
 import cn.levanll.stoveside.service.AlarmService
 import cn.levanll.stoveside.StoveApp
 import cn.levanll.stoveside.backup.BackupService
-import cn.levanll.stoveside.backup.ImportResult
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
 import cn.levanll.stoveside.ui.TemplateExportPhase
@@ -69,7 +68,7 @@ internal fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val app = StoveApp.instance
     val backup = remember {
-        BackupService(ctx, app.repository, cn.levanll.stoveside.data.StoveDatabase.get(ctx).dao())
+        BackupService(ctx, app.repository)
     }
     var message by remember { mutableStateOf("") }
     var lang by remember { mutableStateOf(I18n.lang) }
@@ -85,18 +84,6 @@ internal fun SettingsScreen(
                     { I18n.t("已导出", "Exported") },
                     { I18n.t("导出失败：${it.message}", "Export failed: ${it.message}") },
                 )
-            }
-        }
-    }
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                message = when (val r = backup.importFrom(uri)) {
-                    is ImportResult.Success -> I18n.t("已导入 ${r.recipes} 份食谱", "Imported ${r.recipes} recipes")
-                    is ImportResult.Failure -> I18n.t("导入失败：${r.reason}", "Import failed: ${r.reason}")
-                }
             }
         }
     }
@@ -177,28 +164,11 @@ internal fun SettingsScreen(
         }
 
         item {
-            SectionCard(I18n.t("数据", "Data")) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                        exportLauncher.launch("stoveside-$stamp.json")
-                    }) { Text(I18n.t("导出备份", "Export")) }
-                    OutlinedButton(onClick = {
-                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                    }) { Text(I18n.t("导入恢复", "Import")) }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    I18n.t(
-                        "导入会替换 Next 中现有的全部食谱和烹饪记录，不会合并。建议先导出备份。请勿导入含进行中计时的备份；旧版迁移尚未经过验证。",
-                        "Import replaces all recipes and cooking records in Next. It doesn't merge them. Export a backup first. Do not import backups with active timers; migration from the legacy edition has not been verified.",
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            FullDataCopySection(onExport = {
+                val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                exportLauncher.launch("stoveside-$stamp.json")
+            })
         }
-
 
         item {
             TemplateExportSection(
@@ -311,12 +281,30 @@ private fun UpdateSection() {
 internal fun AboutDataDisclosure() {
     Text(
         I18n.t(
-            "食谱和烹饪记录默认保存在本机。应用本身不提供云同步；根据设备和 Android 设置，系统可能备份或转移应用数据。导出备份时，文件会保存到你选择的位置。Next 的应用内更新渠道暂未启用。",
-            "Recipes and cooking records stay on this device by default. The app does not sync to the cloud; depending on your device and Android settings, the system may back up or transfer app data. If you export a backup, the file is saved to the location you choose. The in-app Next update channel is not available yet.",
+            "食谱和烹饪记录默认保存在本机。应用本身不提供云同步；根据设备和 Android 设置，系统可能备份或转移应用数据。导出数据副本时，文件会保存到你选择的位置，存储提供方可能同步到云端。Next 暂不支持应用内导入或恢复。Next 的应用内更新渠道暂未启用。",
+            "Recipes and cooking records stay on this device by default. The app does not sync to the cloud; depending on your device and Android settings, the system may back up or transfer app data. If you export a data copy, the file is saved to the location you choose, and the storage provider may sync it to the cloud. In-app import and restore are unavailable in Next. The in-app Next update channel is not available yet.",
         ),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+@Composable
+internal fun FullDataCopySection(onExport: () -> Unit) {
+    SectionCard(I18n.t("数据", "Data")) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onExport) { Text(I18n.t("导出数据副本", "Export data copy")) }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            I18n.t(
+                "Next 暂不支持应用内导入或恢复。导出文件仅是数据副本，尚未验证能否用于恢复；你选择的存储提供方可能将文件同步到云端。请保留旧版应用及其数据。",
+                "In-app import and restore are unavailable in Next. Exports are data copies, not verified recovery backups; your selected storage provider may sync the file to the cloud. Keep the legacy app and its data.",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
