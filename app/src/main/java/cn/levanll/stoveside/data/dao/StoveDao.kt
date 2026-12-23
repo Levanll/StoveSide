@@ -314,6 +314,87 @@ interface StoveDao {
     @Update
     suspend fun updateCookSteps(steps: List<CookStep>)
 
+    // ---- Bounded recipe-template copy, read-only (no cooking records) ----
+
+    @Query("SELECT COUNT(*) FROM (SELECT 1 FROM recipes LIMIT :bound) AS bounded_recipes")
+    suspend fun countTemplateRecipesBounded(bound: Int): Long
+
+    @Query("SELECT COUNT(*) FROM (SELECT 1 FROM steps LIMIT :bound) AS bounded_steps")
+    suspend fun countTemplateStepsBounded(bound: Int): Long
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM recipes
+            WHERE typeof(id) != 'integer' OR id <= 0
+               OR typeof(name) != 'text' OR typeof(note) != 'text'
+               OR instr(name, char(0)) > 0 OR instr(note, char(0)) > 0)
+    """)
+    suspend fun hasInvalidTemplateRecipeStorage(): Boolean
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM steps
+            WHERE typeof(id) != 'integer' OR id <= 0
+               OR typeof(recipe_id) != 'integer' OR recipe_id <= 0
+               OR typeof(order_no) != 'integer' OR order_no < 0 OR order_no > 2147483647
+               OR typeof(duration_sec) != 'integer' OR duration_sec < 0 OR duration_sec > :maxDuration
+               OR typeof(title) != 'text' OR typeof(note) != 'text'
+               OR instr(title, char(0)) > 0 OR instr(note, char(0)) > 0)
+    """)
+    suspend fun hasInvalidTemplateStepStorage(maxDuration: Int): Boolean
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM steps s LEFT JOIN recipes r ON r.id = s.recipe_id
+            WHERE r.id IS NULL)
+    """)
+    suspend fun hasTemplateOrphan(): Boolean
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM steps
+            GROUP BY recipe_id, order_no HAVING COUNT(*) > 1)
+    """)
+    suspend fun hasDuplicateTemplateOrder(): Boolean
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM steps
+            GROUP BY recipe_id HAVING COUNT(*) > :maximum)
+    """)
+    suspend fun hasTooManyTemplateSteps(maximum: Int): Boolean
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM recipes
+            WHERE length(CAST(name AS BLOB)) > :titleBytes
+               OR length(CAST(note AS BLOB)) > :noteBytes)
+    """)
+    suspend fun hasOversizedTemplateRecipeField(titleBytes: Int, noteBytes: Int): Boolean
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM steps
+            WHERE length(CAST(title AS BLOB)) > :titleBytes
+               OR length(CAST(note AS BLOB)) > :noteBytes)
+    """)
+    suspend fun hasOversizedTemplateStepField(titleBytes: Int, noteBytes: Int): Boolean
+
+    @Query("""
+        SELECT COALESCE(SUM(length(CAST(name AS BLOB)) + length(CAST(note AS BLOB))), 0)
+            FROM recipes
+    """)
+    suspend fun templateRecipeStorageBytes(): Long
+
+    @Query("""
+        SELECT COALESCE(SUM(length(CAST(title AS BLOB)) + length(CAST(note AS BLOB))), 0)
+            FROM steps
+    """)
+    suspend fun templateStepStorageBytes(): Long
+
+    @Query("SELECT id, name, note FROM recipes ORDER BY id LIMIT :bound")
+    suspend fun readTemplateRecipesBounded(bound: Int): List<TemplateExportRecipeRow>
+
+    @Query("""
+        SELECT id, recipe_id AS recipeId, order_no AS orderNo, title,
+            duration_sec AS durationSec, note
+        FROM steps ORDER BY recipe_id, order_no, id LIMIT :bound
+    """)
+    suspend fun readTemplateStepsBounded(bound: Int): List<TemplateExportStepRow>
+
     // ---- 导入导出 ----
 
     @Query("DELETE FROM cooks")
