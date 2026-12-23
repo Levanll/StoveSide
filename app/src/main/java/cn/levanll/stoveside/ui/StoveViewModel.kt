@@ -359,19 +359,27 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun pauseStep(step: CookStep) = launchAction {
-        val remain = ((step.dueAt ?: 0L) - System.currentTimeMillis()).coerceAtLeast(0L)
-        val sec = ((remain + 999) / 1000).toInt()
-        repo.updateCookStep(
-            step.copy(
-                status = "pending",
-                dueAt = null,
-                startedAt = null,
-                durationSec = if (step.durationSec > 0) maxOf(sec, 1) else 0,
-            )
-        )
-        // 暂停也是「我已经知道了」，同样要停铃
-        AlarmService.stop(getApplication())
+    internal fun pauseStep(step: CookStep, onResult: (StepPauseResult) -> Unit) {
+        viewModelScope.launch {
+            val result = if (step.status != "running") {
+                StepPauseResult.ChangedOrUnsupported
+            } else {
+                val remain = ((step.dueAt ?: 0L) - System.currentTimeMillis()).coerceAtLeast(0L)
+                val sec = ((remain + 999) / 1000).toInt()
+                val pausedDuration = if (step.durationSec > 0) maxOf(sec, 1) else 0
+                val affected = try {
+                    repo.pauseCookStepIfCurrent(step, pausedDuration)
+                } catch (_: SQLiteException) {
+                    null
+                }
+                // Retain the existing global stop on a committed pause only.
+                // Matching a particular alarm occurrence is a separate concern.
+                if (affected == null) StepPauseResult.StorageUnconfirmed
+                else requestAlarmStopAfterPause(affected) { AlarmService.stop(getApplication()) }
+            }
+            onResult(result)
+            if (result != StepPauseResult.StorageUnconfirmed) refresh()
+        }
     }
 
     /**

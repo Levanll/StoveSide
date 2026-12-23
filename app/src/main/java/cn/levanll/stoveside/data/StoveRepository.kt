@@ -40,6 +40,11 @@ class StoveRepository(private val dao: StoveDao) {
     suspend fun deleteCook(id: Long) = dao.deleteCook(id)
     suspend fun updateCook(cook: Cook) = dao.updateCook(cook)
     suspend fun updateCookStep(step: CookStep) = dao.updateCookStep(step)
+    suspend fun pauseCookStepIfCurrent(step: CookStep, pausedDuration: Int) =
+        dao.pauseCookStepIfCurrent(
+            step.id, step.cookId, step.stepId, step.dueAt, step.startedAt,
+            step.durationSec, step.finishedAt, pausedDuration,
+        )
     suspend fun startCookStepIfCurrent(step: CookStep, now: Long, newDue: Long?) =
         dao.startCookStepIfCurrent(
             step.id, step.cookId, step.stepId, step.dueAt, step.startedAt,
