@@ -8,12 +8,17 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import cn.levanll.stoveside.R
 import cn.levanll.stoveside.i18n.I18n
+import java.util.UUID
 
 /**
  * 到点后的持续提醒。用户点「知道了」才停，没有超时。
@@ -29,6 +34,8 @@ class AlarmService : Service() {
     private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var ringing = false
+    private var ownsAlarmNotification = false
+    private var lastDeliveredStartId = 0
 
     /** 当前通知代表哪一步到点；-1 表示没有步骤（试听） */
     private var currentStepId = -1L
@@ -36,17 +43,33 @@ class AlarmService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastDeliveredStartId = startId
+        val occurrence = intent?.let {
+            AlarmOccurrence.from(
+                it.getLongExtra(EXTRA_STEP_ID, Long.MIN_VALUE),
+                it.getLongExtra(EXTRA_DUE_AT, Long.MIN_VALUE),
+            )
+        }
+        val token = intent?.getStringExtra(EXTRA_TOKEN)
+        if (occurrence == null || !delivery.deliver(occurrence, token)) {
+            // Ignore canceled, superseded and process-restart commands.
+            // An older start ID cannot stop a newer request already pending at Android.
+            if (!ringing) finishRejectedStart(startId)
+            return if (ringing) START_STICKY else START_NOT_STICKY
+        }
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: I18n.t("到点了", "Timer done")
         val text = intent?.getStringExtra(EXTRA_TEXT) ?: ""
-        // 把步骤身份带进通知，通知栏的「知道了」才能把确认写回 App
-        intent?.let {
-            currentStepId = it.getLongExtra(EXTRA_STEP_ID, -1L)
-            currentDueAt = it.getLongExtra(EXTRA_DUE_AT, 0L)
-        }
+        currentStepId = occurrence.stepId
+        currentDueAt = occurrence.dueAt
 
-        // 多个步骤同时到点时只保留一个响铃实例：重复 start 会让
-        // MediaPlayer 层层叠加，用户点一次「知道了」只停掉最上面一层。
+        // 保留原有的单一响铃实例：较新的真实到期可接管响铃通知，
+        // 其他未确认的到期仍可在 App 内处理；试听不能接管真实到期。
         if (ringing) {
             NotificationManagerCompat.from(this)
                 .notify(Notifier.ID_ALARM, buildNotification(title, text))
@@ -54,12 +77,31 @@ class AlarmService : Service() {
         }
 
         startForeground(Notifier.ID_ALARM, buildNotification(title, text))
+        ownsAlarmNotification = true
 
         // 息屏后 CPU 会休眠，MediaPlayer 与 Vibrator 都需要保持唤醒才能持续
         acquireWakeLock()
         startRinging()
         ringing = true
         return START_STICKY
+    }
+
+    private fun finishRejectedStart(startId: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // Android still requires promotion for a rejected startForegroundService request.
+            // This silent lifecycle notification is not an alarm and carries no occurrence.
+            Notifier.ensureChannels(this)
+            val lifecycleNotification = NotificationCompat.Builder(this, Notifier.CHANNEL_ONGOING)
+                .setSmallIcon(R.drawable.ic_stat_timer)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setSilent(true)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
+                .build()
+            startForeground(REJECTED_START_NOTIFICATION_ID, lifecycleNotification)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
+        // If a newer command is queued, that command will handle its own foreground state.
+        stopSelfResult(startId)
     }
 
     private fun buildNotification(title: String, text: String): Notification {
@@ -137,8 +179,12 @@ class AlarmService : Service() {
     }
 
     override fun onDestroy() {
+        if (instance === this) {
+            instance = null
+            delivery.clearActive()
+            if (ownsAlarmNotification) NotificationManagerCompat.from(this).cancel(Notifier.ID_ALARM)
+        }
         releaseAll()
-        NotificationManagerCompat.from(this).cancel(Notifier.ID_ALARM)
         super.onDestroy()
     }
 
@@ -147,28 +193,63 @@ class AlarmService : Service() {
         const val EXTRA_TEXT = "text"
         const val EXTRA_STEP_ID = "step_id"
         const val EXTRA_DUE_AT = "due_at"
+        private const val EXTRA_TOKEN = "delivery_token"
+        // Distinct from ongoing (1001), timer (1002), due rows (>= 2000), and alarm (9100).
+        private const val REJECTED_START_NOTIFICATION_ID = 1003
+
+        private val main = Handler(Looper.getMainLooper())
+        private val delivery = AlarmDelivery()
+        private var instance: AlarmService? = null
+
+        private fun onMain(block: () -> Unit) {
+            if (Looper.myLooper() == Looper.getMainLooper()) block()
+            else main.post { block() }
+        }
 
         fun start(
             ctx: Context,
             title: String,
             text: String,
-            stepId: Long = -1L,
-            dueAt: Long = 0L,
+            stepId: Long,
+            dueAt: Long,
         ) {
-            val i = Intent(ctx, AlarmService::class.java)
-                .putExtra(EXTRA_TITLE, title)
-                .putExtra(EXTRA_TEXT, text)
-                .putExtra(EXTRA_STEP_ID, stepId)
-                .putExtra(EXTRA_DUE_AT, dueAt)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ctx.startForegroundService(i)
-            } else {
-                ctx.startService(i)
+            val occurrence = AlarmOccurrence.from(stepId, dueAt) ?: return
+            val context = ctx.applicationContext
+            onMain {
+                val token = UUID.randomUUID().toString()
+                if (!delivery.enqueue(occurrence, token)) return@onMain
+                val i = Intent(context, AlarmService::class.java)
+                    .putExtra(EXTRA_TITLE, title)
+                    .putExtra(EXTRA_TEXT, text)
+                    .putExtra(EXTRA_STEP_ID, stepId)
+                    .putExtra(EXTRA_DUE_AT, dueAt)
+                    .putExtra(EXTRA_TOKEN, token)
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(i)
+                    } else {
+                        context.startService(i)
+                    }
+                } catch (e: RuntimeException) {
+                    delivery.discard(occurrence, token)
+                    android.util.Log.w("StoveSide", "Unable to start timer alarm", e)
+                }
             }
         }
 
-        fun stop(ctx: Context) {
-            ctx.stopService(Intent(ctx, AlarmService::class.java))
+        /** Called on the main thread by the preview UI. */
+        internal fun tracksPreview(occurrence: AlarmOccurrence): Boolean =
+            delivery.tracksPreview(occurrence)
+
+        internal fun stopMatching(occurrence: AlarmOccurrence?) {
+            onMain {
+                if (!delivery.cancel(occurrence)) return@onMain
+                instance?.let { service ->
+                    service.releaseAll()
+                    // Uses the latest delivered start ID; a queued later start is not stopped.
+                    service.stopSelfResult(service.lastDeliveredStartId)
+                }
+            }
         }
     }
 }
