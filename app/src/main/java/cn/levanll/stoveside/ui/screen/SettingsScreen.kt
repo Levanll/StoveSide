@@ -463,8 +463,8 @@ private fun updateArchiveStatus(result: UpdateArchiveCheck): String = when (resu
 internal fun AboutDataDisclosure() {
     Text(
         I18n.t(
-            "食谱和烹饪记录默认保存在本机。导出备份时，文件会保存到你选择的位置。检查更新会连接到 GitHub 并发送应用版本。",
-            "Recipes and cooking records stay on this device by default. If you export a backup, the file is saved to the location you choose. Checking for updates connects to GitHub and sends the app version.",
+            "食谱和烹饪记录默认保存在本机。应用本身不提供云同步；根据设备和 Android 设置，系统可能备份或转移应用数据。导出备份时，文件会保存到你选择的位置。检查更新会连接到 GitHub 并发送应用版本。",
+            "Recipes and cooking records stay on this device by default. The app does not sync to the cloud; depending on your device and Android settings, the system may back up or transfer app data. If you export a backup, the file is saved to the location you choose. Checking for updates connects to GitHub and sends the app version.",
         ),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
