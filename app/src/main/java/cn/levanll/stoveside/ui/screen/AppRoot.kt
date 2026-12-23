@@ -1,5 +1,9 @@
 package cn.levanll.stoveside.ui.screen
 
+import android.net.Uri
+import android.database.sqlite.SQLiteException
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -17,6 +21,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,14 +34,24 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
+import cn.levanll.stoveside.data.StoveDatabase
+import cn.levanll.stoveside.data.TemplateExportCapture
+import cn.levanll.stoveside.data.TemplateCaptureResult
 import cn.levanll.stoveside.domain.TimeText
 import cn.levanll.stoveside.domain.extensionTarget
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.AlarmPrompt
+import cn.levanll.stoveside.ui.TemplateExportOwner
+import cn.levanll.stoveside.ui.TemplateExportPhase
+import cn.levanll.stoveside.ui.TemplateExportView
+import cn.levanll.stoveside.ui.TemplatePickerLauncher
+import cn.levanll.stoveside.ui.writeTemplateDocument
 import cn.levanll.stoveside.ui.StoveViewModel
 import cn.levanll.stoveside.ui.StepExtensionFeedback
 import cn.levanll.stoveside.ui.StepExtensionResult
 import cn.levanll.stoveside.ui.failureMessage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -51,6 +66,63 @@ fun AppRoot(vm: StoveViewModel) {
     val prompt by vm.alarmPrompt.collectAsState()
     val rootScope = rememberCoroutineScope()
     val snackbars = remember { SnackbarHostState() }
+    val registry = LocalActivityResultRegistryOwner.current?.activityResultRegistry
+    val appContext = ctx.applicationContext
+    val templateView = remember(registry, rootScope, appContext) { mutableStateOf(TemplateExportView(TemplateExportPhase.Idle)) }
+    val templateOwner = remember(registry, rootScope, appContext) {
+        lateinit var owner: TemplateExportOwner<Uri>
+        owner = TemplateExportOwner(
+            publish = { templateView.value = it },
+            initialView = templateView.value,
+            validUri = { it.scheme == "content" && !it.authority.isNullOrBlank() },
+            register = { key, callback ->
+                val activeRegistry = checkNotNull(registry)
+                val registered = activeRegistry.register(
+                    key, ActivityResultContracts.CreateDocument("application/json"),
+                ) { callback(it) }
+                object : TemplatePickerLauncher {
+                    override fun launch(name: String) = registered.launch(name)
+                    override fun unregister() = registered.unregister()
+                }
+            },
+            write = { id, uri, bytes ->
+                val job = rootScope.launch(start = CoroutineStart.LAZY) {
+                    val confirmed = writeTemplateDocument(bytes) {
+                        appContext.contentResolver.openOutputStream(uri, "w")
+                    }
+                    owner.written(id, confirmed)
+                }
+                owner.attachWriteCancellation(id) { job.cancel() }
+                job.start()
+            },
+        )
+        owner
+    }
+    DisposableEffect(templateOwner) {
+        onDispose { templateOwner.dispose() }
+    }
+    fun selectTab(next: Int) {
+        if (tab == 2 && next != 2) templateOwner.cancelUnchosen()
+        tab = next
+    }
+    fun prepareTemplates(expected: TemplateExportView) {
+        if (tab != 2 || !rootScope.isActive) return
+        val id = templateOwner.beginCapture(expected) ?: return
+        val job = rootScope.launch(start = CoroutineStart.LAZY) {
+            val capture = try {
+                TemplateExportCapture(StoveDatabase.get(appContext)).capture()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SQLiteException) {
+                TemplateCaptureResult.StorageUnconfirmed
+            } catch (_: IllegalStateException) {
+                TemplateCaptureResult.StorageUnconfirmed
+            }
+            templateOwner.captured(id, capture)
+        }
+        templateOwner.attachCaptureCancellation(id) { job.cancel() }
+        job.start()
+    }
 
     // 弹窗挂在 Scaffold 外层：不论当前在哪个 tab，到点都会弹
     prompt?.let { p ->
@@ -100,19 +172,19 @@ fun AppRoot(vm: StoveViewModel) {
             NavigationBar {
                 NavigationBarItem(
                     selected = tab == 0,
-                    onClick = { tab = 0 },
+                    onClick = { selectTab(0) },
                     icon = { Icon(Icons.Outlined.Timer, contentDescription = null) },
                     label = { Text(I18n.t("在煮", "Cooking")) },
                 )
                 NavigationBarItem(
                     selected = tab == 1,
-                    onClick = { tab = 1 },
+                    onClick = { selectTab(1) },
                     icon = { Icon(Icons.Outlined.MenuBook, contentDescription = null) },
                     label = { Text(I18n.t("食谱", "Recipes")) },
                 )
                 NavigationBarItem(
                     selected = tab == 2,
-                    onClick = { tab = 2 },
+                    onClick = { selectTab(2) },
                     icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
                     label = { Text(I18n.t("设置", "Settings")) },
                 )
@@ -122,7 +194,7 @@ fun AppRoot(vm: StoveViewModel) {
         when (tab) {
             0 -> CooksScreen(
                 vm = vm,
-                onBrowseRecipes = { tab = 1 },
+                onBrowseRecipes = { selectTab(1) },
                 onCookActionMessage = { message ->
                     if (rootScope.isActive) rootScope.launch { snackbars.showSnackbar(message) }
                 },
@@ -134,7 +206,16 @@ fun AppRoot(vm: StoveViewModel) {
                 onSearchChange = { recipeSearch = it },
                 modifier = Modifier.padding(pad),
             )
-            else -> SettingsScreen(vm, Modifier.padding(pad))
+            else -> SettingsScreen(
+                vm = vm,
+                modifier = Modifier.padding(pad),
+                templateView = templateView.value,
+                onPrepareTemplates = { prepareTemplates(it) },
+                onChooseTemplateDestination = { expected ->
+                    if (tab == 2 && rootScope.isActive) templateOwner.choose(expected)
+                },
+                onCancelTemplates = { expected -> if (tab == 2) templateOwner.cancelUnchosen(expected) },
+            )
         }
     }
 }

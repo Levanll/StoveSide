@@ -35,6 +35,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -46,13 +49,22 @@ import cn.levanll.stoveside.backup.BackupService
 import cn.levanll.stoveside.backup.ImportResult
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
+import cn.levanll.stoveside.ui.TemplateExportPhase
+import cn.levanll.stoveside.ui.TemplateExportView
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @Composable
-fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
+internal fun SettingsScreen(
+    vm: StoveViewModel,
+    modifier: Modifier = Modifier,
+    templateView: TemplateExportView,
+    onPrepareTemplates: (TemplateExportView) -> Unit,
+    onChooseTemplateDestination: (TemplateExportView) -> Unit,
+    onCancelTemplates: (TemplateExportView) -> Unit,
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val app = StoveApp.instance
@@ -189,6 +201,12 @@ fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
 
 
         item {
+            TemplateExportSection(
+                templateView, onPrepareTemplates, onChooseTemplateDestination, onCancelTemplates,
+            )
+        }
+
+        item {
             UpdateSection()
         }
 
@@ -299,4 +317,85 @@ internal fun AboutDataDisclosure() {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+@Composable
+internal fun TemplateExportSection(
+    view: TemplateExportView,
+    onPrepare: (TemplateExportView) -> Unit,
+    onChoose: (TemplateExportView) -> Unit,
+    onCancel: (TemplateExportView) -> Unit,
+) {
+    SectionCard(I18n.t("食谱模板文件", "Recipe template file")) {
+        Text(
+            I18n.t(
+                "仅包含已保存的食谱、步骤、时长和备注，不含烹饪历史、进行中的计时、设置或本机记录 ID。这不是完整备份，暂不能从此文件恢复 Next。你选择的存储提供方可能将文件同步到云端。",
+                "Saved recipes, steps, durations and notes only. No cooking history, active timers, settings or local record IDs. This is not a full backup and cannot currently be restored into Next. Your selected storage provider may sync the file to the cloud.",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            I18n.t(
+                "请选择位置并保持应用打开。界面重建或进程退出后不会恢复请求；已开始的写入可能仍会结束。若保存中断，请检查可能的空文件或不完整文件。",
+                "Choose a location and keep the app open. The request is not resumed after recreation or process loss; a write already started may still finish. If interrupted, check for an empty or incomplete file.",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Spacer(Modifier.height(8.dp))
+        when (view.phase) {
+            TemplateExportPhase.Ready -> {
+                OutlinedButton(onClick = { onChoose(view) }) { Text(I18n.t("选择保存位置", "Choose where to save")) }
+                OutlinedButton(onClick = { onCancel(view) }) { Text(I18n.t("取消", "Cancel")) }
+            }
+            TemplateExportPhase.Capturing -> {
+                OutlinedButton(onClick = { onCancel(view) }) { Text(I18n.t("取消", "Cancel")) }
+            }
+            TemplateExportPhase.AwaitingDocument, TemplateExportPhase.Writing -> Unit
+            else -> OutlinedButton(onClick = { onPrepare(view) }) {
+                Text(I18n.t("准备模板文件", "Prepare template file"))
+            }
+        }
+        val status = when (view.phase) {
+            TemplateExportPhase.Idle -> null
+            TemplateExportPhase.Capturing -> I18n.t("正在准备快照…", "Preparing snapshot…")
+            TemplateExportPhase.Ready -> I18n.t(
+                "已准备 ${view.count} 份食谱的快照；之后的编辑不会包含在此文件中。",
+                "Snapshot of ${view.count} recipes prepared; later edits are not included.",
+            )
+            TemplateExportPhase.AwaitingDocument -> I18n.t("等待选择保存位置…", "Waiting for save location…")
+            TemplateExportPhase.Writing -> I18n.t("正在写入文件…", "Writing file…")
+            TemplateExportPhase.Empty -> I18n.t("暂无已保存的食谱。", "No saved recipes yet.")
+            TemplateExportPhase.Limit -> I18n.t(
+                "食谱数量或内容超过模板文件限制，未创建文件。",
+                "Recipe count or content exceeds template limits. No file was created.",
+            )
+            TemplateExportPhase.Invalid -> I18n.t(
+                "食谱内容无法生成有效的模板文件，未创建文件。",
+                "Recipe content cannot produce a valid template file. No file was created.",
+            )
+            TemplateExportPhase.StorageUnconfirmed -> I18n.t(
+                "未能读取食谱快照，未创建文件。",
+                "Could not read the recipe snapshot. No file was created.",
+            )
+            TemplateExportPhase.Canceled -> I18n.t(
+                "已取消，未写入模板内容。",
+                "Canceled; no template bytes were written.",
+            )
+            TemplateExportPhase.Written -> I18n.t(
+                "模板文件已写入；未验证提供方同步或长期保存。",
+                "Template file written; provider sync and long-term storage have not been verified.",
+            )
+            TemplateExportPhase.Unconfirmed -> I18n.t(
+                "未能确认模板文件完整保存；所选位置可能存在空文件或不完整文件，请检查后再手动处理。",
+                "Complete saving could not be confirmed. The selected location may contain an empty or incomplete file; check it before handling it manually.",
+            )
+        }
+        if (status != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(status, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
