@@ -26,6 +26,7 @@ class TemplateExportOwnerTest {
         var onLaunch: ((Picker) -> Unit)? = null
         var presentations = mutableListOf<TemplateExportView>()
         val owner = TemplateExportOwner<String>(
+            access = TestDocumentExportAccess(),
             publish = { presentations.add(it) },
             validUri = { it.startsWith("content://synthetic/") },
             register = { key, callback ->
