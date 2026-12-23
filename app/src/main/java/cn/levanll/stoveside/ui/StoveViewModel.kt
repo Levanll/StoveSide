@@ -314,10 +314,17 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deleteCook(cook: Cook) = launchAction {
-        repo.deleteCook(cook.id)
-        // 删掉实例等于结束这锅，铃声不该继续响
-        AlarmService.stop(getApplication())
+    internal fun deleteCook(cook: Cook, onResult: (CookDeletionResult) -> Unit) {
+        viewModelScope.launch {
+            val affected = try {
+                repo.deleteCookIfCurrent(cook)
+            } catch (_: SQLiteException) {
+                null
+            }
+            val result = finishCookDeletion(affected) { AlarmService.stop(getApplication()) }
+            onResult(result)
+            if (result != CookDeletionResult.StorageUnconfirmed) refresh()
+        }
     }
 
     /** 勾选完成：当前步 done，并自动点亮下一步 */
