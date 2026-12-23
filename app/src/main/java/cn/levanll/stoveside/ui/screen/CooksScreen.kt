@@ -62,6 +62,8 @@ import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.CookView
 import cn.levanll.stoveside.ui.NoteSaveResult
 import cn.levanll.stoveside.ui.StepPauseResult
+import cn.levanll.stoveside.ui.StepExtensionFeedback
+import cn.levanll.stoveside.ui.failureMessage
 import cn.levanll.stoveside.ui.StepStartResult
 import cn.levanll.stoveside.ui.StepView
 import cn.levanll.stoveside.ui.StoveViewModel
@@ -298,7 +300,8 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
         var startResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepStartResult?>(null) }
         var pausePending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
         var pauseResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepPauseResult?>(null) }
-        var extensionRejected by remember(step.extensionTarget()) { mutableStateOf(false) }
+        var extensionPending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
+        var extensionFeedback by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepExtensionFeedback?>(null) }
         var noteTarget by remember(step.id, step.cookId, step.stepId) { mutableStateOf<CookStep?>(null) }
         noteTarget?.let { expected ->
             NoteDialog(
@@ -362,10 +365,8 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
                 )
                 else -> null
             }
-            val extensionMessage = if (extensionRejected) I18n.t(
-                "步骤不支持延时或已超出可用计时范围，未增加时间。",
-                "The step cannot be extended or the timer limit would be exceeded. No time was added.",
-            ) else null
+            val extensionMessage = extensionFeedback
+                ?.takeIf { it.appliesToRow(step.extensionTarget()) }?.outcome?.result?.failureMessage()
             listOfNotNull(startMessage, pauseMessage, extensionMessage).forEach { message ->
                 Text(
                     message,
@@ -400,10 +401,18 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
         if (!done) {
             if (running) {
                 OutlinedButton(
+                    enabled = !extensionPending,
                     onClick = {
-                        extensionRejected = false
-                        vm.addOneMinute(step) {
-                            if (stepActionScope.isActive) extensionRejected = true
+                        if (!extensionPending) {
+                            extensionPending = true
+                            extensionFeedback = null
+                            val expected = step.extensionTarget()
+                            vm.addOneMinute(step) { outcome ->
+                                if (stepActionScope.isActive) {
+                                    extensionPending = false
+                                    extensionFeedback = StepExtensionFeedback(expected, outcome)
+                                }
+                            }
                         }
                     },
                     modifier = Modifier.height(32.dp),

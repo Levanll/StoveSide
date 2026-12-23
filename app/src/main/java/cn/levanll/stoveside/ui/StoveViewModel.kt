@@ -15,6 +15,7 @@ import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.data.entity.Step
 import cn.levanll.stoveside.domain.RecipeParser
 import cn.levanll.stoveside.domain.planStepExtension
+import cn.levanll.stoveside.domain.extensionTarget
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.service.AlarmAck
 import cn.levanll.stoveside.service.AlarmService
@@ -391,21 +392,32 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
      * 反过来，未到点时若直接用 now 当基准，会把「还剩 5 分钟」重置成 60 秒，
      * 所以取两者较晚的一个，两种场景才对。
      */
-    internal fun addOneMinute(step: CookStep, onRejected: () -> Unit) {
+    internal fun addOneMinute(step: CookStep, onResult: (StepExtensionOutcome) -> Unit) {
         viewModelScope.launch {
             val extension = planStepExtension(step.status, step.durationSec, step.dueAt, System.currentTimeMillis())
             if (extension == null) {
-                onRejected()
+                onResult(StepExtensionOutcome(StepExtensionResult.Unsupported))
                 return@launch
             }
-            repo.updateCookStep(step.copy(durationSec = extension.durationSec, dueAt = extension.dueAt))
-            if (step.dueAt != null) {
-                // Retain the existing reminder effects for a valid extension.
-                AlarmService.stop(getApplication())
-                AlarmAck.forget(step.id)
-                _alarmPrompt.value = null
+            val affected = try {
+                repo.extendCookStepIfCurrent(step, extension.durationSec, extension.dueAt)
+            } catch (_: SQLiteException) {
+                null
             }
-            refresh()
+            val result = finishStepExtension(
+                affected, timed = step.dueAt != null,
+                requestStop = { AlarmService.stop(getApplication()) },
+                afterStopRequested = {
+                    // Retain the existing successful timed extension effects only after commit.
+                    AlarmAck.forget(step.id)
+                    _alarmPrompt.value = null
+                },
+            )
+            val committedTarget = if (result == StepExtensionResult.Extended || result == StepExtensionResult.StopRequestFailed) {
+                step.copy(durationSec = extension.durationSec, dueAt = extension.dueAt).extensionTarget()
+            } else null
+            onResult(StepExtensionOutcome(result, committedTarget))
+            if (result != StepExtensionResult.StorageUnconfirmed) refresh()
         }
     }
 
