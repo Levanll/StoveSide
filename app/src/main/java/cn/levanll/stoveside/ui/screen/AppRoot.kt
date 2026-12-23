@@ -123,7 +123,7 @@ fun AppRoot(vm: StoveViewModel) {
             0 -> CooksScreen(
                 vm = vm,
                 onBrowseRecipes = { tab = 1 },
-                onCompletionRequestFailure = { message ->
+                onCookActionMessage = { message ->
                     if (rootScope.isActive) rootScope.launch { snackbars.showSnackbar(message) }
                 },
                 modifier = Modifier.padding(pad),

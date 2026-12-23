@@ -150,8 +150,16 @@ interface StoveDao {
     @Update
     suspend fun updateCook(cook: Cook)
 
-    @Query("DELETE FROM cooks WHERE id = :id")
-    suspend fun deleteCook(id: Long)
+    @Query(
+        """
+        DELETE FROM cooks
+        WHERE id = :id AND recipe_id = :recipeId AND label = :label AND status = :status
+          AND created_at = :createdAt AND finished_at IS :expectedFinishedAt
+        """
+    )
+    suspend fun deleteCookIfCurrent(
+        id: Long, recipeId: Long, label: String, status: String, createdAt: Long, expectedFinishedAt: Long?,
+    ): Int
 
     @Query("SELECT * FROM cook_steps WHERE cook_id = :cookId ORDER BY order_no")
     fun observeCookSteps(cookId: Long): Flow<List<CookStep>>
