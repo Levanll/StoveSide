@@ -20,6 +20,21 @@ sealed interface RecipeStartResult {
     data object Changed : RecipeStartResult
 }
 
+enum class CompleteStepWriteResult { Committed, ChangedOrMissing, Unsupported }
+
+/** Escapes the Room transaction so a later failed write cannot commit earlier updates. */
+internal class CompleteStepTransactionAbort : RuntimeException()
+
+internal data class CompletionNextActivation(val dueAt: Long?)
+
+internal fun planCompletionNext(durationSec: Int, now: Long): CompletionNextActivation? {
+    if (durationSec < 0 || now <= 0L) return null
+    if (durationSec == 0) return CompletionNextActivation(null)
+    val millis = durationSec * 1000L
+    if (now > Long.MAX_VALUE - millis) return null
+    return CompletionNextActivation(now + millis)
+}
+
 @Dao
 interface StoveDao {
 
@@ -155,6 +170,96 @@ interface StoveDao {
 
     @Update
     suspend fun updateCookStep(step: CookStep)
+
+    @Query(
+        """
+        UPDATE cook_steps SET status = 'done', finished_at = :now
+        WHERE id = :id AND cook_id = :cookId AND step_id = :stepId AND order_no = :orderNo
+          AND status = :expectedStatus AND status IN ('pending', 'running')
+          AND duration_sec = :expectedDurationSec AND due_at IS :expectedDueAt
+          AND started_at IS :expectedStartedAt AND finished_at IS :expectedFinishedAt
+        """
+    )
+    suspend fun completeSelectedStepIfCurrent(
+        id: Long, cookId: Long, stepId: Long, orderNo: Int, expectedStatus: String,
+        expectedDurationSec: Int, expectedDueAt: Long?, expectedStartedAt: Long?,
+        expectedFinishedAt: Long?, now: Long,
+    ): Int
+
+    @Query(
+        """
+        UPDATE cook_steps SET status = 'running', started_at = :now, due_at = :newDue
+        WHERE id = :id AND cook_id = :cookId AND step_id = :stepId AND order_no = :orderNo
+          AND status = 'pending' AND duration_sec = :expectedDurationSec AND due_at IS :expectedDueAt
+          AND started_at IS :expectedStartedAt AND finished_at IS :expectedFinishedAt
+        """
+    )
+    suspend fun activateCompletionNextIfCurrent(
+        id: Long, cookId: Long, stepId: Long, orderNo: Int, expectedDurationSec: Int,
+        expectedDueAt: Long?, expectedStartedAt: Long?, expectedFinishedAt: Long?,
+        now: Long, newDue: Long?,
+    ): Int
+
+    @Query("SELECT EXISTS(SELECT 1 FROM cook_steps WHERE cook_id = :cookId AND status NOT IN ('done', 'skipped'))")
+    suspend fun hasUnfinishedCookSteps(cookId: Long): Boolean
+
+    @Query(
+        """
+        UPDATE cooks SET status = 'done', finished_at = :now
+        WHERE id = :id AND recipe_id = :recipeId AND created_at = :createdAt
+          AND status = 'running' AND finished_at IS :expectedFinishedAt
+          AND NOT EXISTS(SELECT 1 FROM cook_steps WHERE cook_id = :id AND status NOT IN ('done', 'skipped'))
+        """
+    )
+    suspend fun finishCookAfterCompletionIfCurrent(
+        id: Long, recipeId: Long, createdAt: Long, expectedFinishedAt: Long?, now: Long,
+    ): Int
+
+    @Transaction
+    suspend fun completeStepIfCurrent(expectedCook: Cook, expected: CookStep, now: Long): CompleteStepWriteResult {
+        if (expected.cookId != expectedCook.id || expectedCook.status != "running" ||
+            (expected.status != "pending" && expected.status != "running")
+        ) return CompleteStepWriteResult.ChangedOrMissing
+        val currentCook = cook(expectedCook.id) ?: return CompleteStepWriteResult.ChangedOrMissing
+        if (currentCook.recipeId != expectedCook.recipeId || currentCook.createdAt != expectedCook.createdAt ||
+            currentCook.status != expectedCook.status || currentCook.finishedAt != expectedCook.finishedAt
+        ) return CompleteStepWriteResult.ChangedOrMissing
+        val rows = cookSteps(expectedCook.id)
+        val index = rows.indexOfFirst { it.id == expected.id }
+        if (index < 0) return CompleteStepWriteResult.ChangedOrMissing
+        val selected = rows[index]
+        if (selected.cookId != expected.cookId || selected.stepId != expected.stepId ||
+            selected.orderNo != expected.orderNo || selected.status != expected.status ||
+            selected.durationSec != expected.durationSec || selected.dueAt != expected.dueAt ||
+            selected.startedAt != expected.startedAt || selected.finishedAt != expected.finishedAt
+        ) return CompleteStepWriteResult.ChangedOrMissing
+
+        // The immediate successor is read in this transaction. Do not skip over any row.
+        val next = rows.getOrNull(index + 1)?.takeIf { it.status == "pending" }
+        if (now <= 0L) return CompleteStepWriteResult.Unsupported
+        val activation = if (next != null) {
+            planCompletionNext(next.durationSec, now) ?: return CompleteStepWriteResult.Unsupported
+        } else null
+        if (completeSelectedStepIfCurrent(
+                expected.id, expected.cookId, expected.stepId, expected.orderNo, expected.status,
+                expected.durationSec, expected.dueAt, expected.startedAt, expected.finishedAt, now,
+            ) != 1
+        ) throw CompleteStepTransactionAbort()
+        if (next != null && activation != null) {
+            if (activateCompletionNextIfCurrent(
+                    next.id, next.cookId, next.stepId, next.orderNo, next.durationSec,
+                    next.dueAt, next.startedAt, next.finishedAt, now, activation.dueAt,
+                ) != 1
+            ) throw CompleteStepTransactionAbort()
+        }
+        if (!hasUnfinishedCookSteps(expectedCook.id)) {
+            if (finishCookAfterCompletionIfCurrent(
+                    currentCook.id, currentCook.recipeId, currentCook.createdAt, currentCook.finishedAt, now,
+                ) != 1
+            ) throw CompleteStepTransactionAbort()
+        }
+        return CompleteStepWriteResult.Committed
+    }
 
     @Query(
         """

@@ -3,6 +3,7 @@ package cn.levanll.stoveside.ui
 import android.app.Application
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteException
+import cn.levanll.stoveside.data.dao.CompleteStepTransactionAbort
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cn.levanll.stoveside.StoveApp
@@ -320,24 +321,25 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 勾选完成：当前步 done，并自动点亮下一步 */
-    fun completeStep(cookId: Long, step: CookStep) = launchAction {
-        val now = System.currentTimeMillis()
-        val list = repo.cookStepsOf(cookId).toMutableList()
-        val idx = list.indexOfFirst { it.id == step.id }
-        if (idx < 0) return@launchAction
-        list[idx] = list[idx].copy(status = "done", finishedAt = now)
-        list.getOrNull(idx + 1)?.let { next ->
-            if (next.status == "pending") list[idx + 1] = activate(next, now)
+    internal fun completeStep(cook: Cook, step: CookStep, onResult: (StepCompletionResult) -> Unit) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val written = try {
+                repo.completeStepIfCurrent(cook, step, now)
+            } catch (_: CompleteStepTransactionAbort) {
+                // The transaction method has already unwound; never catch inside it.
+                null
+            } catch (_: SQLiteException) {
+                null
+            }
+            val result = finishStepCompletion(
+                written,
+                requestTimer = { TimerService.start(getApplication()) },
+                requestAlarmStop = { AlarmService.stop(getApplication()) },
+            )
+            onResult(result)
+            if (result != StepCompletionResult.StorageUnconfirmed && result != StepCompletionResult.Unsupported) refresh()
         }
-        TimerService.start(getApplication())
-        repo.updateCookSteps(list)
-        val allDone = list.all { it.status == "done" || it.status == "skipped" }
-        if (allDone) {
-            repo.cook(cookId)?.let { repo.updateCook(it.copy(status = "done", finishedAt = now)) }
-        }
-        // 用户已经把这步处理完了，铃声没有继续响的理由。
-        // 不在这里停的话，只能靠点「+1 分钟」或点通知才停得掉。
-        AlarmService.stop(getApplication())
     }
 
     internal fun startStep(step: CookStep, onResult: (StepStartResult) -> Unit) {
