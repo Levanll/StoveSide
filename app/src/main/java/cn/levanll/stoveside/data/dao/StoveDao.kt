@@ -158,6 +158,19 @@ interface StoveDao {
 
     @Query(
         """
+        UPDATE cook_steps SET duration_sec = :newDuration, due_at = :newDue
+        WHERE id = :id AND cook_id = :cookId AND step_id = :stepId AND status = 'running'
+          AND due_at IS :expectedDueAt AND started_at IS :expectedStartedAt
+          AND duration_sec = :expectedDurationSec AND finished_at IS :expectedFinishedAt
+        """
+    )
+    suspend fun extendCookStepIfCurrent(
+        id: Long, cookId: Long, stepId: Long, expectedDueAt: Long?, expectedStartedAt: Long?,
+        expectedDurationSec: Int, expectedFinishedAt: Long?, newDuration: Int, newDue: Long?,
+    ): Int
+
+    @Query(
+        """
         UPDATE cook_steps SET status = 'pending', due_at = NULL, started_at = NULL, duration_sec = :pausedDuration
         WHERE id = :id AND cook_id = :cookId AND step_id = :stepId AND status = 'running'
           AND due_at IS :expectedDueAt AND started_at IS :expectedStartedAt

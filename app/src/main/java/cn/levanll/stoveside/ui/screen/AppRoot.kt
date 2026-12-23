@@ -12,6 +12,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,7 +34,11 @@ import cn.levanll.stoveside.domain.extensionTarget
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.AlarmPrompt
 import cn.levanll.stoveside.ui.StoveViewModel
+import cn.levanll.stoveside.ui.StepExtensionFeedback
+import cn.levanll.stoveside.ui.StepExtensionResult
+import cn.levanll.stoveside.ui.failureMessage
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 @Composable
 fun AppRoot(vm: StoveViewModel) {
@@ -43,22 +49,44 @@ fun AppRoot(vm: StoveViewModel) {
     // 语言是全局状态，读一次即可触发重组
     val lang = I18n.lang
     val prompt by vm.alarmPrompt.collectAsState()
+    val rootScope = rememberCoroutineScope()
+    val snackbars = remember { SnackbarHostState() }
 
     // 弹窗挂在 Scaffold 外层：不论当前在哪个 tab，到点都会弹
     prompt?.let { p ->
         val target = p.step?.extensionTarget()
         val promptScope = rememberCoroutineScope()
-        var extensionRejected by remember(target) { mutableStateOf(false) }
+        var extensionPending by remember(target) { mutableStateOf(false) }
+        var extensionFeedback by remember(target) { mutableStateOf<StepExtensionFeedback?>(null) }
         AlarmDialog(
             prompt = p,
-            extensionRejected = extensionRejected,
+            extensionMessage = extensionFeedback?.takeIf { it.appliesToPrompt(target) }?.outcome?.result?.failureMessage(),
+            extensionPending = extensionPending,
             onAck = { vm.ackAlarm() },
             onExtend = {
                 p.step?.let { step ->
-                    extensionRejected = false
-                    vm.addOneMinute(step) {
-                        if (promptScope.isActive && vm.alarmPrompt.value?.step?.extensionTarget() == target) {
-                            extensionRejected = true
+                    if (!extensionPending) {
+                        extensionPending = true
+                        extensionFeedback = null
+                        val expected = step.extensionTarget()
+                        vm.addOneMinute(step) { outcome ->
+                            val feedback = StepExtensionFeedback(expected, outcome)
+                            if (promptScope.isActive) {
+                                extensionPending = false
+                                if (feedback.appliesToPrompt(vm.alarmPrompt.value?.step?.extensionTarget())) {
+                                    extensionFeedback = feedback
+                                }
+                            }
+                            // A committed stop-request failure can outlive the old prompt after refresh.
+                            // Keep it tied to the clicked step, not any replacement prompt.
+                            if (outcome.result == StepExtensionResult.StopRequestFailed &&
+                                outcome.committedTarget != null && rootScope.isActive
+                            ) {
+                                val message = outcome.result.failureMessage()
+                                if (message != null) rootScope.launch {
+                                    snackbars.showSnackbar("${step.title}: $message")
+                                }
+                            }
                         }
                     }
                 }
@@ -67,6 +95,7 @@ fun AppRoot(vm: StoveViewModel) {
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbars) },
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
@@ -114,7 +143,8 @@ fun AppRoot(vm: StoveViewModel) {
 @Composable
 private fun AlarmDialog(
     prompt: AlarmPrompt,
-    extensionRejected: Boolean,
+    extensionMessage: String?,
+    extensionPending: Boolean,
     onAck: () -> Unit,
     onExtend: () -> Unit,
 ) {
@@ -147,12 +177,9 @@ private fun AlarmDialog(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                if (extensionRejected) {
+                if (extensionMessage != null) {
                     Text(
-                        I18n.t(
-                            "步骤不支持延时或已超出可用计时范围，未增加时间。",
-                            "The step cannot be extended or the timer limit would be exceeded. No time was added.",
-                        ),
+                        extensionMessage,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
@@ -174,7 +201,7 @@ private fun AlarmDialog(
             TextButton(onClick = onAck) { Text(I18n.t("知道了", "Got it")) }
         },
         dismissButton = if (prompt.step != null) {
-            { TextButton(onClick = onExtend) { Text(I18n.t("+1 分钟", "+1 min")) } }
+            { TextButton(onClick = onExtend, enabled = !extensionPending) { Text(I18n.t("+1 分钟", "+1 min")) } }
         } else {
             null
         },
