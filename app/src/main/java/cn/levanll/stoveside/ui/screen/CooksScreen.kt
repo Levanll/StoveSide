@@ -62,6 +62,8 @@ import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.CookView
 import cn.levanll.stoveside.ui.NoteSaveResult
 import cn.levanll.stoveside.ui.StepPauseResult
+import cn.levanll.stoveside.ui.StepCompletionResult
+import cn.levanll.stoveside.ui.completionFailureMessage
 import cn.levanll.stoveside.ui.StepExtensionFeedback
 import cn.levanll.stoveside.ui.failureMessage
 import cn.levanll.stoveside.ui.StepStartResult
@@ -72,7 +74,7 @@ import kotlinx.coroutines.isActive
 private const val RECENT_RECIPE_LIMIT = 3
 
 @Composable
-fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modifier = Modifier) {
+fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, onCompletionRequestFailure: (String) -> Unit, modifier: Modifier = Modifier) {
     val cooks by vm.cooks.collectAsState()
     val recipes by vm.recipes.collectAsState()
     val hasMoreRecipes = recipes.size > RECENT_RECIPE_LIMIT
@@ -194,7 +196,7 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, modifier: Modif
             }
         }
 
-        items(cooks, key = { it.cook.id }) { cook -> CookCard(vm, cook) }
+        items(cooks, key = { it.cook.id }) { cook -> CookCard(vm, cook, onCompletionRequestFailure) }
     }
 }
 
@@ -223,7 +225,7 @@ internal fun CookingSessionTally(shownCount: Int) {
 }
 
 @Composable
-private fun CookCard(vm: StoveViewModel, cook: CookView) {
+private fun CookCard(vm: StoveViewModel, cook: CookView, onCompletionRequestFailure: (String) -> Unit) {
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -256,14 +258,14 @@ private fun CookCard(vm: StoveViewModel, cook: CookView) {
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             cook.steps.forEach { sv ->
-                StepRow(vm, cook, sv)
+                StepRow(vm, cook, sv, onCompletionRequestFailure)
             }
         }
     }
 }
 
 @Composable
-private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
+private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView, onCompletionRequestFailure: (String) -> Unit) {
     val step = sv.step
     val running = step.status == "running"
     val done = step.status == "done" || step.status == "skipped"
@@ -300,6 +302,8 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
         var startResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepStartResult?>(null) }
         var pausePending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
         var pauseResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepPauseResult?>(null) }
+        var completionPending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
+        var completionResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepCompletionResult?>(null) }
         var extensionPending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
         var extensionFeedback by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepExtensionFeedback?>(null) }
         var noteTarget by remember(step.id, step.cookId, step.stepId) { mutableStateOf<CookStep?>(null) }
@@ -367,7 +371,8 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
             }
             val extensionMessage = extensionFeedback
                 ?.takeIf { it.appliesToRow(step.extensionTarget()) }?.outcome?.result?.failureMessage()
-            listOfNotNull(startMessage, pauseMessage, extensionMessage).forEach { message ->
+            val completionMessage = completionResult?.completionFailureMessage()
+            listOfNotNull(startMessage, pauseMessage, extensionMessage, completionMessage).forEach { message ->
                 Text(
                     message,
                     modifier = Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -464,7 +469,29 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
                     Modifier.size(18.dp),
                 )
             }
-            IconButton(onClick = { vm.completeStep(cook.cook.id, step) }) {
+            IconButton(
+                enabled = !completionPending,
+                onClick = {
+                    if (!completionPending) {
+                        completionPending = true
+                        completionResult = null
+                        vm.completeStep(cook.cook, step) { result ->
+                            if (stepActionScope.isActive) {
+                                completionPending = false
+                                completionResult = result
+                            }
+                            // A committed final cook may no longer be displayed. Keep a request
+                            // failure tied to the clicked cook/step, not a replacement prompt.
+                            if (result.committedRequestFailure) {
+                                val message = result.completionFailureMessage()
+                                if (message != null) onCompletionRequestFailure(
+                                    "${cook.recipeName} ${cook.cook.label} · ${step.title}: $message",
+                                )
+                            }
+                        }
+                    }
+                },
+            ) {
                 Icon(Icons.Outlined.Check, I18n.t("完成", "Done"), Modifier.size(18.dp))
             }
         }
