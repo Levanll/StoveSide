@@ -15,10 +15,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -52,12 +56,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.CatalogActionResult
 import cn.levanll.stoveside.ui.RecipeCatalogReadState
 import cn.levanll.stoveside.ui.StoveViewModel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/** A new reference per dialog opening, even if the same recipe is opened again. */
+private class RecipeDeletionTarget(val recipe: Recipe, val namePosition: RecipeNamePosition?)
 
 @Composable
 fun RecipesScreen(
@@ -118,6 +126,7 @@ fun RecipesScreen(
         return
     }
 
+    var deletionTarget by remember { mutableStateOf<RecipeDeletionTarget?>(null) }
     var selectedRecipeId by remember { mutableStateOf<Long?>(null) }
     val selectedRecipe = selectedRecipeId?.let { id -> recipes.firstOrNull { it.id == id } }
     LaunchedEffect(selectedRecipeId, selectedRecipe?.id) {
@@ -128,6 +137,54 @@ fun RecipesScreen(
             RecipeStepsDialog(recipe, readSteps = vm::readRecipeSteps) {
                 if (selectedRecipeId == recipe.id) selectedRecipeId = null
             }
+        }
+    }
+
+    deletionTarget?.let { target ->
+        key(target) {
+            val confirmationScope = rememberCoroutineScope()
+            fun dismissSameTarget() {
+                if (confirmationScope.isActive && deletionTarget === target) deletionTarget = null
+            }
+            AlertDialog(
+                onDismissRequest = ::dismissSameTarget,
+                title = { Text(I18n.t("删除食谱？", "Delete recipe?")) },
+                text = {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val name = target.recipe.name.ifBlank { I18n.t("未命名食谱", "Unnamed recipe") }
+                        Text(
+                            recipeDisplayTitle(name, target.namePosition, I18n::t),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(I18n.t(
+                            "此操作将永久删除该食谱及其模板步骤。若该食谱有关联的烹饪记录，则不会删除。",
+                            "This permanently deletes this recipe and its template steps. If it has cooking records, it will not be deleted.",
+                        ))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = ::dismissSameTarget) { Text(I18n.t("取消", "Cancel")) }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !catalogActionPending,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        onClick = {
+                            if (confirmationScope.isActive && actionScope.isActive && deletionTarget === target &&
+                                !editing && !catalogActionPending
+                            ) {
+                                deletionTarget = null
+                                // Preserve the immutable recipe from this click. The existing DAO
+                                // compares it to the current recipe and guards associated cooks.
+                                actRecipe { vm.deleteRecipe(target.recipe, it) }
+                            }
+                        },
+                    ) { Text(I18n.t("删除", "Delete")) }
+                },
+            )
         }
     }
 
@@ -147,9 +204,11 @@ fun RecipesScreen(
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = {
-                    showHiddenSaveNotice = false
-                    vm.clearDraft()
-                    editing = true
+                    if (deletionTarget == null) {
+                        showHiddenSaveNotice = false
+                        vm.clearDraft()
+                        editing = true
+                    }
                 },
                 modifier = Modifier.onSizeChanged { newRecipeButtonHeightPx = it.height },
                 icon = { Icon(Icons.Outlined.Add, null) },
@@ -241,7 +300,7 @@ fun RecipesScreen(
                             )
                             TextButton(
                                 onClick = {
-                                    if (selectedRecipeId == null && recipes.any { it.id == r.id }) {
+                                    if (deletionTarget == null && selectedRecipeId == null && recipes.any { it.id == r.id }) {
                                         selectedRecipeId = r.id
                                     }
                                 },
@@ -256,15 +315,19 @@ fun RecipesScreen(
                             }
                         }
                         IconButton(
-                            onClick = { actRecipe { vm.startCook(r, it) } },
-                            enabled = !catalogActionPending,
+                            onClick = { if (deletionTarget == null) actRecipe { vm.startCook(r, it) } },
+                            enabled = !catalogActionPending && deletionTarget == null,
                             modifier = Modifier.align(Alignment.Top),
                         ) {
                             Icon(Icons.Outlined.PlayArrow, actionLabels.cook)
                         }
                         IconButton(
-                            onClick = { actRecipe { vm.deleteRecipe(r, it) } },
-                            enabled = !catalogActionPending,
+                            onClick = {
+                                if (deletionTarget == null && selectedRecipeId == null && !catalogActionPending && !editing) {
+                                    deletionTarget = RecipeDeletionTarget(r, position)
+                                }
+                            },
+                            enabled = !catalogActionPending && deletionTarget == null,
                             modifier = Modifier.align(Alignment.Top),
                         ) {
                             Icon(Icons.Outlined.Delete, actionLabels.delete, Modifier.size(18.dp))
