@@ -60,6 +60,7 @@ import cn.levanll.stoveside.domain.TimeText
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.CookView
 import cn.levanll.stoveside.ui.NoteSaveResult
+import cn.levanll.stoveside.ui.StepPauseResult
 import cn.levanll.stoveside.ui.StepStartResult
 import cn.levanll.stoveside.ui.StepView
 import cn.levanll.stoveside.ui.StoveViewModel
@@ -291,9 +292,11 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
             }
         }
         Spacer(Modifier.width(10.dp))
-        val startScope = rememberCoroutineScope()
+        val stepActionScope = rememberCoroutineScope()
         var startPending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
         var startResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepStartResult?>(null) }
+        var pausePending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
+        var pauseResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepPauseResult?>(null) }
         var noteTarget by remember(step.id, step.cookId, step.stepId) { mutableStateOf<CookStep?>(null) }
         noteTarget?.let { expected ->
             NoteDialog(
@@ -342,9 +345,24 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
                 )
                 else -> null
             }
-            startMessage?.let {
+            val pauseMessage = when (pauseResult) {
+                StepPauseResult.ChangedOrUnsupported -> I18n.t(
+                    "步骤已更改或不支持暂停，未执行暂停。",
+                    "The step changed or cannot be paused. No pause was applied.",
+                )
+                StepPauseResult.StorageUnconfirmed -> I18n.t(
+                    "无法确认步骤是否已暂停，请检查当前状态。",
+                    "Could not confirm whether the step paused. Check its current state.",
+                )
+                StepPauseResult.StopRequestFailed -> I18n.t(
+                    "步骤已暂停，但提醒服务停止请求失败，请检查当前提醒。",
+                    "The step paused, but the alarm stop could not be requested. Check your reminders.",
+                )
+                else -> null
+            }
+            listOfNotNull(startMessage, pauseMessage).forEach { message ->
                 Text(
-                    it,
+                    message,
                     modifier = Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
@@ -389,17 +407,32 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView) {
                 }
             }
             IconButton(
-                enabled = !startPending,
+                enabled = !startPending && !pausePending,
                 onClick = {
-                    if (running) {
-                        vm.pauseStep(step)
-                    } else if (!startPending) {
-                        startPending = true
-                        startResult = null
-                        vm.startStep(step) { result ->
-                            if (startScope.isActive) {
-                                startPending = false
-                                startResult = result
+                    if (!startPending && !pausePending) {
+                        if (running) {
+                            pausePending = true
+                            pauseResult = null
+                            vm.pauseStep(step) { result ->
+                                if (stepActionScope.isActive) {
+                                    pausePending = false
+                                    pauseResult = result
+                                    if (result == StepPauseResult.Paused || result == StepPauseResult.StopRequestFailed) {
+                                        startResult = null
+                                    }
+                                }
+                            }
+                        } else {
+                            startPending = true
+                            startResult = null
+                            vm.startStep(step) { result ->
+                                if (stepActionScope.isActive) {
+                                    startPending = false
+                                    startResult = result
+                                    if (result == StepStartResult.Started || result == StepStartResult.ServiceRequestFailed) {
+                                        pauseResult = null
+                                    }
+                                }
                             }
                         }
                     }
