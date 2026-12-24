@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,18 +43,22 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.levanll.stoveside.data.entity.CookStep
@@ -229,6 +235,10 @@ internal fun CookingSessionTally(shownCount: Int) {
 private fun CookCard(vm: StoveViewModel, cook: CookView, onCookActionMessage: (String) -> Unit) {
     val cardScope = rememberCoroutineScope()
     var deletionPending by remember(cook.cook.id, cook.cook.recipeId, cook.cook.createdAt) { mutableStateOf(false) }
+    // Read-only transient UI state; independent of all step actions and timers.
+    var readerSelection by remember(cook.cook.id, cook.cook.recipeId, cook.cook.createdAt) {
+        mutableStateOf<StepReaderKey?>(null)
+    }
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -279,6 +289,14 @@ private fun CookCard(vm: StoveViewModel, cook: CookView, onCookActionMessage: (S
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             cook.steps.forEach { sv ->
                 StepRow(vm, cook, sv, onCookActionMessage)
+                val readerKey = StepReaderKey(sv.step.id, sv.step.cookId, sv.step.stepId)
+                key(readerKey) {
+                    CookStepReader(
+                        step = sv.step,
+                        expanded = readerSelection == readerKey,
+                        onToggle = { readerSelection = toggleStepReader(readerSelection, readerKey) },
+                    )
+                }
             }
         }
     }
@@ -513,6 +531,76 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView, onCookActi
                 },
             ) {
                 Icon(Icons.Outlined.Check, I18n.t("完成", "Done"), Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Full read-only step text, separate from the clipped row and its existing note edit
+ * and timer actions. The bounded inner list can scroll long text without a modal.
+ */
+@Composable
+internal fun CookStepReader(step: CookStep, expanded: Boolean, onToggle: () -> Unit) {
+    val ordinal = step.orderNo.toLong() + 1L
+    val expansionDescription = if (expanded) I18n.t("已展开", "Expanded") else I18n.t("已收起", "Collapsed")
+    TextButton(
+        onClick = onToggle,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .semantics { stateDescription = expansionDescription },
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Text(
+            if (expanded) I18n.t("收起第 ${ordinal} 步全文", "Close full step ${ordinal}")
+            else I18n.t("阅读第 ${ordinal} 步全文", "Read full step ${ordinal}"),
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center,
+        )
+    }
+    if (expanded) {
+        // No saved scroll state: close/reopen starts from the beginning, and a
+        // different step cannot inherit another step's scroll position.
+        val readerScroll = remember { LazyListState() }
+        LazyColumn(
+            state = readerScroll,
+            modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)
+                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item {
+                Text(
+                    I18n.t("第 ${ordinal} 步", "Step ${ordinal}"),
+                    modifier = Modifier.fillMaxWidth().semantics { heading() },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            item {
+                Text(
+                    step.title,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (step.note.isNotEmpty()) {
+                item {
+                    Text(
+                        I18n.t("这次的备注", "Note for this run"),
+                        modifier = Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                item {
+                    Text(
+                        step.note,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
