@@ -106,9 +106,9 @@ fun RecipesScreen(
         showHiddenSaveNotice = false
         onSearchChange(value)
     }
-    val visibleRecipes = remember(recipes, search) {
-        val query = search.trim()
-        recipes.filter { recipeMatchesSearch(it.name, it.note, query) }
+    val compiledSearch = remember(search) { RecipeSearchQuery.compile(search.trim()) }
+    val visibleRecipes = remember(recipes, compiledSearch) {
+        recipes.filter { compiledSearch.matches(it.name, it.note) }
     }
 
     if (editing) {
@@ -253,6 +253,12 @@ fun RecipesScreen(
                         value = search,
                         onValueChange = ::changeSearch,
                         label = { Text(I18n.t("搜索食谱名称或备注", "Search recipe names or notes")) },
+                        supportingText = {
+                            Text(I18n.t(
+                                "用空白分隔关键词，每个词可在名称或备注中匹配。",
+                                "Separate terms with spaces. Each must match the name or notes.",
+                            ))
+                        },
                         singleLine = true,
                         trailingIcon = if (search.isNotEmpty()) {
                             { TextButton(onClick = { changeSearch("") }) { Text(I18n.t("清除", "Clear")) } }
