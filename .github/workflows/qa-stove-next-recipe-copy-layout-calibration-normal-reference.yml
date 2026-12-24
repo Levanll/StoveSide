@@ -1,0 +1,945 @@
+name: StoveSide Next recipe Text calibration NORMAL REFERENCE diagnostic QA
+on:
+  push:
+    branches: [qa/stove-next-recipe-copy-layout-calibration-normal-reference-20261224]
+permissions:
+  contents: read
+concurrency:
+  group: stove-next-recipe-copy-layout-calibration-directed-normal
+  cancel-in-progress: false
+jobs:
+  recipe-copy-layout-calibration-normal-reference:
+    if: github.repository == 'Levanll/StoveSide'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Check out exact Next-only QA source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: fixture
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Verify source and minimal Next-only instrumentation overlay
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_EVENT_NAME" == push ]]
+          [[ "$GITHUB_REF" == refs/heads/qa/stove-next-recipe-copy-layout-calibration-normal-reference-20261224 ]]
+          parent=82620c8e5f724c7c620c1267164dcd6c29b34c8a
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git cat-file -p HEAD | sed -n 's/^parent //p')" == "$parent" ]]
+          [[ "$(git rev-parse "$parent^{tree}")" == 1829b56b0d7a95726d7fd55d67aca4004f1b7dc6 ]]
+          diff -u <(printf '%s\n' .github/workflows/qa-stove-next-recipe-copy-layout-calibration-normal-reference.yml app/build.gradle.kts app/src/androidTest/java/cn/levanll/stoveside/ui/CookingAwakeConfigurationProbeTest.kt app/src/androidTest/java/cn/levanll/stoveside/ui/RecipeTextLayoutCalibrationTest.kt app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt qa/recipe_text_calibration_markers.py qa/test_recipe_text_calibration_markers.py) <(git diff --name-only "$parent" HEAD | sort)
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt)" == 1a202ae5ebd2ce7614f3769f805e8e7d66374ecd ]]
+          [[ "$(git rev-parse "$parent:app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt")" == 66075b5bc72e83674cc171e3ed9c78bbe6659493 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt)" == eb6ddf1381d96aaaaf69802572f14fab94162649 ]]
+          [[ "$(git rev-parse "$parent:app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt")" == 3ec35d220e6c3715a94f4ab482082fefe69bc642 ]]
+          [[ "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/ui/RecipeTextLayoutCalibrationTest.kt)" == ab0dbd5b1fbdff44cd86fc8e82f243c7f4e22db4 ]]
+          ! git cat-file -e "$parent:app/src/androidTest/java/cn/levanll/stoveside/ui/RecipeTextLayoutCalibrationTest.kt" 2>/dev/null
+          [[ "$(git hash-object app/build.gradle.kts)" == 910ca36abf92f32720ac922f5d4556ed4909d062 ]]
+          [[ "$(git rev-parse "$parent:app/build.gradle.kts")" == 0537eb0f255603a85a93bc72dde68766bb1b7298 ]]
+          [[ "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/ui/CookingAwakeConfigurationProbeTest.kt)" == cf3bd5ee232b69361d00e6030ac6e6f9b8db693e ]]
+          ! git cat-file -e "$parent:app/src/androidTest/java/cn/levanll/stoveside/ui/CookingAwakeConfigurationProbeTest.kt" 2>/dev/null
+          [[ "$(git hash-object qa/recipe_text_calibration_markers.py)" == 835ef27035aecc63682caeff2cfe88e107892978 ]]
+          ! git cat-file -e "$parent:qa/recipe_text_calibration_markers.py" 2>/dev/null
+          [[ "$(git hash-object qa/test_recipe_text_calibration_markers.py)" == 68f1e1c463a8611c331ebeca9d8d4dc290d11c21 ]]
+          ! git cat-file -e "$parent:qa/test_recipe_text_calibration_markers.py" 2>/dev/null
+          [[ "$(git hash-object app/src/main/AndroidManifest.xml)" == 6ba544e65037f61f27effa628be273416b74a2e8 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/MainActivity.kt)" == 5ba20e5492134f390a0875974485a17e1dd0736f ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/StoveApp.kt)" == f3ca8e748dc4fadc8e6d213276cb99b6c1d5c73a ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/RecipeCopyContract.kt)" == 5978b24513b7998fa91955e1ebc1cca151a36abd ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/StoveDatabase.kt)" == b171e968b0e1eaf2b3abc59c7d48050b3884cf88 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/StoveRepository.kt)" == f02f636625ea053cc2576ed011d85024ce21895b ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/dao/StoveDao.kt)" == ea805c3e02012af3b865a5fd0ee40fcda82fff3c ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/entity/Entities.kt)" == 31981b46d8ff1d0e0da46c7faaa17546909d6cbb ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/domain/RecipeParser.kt)" == 9142fd43d42221dd3fe67bba60a8e1982d8f3935 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/domain/RecipePasteSession.kt)" == 05954e086036ffcee52da92d2a4c62aac4d42c8d ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/i18n/I18n.kt)" == 8f50794a11a5a99cc9a5bd100124b7fb6b2e99dc ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt)" == ba471d6f04e5838c3ec3d8f0c1a59c9ae0634734 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeActionLabels.kt)" == 6f391797a7c3d1a382925da45a38d92d1ffbe2d1 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeCopyUiOwnership.kt)" == 032d43db560c6f700f0fa23770653193935d3a8d ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/data/RecipeCopyContractTest.kt)" == 09b091dc02d36ed546a581591dc3190490d1166e ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/ui/screen/RecipeCopyUiOwnershipTest.kt)" == 7a3b9994c3006e23ba90bde6b32a0d9ab3c960db ]]
+          [[ "$(git hash-object build.gradle.kts)" == 38bac25b37d856269a894f5fdb2fdd0c31356d64 ]]
+          [[ "$(git hash-object settings.gradle.kts)" == 7a8d00f9039a1f0a4b9b783e0fa439db4e39aadd ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeEditorScreen.kt)" == 7d6e60ded3201d0fdaed8f0451e16de2a8c8b4a4 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeStepsDialog.kt)" == de95c35ea248da5dab69d317264b2c292c66fdf4 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/theme/Theme.kt)" == 0e571f83f2e2a2c34b086c3ec4023b0b4bd95afb ]]
+          [[ "$(git status --porcelain)" == "" ]]
+          test ! -e keystore/keystore.properties
+          test ! -e keystore/release.jks
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          base = subprocess.check_output(["git","show","82620c8e5f724c7c620c1267164dcd6c29b34c8a:app/build.gradle.kts"]).decode("utf-8")
+          assert base.count('        targetSdk = 34\n') == 1
+          assert base.count('    androidTestImplementation(composeBom)\n') == 1
+          assert 'applicationId = "cn.levanll.stoveside.next"' in base
+          expected = base.replace('        targetSdk = 34\n', '        targetSdk = 34\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n').replace(
+              '    androidTestImplementation(composeBom)\n',
+              '    androidTestImplementation(composeBom)\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n    androidTestImplementation("androidx.compose.ui:ui-test-junit4")\n'
+          )
+          assert base.count('    debugImplementation("androidx.compose.ui:ui-tooling")\n') == 1
+          expected = expected.replace('    debugImplementation("androidx.compose.ui:ui-tooling")\n', '    debugImplementation("androidx.compose.ui:ui-tooling")\n    debugImplementation("androidx.compose.ui:ui-test-manifest")\n')
+          assert expected == Path("app/build.gradle.kts").read_text()
+          print("NEXT_RECIPE_COPY_STAGE_B_MINIMAL_OVERLAY=verified")
+          PY
+      - name: Verify exact named synthetic calibration marker parser tests (no Android)
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+          import sys, unittest
+          sys.path.insert(0,"qa")
+          from test_recipe_text_calibration_markers import CalibrationMarkerParserTest
+          expected=[
+              "test_exact_success_both_methods",
+              "test_semantic_relation_failure_typed_vector_only",
+              "test_reference_pixel_failure_never_accepted",
+              "test_failed_singleton_even_complete_events_is_no_pass",
+              "test_primary_cleanup_failures_and_postcleanup_database",
+              "test_bad_order_pid_and_extra_marker_rejected",
+              "test_raw_payload_method_profile_invalid_enum_rejected",
+              "test_cli_exact_diagnostic_output_and_no_raw_on_reject",
+          ]
+          assert len(expected)==8 and len(set(expected))==8
+          assert set(unittest.defaultTestLoader.getTestCaseNames(CalibrationMarkerParserTest))==set(expected)
+          suite=unittest.TestSuite(CalibrationMarkerParserTest(name) for name in expected)
+          result=unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.testsRun==8 and result.wasSuccessful()
+          assert not result.failures and not result.errors and not result.skipped
+          assert not result.expectedFailures and not result.unexpectedSuccesses
+          for name in expected:
+              print("QA_CALIBRATION_PARSER_SYNTHETIC_PASS="+name)
+          print("QA_CALIBRATION_PARSER_SYNTHETIC_ACCEPTANCE=8:0:0:0")
+          PY
+      - name: Build Next debug app and instrumentation APKs
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -x "$sdk_root/build-tools/34.0.0/aapt"
+          test -x "$sdk_root/build-tools/34.0.0/apksigner"
+          test -x "$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          [[ ! -e app/build/test-results/testDebugUnitTest && ! -L app/build/test-results/testDebugUnitTest ]]
+          [[ ! -e app/build/tmp/kotlin-classes/debugAndroidTest && ! -L app/build/tmp/kotlin-classes/debugAndroidTest ]]
+          timeout 17m gradle --no-daemon --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify exact named recipe copy Stage B JVM test results
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          cls = "cn.levanll.stoveside.ui.screen.RecipeCopyUiOwnershipTest"
+          expected = [
+              "uniqueAuthoritativeSameNameSourceIsAcceptedByIdAndFullValue",
+              "closeAndReopenSameIdInvalidatesOldReaderOpening",
+              "authoritativeCatalogMustStillContainExactlyOneMatchingWholeRecipe",
+              "conflictingEditorDeletionOrCatalogActionAndInactiveScopeBlockAdmission",
+              "invalidSourceIdCannotBeAcceptedEvenWithMatchingOpeningAndCatalog",
+              "attemptRequiresExactLiveReferenceAndLoadedStepList",
+              "detachedOldAttemptCannotApplyToReplacementOrClosedScope",
+              "parentGateIsRecheckedEvenWhenDialogAttemptStillMatches",
+              "localizedSuffixAppendsWithoutTrimmingNormalizingOrTruncatingSource",
+              "detachedCatalogAfterEditorCannotAdmitAnyOldSurfaceAction",
+              "catalogSurfaceBlocksReaderDeletionEditorAndInactiveScope",
+              "everyCatalogRecipeActionRequiresCurrentUniqueWholeRow",
+              "onlyCurrentOwnedDeleteConfirmationRejectsStaleSourceWithTypedFeedback",
+              "detachedDeleteConfirmationIgnoresEvenMissingOrChangedLiveSource",
+              "everyEditorOpeningHasIndependentIdentityEvenForEqualFields",
+          ]
+          directory = Path("app/build/test-results/testDebugUnitTest")
+          target = directory / ("TEST-" + cls + ".xml")
+          assert directory.is_dir() and not directory.is_symlink() and target.is_file() and not target.is_symlink()
+          assert list(directory.rglob(target.name)) == [target]
+          assert 0 < target.stat().st_size <= 1024*1024
+          raw = target.read_bytes()
+          assert b"<!DOCTYPE" not in raw.upper() and b"<!ENTITY" not in raw.upper()
+          suite = ET.fromstring(raw)
+          assert suite.tag == "testsuite" and suite.get("name") == cls
+          assert suite.get("tests") == "15" and suite.get("failures") == "0"
+          assert suite.get("errors") == "0" and suite.get("skipped") == "0"
+          cases = suite.findall("testcase")
+          assert len(cases) == 15 and all(case.get("classname") == cls for case in cases)
+          names = [case.get("name") for case in cases]
+          assert len(set(names)) == 15 and set(names) == set(expected)
+          for case in cases:
+              assert all(case.find(tag) is None for tag in ("failure","error","skipped"))
+          # Exact named class only; no unrelated suite zero-skip claim.
+          for name in expected:
+              print("QA_RECIPE_COPY_STAGE_B_JVM_PASS=" + cls + "#" + name)
+          print("QA_RECIPE_COPY_STAGE_B_JVM_NAMED_ACCEPTANCE=15:0:0:0")
+          PY
+      - name: Verify both calibration declarations and exact configuration probe declaration (not run)
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          class_dir=app/build/tmp/kotlin-classes/debugAndroidTest
+          class_file="$class_dir/cn/levanll/stoveside/ui/RecipeTextLayoutCalibrationTest.class"
+          test -d "$class_dir" && test ! -L "$class_dir"
+          test -f "$class_file" && test ! -L "$class_file"
+          [[ "$(find "$class_dir" -type f -name RecipeTextLayoutCalibrationTest.class)" == "$class_file" ]]
+          dir="$(mktemp -d "$RUNNER_TEMP/stove-text-calibration-javap.XXXXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          timeout 30s javap -classpath "$class_dir" -public -v cn.levanll.stoveside.ui.RecipeTextLayoutCalibrationTest > "$dir/class.txt"
+          probe_file="$class_dir/cn/levanll/stoveside/ui/CookingAwakeConfigurationProbeTest.class"
+          test -f "$probe_file" && test ! -L "$probe_file"
+          [[ "$(find "$class_dir" -type f -name CookingAwakeConfigurationProbeTest.class)" == "$probe_file" ]]
+          timeout 30s javap -classpath "$class_dir" -public -v cn.levanll.stoveside.ui.CookingAwakeConfigurationProbeTest > "$dir/probe.txt"
+          python3 - "$dir/class.txt" "$dir/probe.txt" <<'PY'
+          import re, sys
+          from pathlib import Path
+          def verify(file, cls, methods):
+              target=Path(file)
+              assert target.is_file() and not target.is_symlink() and 0<target.stat().st_size<=8*1024*1024
+              text=target.read_text(encoding="utf-8")
+              assert re.search(r"(?m)^public final class "+re.escape(cls)+r"\b",text)
+              for name in methods:
+                  hits=list(re.finditer(r"(?m)^  public final void "+re.escape(name)+r"\(\);$",text))
+                  assert len(hits)==1
+                  tail=text[hits[0].end():]
+                  end=re.search(r"(?m)^(?:  (?:public|private|protected) |})",tail)
+                  assert end is not None
+                  body=tail[:end.start()]
+                  assert re.search(r"(?m)^    descriptor: \(\)V$",body)
+                  assert re.search(r"(?m)^    RuntimeVisibleAnnotations:$",body)
+                  assert len(re.findall(r"(?m)^        org\.junit\.Test\s*$",body))==1
+                  print("QA_RECIPE_TEXT_CALIBRATION_INSTRUMENTED_COMPILED_NOT_RUN="+cls+"#"+name)
+          verify(sys.argv[1],"cn.levanll.stoveside.ui.RecipeTextLayoutCalibrationTest",[
+              "originalCatalogStringTextSemanticReconstructionAndPaintObservation",
+              "sameWindowStringTextKnownWidthSemanticAndPaintContrast",
+          ])
+          verify(sys.argv[2],"cn.levanll.stoveside.ui.CookingAwakeConfigurationProbeTest",["readActualConfiguration"])
+          print("QA_RECIPE_TEXT_CALIBRATION_INSTRUMENTED_DECLARATIONS=3")
+          PY
+      - name: Verify exact debug app and test APK identities (before runtime)
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          tools="$sdk_root/build-tools/34.0.0"
+          analyzer="$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          dir="$(mktemp -d "$RUNNER_TEMP/stove-recipe-copy-stage-b-runtime.XXXXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          app="$GITHUB_WORKSPACE/fixture/app/build/outputs/apk/debug/app-debug.apk"
+          test_apk="$GITHUB_WORKSPACE/fixture/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          manifest="$RUNNER_TEMP/stove-recipe-copy-stage-b-apk.sha256"
+          [[ ! -e "$manifest" && ! -L "$manifest" ]]
+          for role in app test; do
+            file="$app"
+            [[ "$role" != test ]] || file="$test_apk"
+            [[ -f "$file" && ! -L "$file" && -s "$file" ]]
+            [[ "$(realpath -e -- "$file")" == "$file" ]]
+            before="$(sha256sum -- "$file")"
+            timeout 30s "$tools/aapt" dump badging "$file" > "$dir/$role.badging"
+            timeout 30s "$analyzer" manifest print "$file" > "$dir/$role.xml"
+            timeout 30s "$tools/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$file" > "$dir/$role.signer"
+            after="$(sha256sum -- "$file")"
+            [[ "$before" == "$after" ]]
+            printf '%s\n' "$after" >> "$dir/inspected.sha256"
+            printf 'QA_INSPECTED_DEBUG_APK_SHA256=%s:%s\n' "$role" "${after:0:64}"
+          done
+          python3 - "$dir" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          A='{http://schemas.android.com/apk/res/android}'
+          pkg="cn.levanll.stoveside.next.debug"
+          def read(role, ext):
+              path=root/(role+"."+ext)
+              assert 0 < path.stat().st_size <= 1024*1024
+              return path.read_text(encoding="utf-8")
+          def manifest(role):
+              raw=read(role,"xml")
+              assert "<!DOCTYPE" not in raw.upper() and "<!ENTITY" not in raw.upper()
+              m=ET.fromstring(raw)
+              assert m.tag=="manifest"
+              return m
+          def signer(role):
+              lines=read(role,"signer").splitlines()
+              assert "Verifies" in lines
+              assert [x for x in lines if x.startswith("Number of signers:")]==["Number of signers: 1"]
+              dns=[x.split(": ",1)[1] for x in lines if re.match(r"Signer #[0-9]+ certificate DN:",x)]
+              assert len(dns)==1 and "CN=Android Debug" in re.split(r",\s*",dns[0])
+              digests=[x.split(": ",1)[1] for x in lines if re.match(r"Signer #[0-9]+ certificate SHA-256 digest:",x)]
+              assert len(digests)==1 and re.fullmatch(r"[0-9a-f]{64}",digests[0])
+              return digests[0]
+          for role, expected in [("app",pkg),("test",pkg+".test")]:
+              badging=read(role,"badging").splitlines()
+              packages=[x for x in badging if x.startswith("package:")]
+              assert len(packages)==1 and packages[0].startswith("package: name='"+expected+"' ")
+              assert [x for x in badging if x.startswith("sdkVersion:")]==["sdkVersion:'24'"]
+              assert [x for x in badging if x.startswith("targetSdkVersion:")]==["targetSdkVersion:'34'"]
+              manifest_xml=manifest(role)
+              assert manifest_xml.get("package")==expected
+              sdk=manifest_xml.findall("uses-sdk")
+              assert len(sdk)==1 and sdk[0].get(A+"minSdkVersion")=="24" and sdk[0].get(A+"targetSdkVersion")=="34"
+              if role=="app":
+                  assert "versionCode='8' versionName='1.0.7'" in packages[0]
+                  assert "application-debuggable" in badging
+                  assert "application-label:'灶暖 Next'" in badging
+                  assert "application-label-en:'StoveSide Next'" in badging
+                  apps=manifest_xml.findall("application")
+                  assert len(apps)==1
+                  a=apps[0]
+                  assert a.get(A+"name")=="cn.levanll.stoveside.StoveApp" and a.get(A+"debuggable")=="true"
+                  launch=[x for x in a.findall("activity") if x.get(A+"name")=="cn.levanll.stoveside.MainActivity"]
+                  assert len(launch)==1 and launch[0].get(A+"exported")=="true"
+                  host=[x for x in a.findall("activity") if x.get(A+"name")=="androidx.activity.ComponentActivity"]
+                  assert len(host)==1
+                  print("QA_DEBUG_ISOLATED_COMPONENT_ACTIVITY=present")
+                  providers=[x for x in a.findall("provider") if x.get(A+"name")=="androidx.core.content.FileProvider"]
+                  assert len(providers)==1 and providers[0].get(A+"authorities")==pkg+".fileprovider"
+                  assert providers[0].get(A+"exported")=="false"
+              else:
+                  ins=manifest_xml.findall("instrumentation")
+                  assert len(ins)==1 and ins[0].get(A+"name")=="androidx.test.runner.AndroidJUnitRunner" and ins[0].get(A+"targetPackage")==pkg
+              print("QA_DEBUG_APK="+expected)
+          cert=signer("app")
+          assert signer("test")==cert
+          print("QA_DEBUG_SIGNER_SHA256="+cert)
+          PY
+          # Bind the inspected APK pair and its manifest to this runner only. No artifact upload.
+          (umask 077; set -o noclobber; cat "$dir/inspected.sha256" > "$manifest")
+          [[ -f "$manifest" && ! -L "$manifest" && "$(stat -c '%a:%u' -- "$manifest")" == "600:$(id -u)" ]]
+          sha256sum --check --strict --status "$manifest"
+          manifest_line="$(sha256sum -- "$manifest")"
+          manifest_sha="${manifest_line:0:64}"
+          [[ "$manifest_sha" =~ ^[0-9a-f]{64}$ ]]
+          printf 'QA_APK_PAIR_MANIFEST_SHA256=%s\n' "$manifest_sha" >> "$GITHUB_ENV"
+          echo QA_APK_PAIR_DIGEST_MANIFEST=verified
+          echo NEXT_RECIPE_TEXT_CALIBRATION_RUNTIME_BUILD_ACCEPTANCE=passed
+      - name: Install official Android emulator and API 34 SDK system image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          sdkmanager=""
+          for d in "$sdk_root/cmdline-tools/latest/bin" "$sdk_root/cmdline-tools/12.0/bin" "$sdk_root/tools/bin"; do
+            if [[ -x "$d/sdkmanager" && -x "$d/avdmanager" ]]; then sdkmanager="$d/sdkmanager"; break; fi
+          done
+          if [[ -z "$sdkmanager" ]]; then echo ANDROID_CMDLINE_TOOLS_MISSING; exit 1; fi
+          dirname -- "$sdkmanager" >> "$GITHUB_PATH"
+          timeout 8m "$sdkmanager" --sdk_root="$sdk_root" --install emulator platform-tools 'system-images;android-34;google_apis;x86_64' </dev/null
+      - name: Validate selected exact text calibration method and unchanged NORMAL profile
+        shell: bash
+        env:
+          QA_PROFILE: NORMAL
+          QA_METHOD: REFERENCE
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ "$QA_PROFILE" == NORMAL && "$QA_METHOD" == REFERENCE ]]
+          ui_method=sameWindowStringTextKnownWidthSemanticAndPaintContrast
+          echo "QA_RECIPE_TEXT_CALIBRATION_LANE=$QA_METHOD:$QA_PROFILE"
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          adb="$sdk_root/platform-tools/adb"
+          emulator="$sdk_root/emulator/emulator"
+          [[ -c /dev/kvm && -x "$adb" && -x "$emulator" ]]
+          command -v setfacl >/dev/null
+          command -v getfacl >/dev/null
+          runner_user="$(id -un)"
+          [[ "$(id -u)" != 0 ]]
+          scratch="$(mktemp -d "$RUNNER_TEMP/stove-next-recipe-text-calibration.XXXXXXXX")"
+          acl="$scratch/kvm-acl"
+          acl_readback="$scratch/kvm-restored"
+          getfacl --absolute-names /dev/kvm > "$acl"
+          restore_acl() {
+            local result=0
+            if ! timeout 15s sudo -n setfacl --restore="$acl" >/dev/null 2>&1; then
+              echo QA_RECIPE_TEXT_CALIBRATION_CLEANUP_FAIL=kvm_acl_restore
+              result=1
+            fi
+            if ! timeout 10s getfacl --absolute-names /dev/kvm > "$acl_readback" ||
+               ! cmp -s -- "$acl" "$acl_readback"; then
+              echo QA_RECIPE_TEXT_CALIBRATION_CLEANUP_FAIL=kvm_acl_readback
+              result=1
+            fi
+            if ! rm -f -- "$acl" "$acl_readback"; then
+              echo QA_RECIPE_TEXT_CALIBRATION_CLEANUP_FAIL=kvm_acl_temp_cleanup
+              result=1
+            fi
+            if (( result == 0 )); then
+              echo QA_KVM_ACL_RESTORED=passed
+              echo QA_KVM_RESTORE=passed
+            else echo QA_KVM_RESTORE_FAILED; fi
+            return "$result"
+          }
+          early_cleanup() {
+            local rc=$?
+            trap - EXIT
+            if ! restore_acl; then rc=1; fi
+            exit "$rc"
+          }
+          trap early_cleanup EXIT
+          sudo -n setfacl -m "u:$runner_user:rw" /dev/kvm
+          [[ -r /dev/kvm && -w /dev/kvm ]]
+          timeout 30s "$emulator" -accel-check
+          echo EMULATOR_ACCEL_CHECK=passed
+          export ANDROID_USER_HOME="$scratch/user"
+          export ANDROID_AVD_HOME="$scratch/avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          proc=""
+          owner_start=""
+          booted=0
+          name="github_next_recipe_text_calibration_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}_${QA_PROFILE}_${QA_METHOD}"
+          serial=emulator-5582
+          process_guard() {
+            PYTHONDONTWRITEBYTECODE=1 timeout 40s python3 - "$1" "$proc" "$owner_start" "$$" "$sdk_root" "$name" <<'PIDGUARD'
+          import os, pathlib, select, signal, sys
+          op, pid_s, expected, owner_s, sdk, avd = sys.argv[1:]
+          pid, owner = int(pid_s), int(owner_s)
+          proc = pathlib.Path("/proc") / str(pid)
+          def require(ok, stage):
+              if not ok:
+                  raise SystemExit("QA_OWNED_PROCESS_FAIL=" + stage)
+          def identity():
+              require(proc.stat().st_uid == os.getuid(), "uid")
+              fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+              require(len(fields) > 19 and int(fields[1]) == owner, "parent")
+              require(fields[0] not in ("Z", "X", "x"), "not_live")
+              return fields[19]
+          try:
+              if op == "capture":
+                  require(not expected, "unexpected_start")
+                  print(identity())
+              else:
+                  require(op in ("check", "stop") and expected.isascii() and expected.isdigit(), "arguments")
+                  require(identity() == expected, "start_identity")
+                  fd = os.pidfd_open(pid)
+                  try:
+                      require(identity() == expected, "pidfd_identity")
+                      exe = (proc / "exe").resolve(strict=True)
+                      sdk_emulator = (pathlib.Path(sdk) / "emulator").resolve(strict=True)
+                      require(exe.is_relative_to(sdk_emulator) and exe.name in
+                              ("emulator", "qemu-system-x86_64", "qemu-system-x86_64-headless"), "executable")
+                      argv = (proc / "cmdline").read_bytes().split(b"\0")
+                      require(argv[-1:] == [b""], "cmdline")
+                      for flag, value in ((b"-avd", avd.encode("ascii")), (b"-port", b"5582")):
+                          require(argv.count(flag) == 1 and argv.index(flag) + 1 < len(argv)
+                                  and argv[argv.index(flag) + 1] == value, "avd_args")
+                      poll = select.poll()
+                      poll.register(fd, select.POLLIN)
+                      require(not poll.poll(0), "already_exited")
+                      if op == "stop":
+                          # PIDFD binds this single process identity; no PID reuse race,
+                          # broad kill, forced kill, retry, or unrelated device action.
+                          signal.pidfd_send_signal(fd, signal.SIGTERM)
+                          require(bool(poll.poll(30000)), "stop_timeout")
+                          print("QA_OWNED_PROCESS_EXIT=pidfd:passed")
+                  finally:
+                      os.close(fd)
+          except (OSError, ValueError, IndexError):
+              raise SystemExit("QA_OWNED_PROCESS_FAIL=identity_or_signal")
+          PIDGUARD
+          }
+          exact_serial_name() {
+            local listed current
+            listed="$(timeout 10s "$adb" devices | tr -d '\r')" || return 1
+            [[ "$(grep -Ec "^$serial[[:space:]]" <<< "$listed")" == 1 ]] || return 1
+            current="$(timeout 8s "$adb" -s "$serial" emu avd name | tr -d '\r' | sed -n '1p')" || return 1
+            [[ "$current" == "$name" ]]
+          }
+          owned_device() {
+            process_guard check && exact_serial_name &&
+              [[ "$(timeout 8s "$adb" -s "$serial" shell am get-current-user | tr -d '\r')" == 0 ]]
+          }
+          stop_owned() {
+            local listed state deadline
+            [[ -n "$owner_start" ]] || { echo QA_RECIPE_TEXT_CALIBRATION_CLEANUP_FAIL=missing_pid_identity; return 1; }
+            process_guard check || { echo QA_RECIPE_TEXT_CALIBRATION_CLEANUP_FAIL=owned_process_identity; return 1; }
+            listed="$(timeout 10s "$adb" devices | tr -d '\r')" ||
+              { echo QA_RECIPE_TEXT_CALIBRATION_CLEANUP_FAIL=device_list; return 1; }
+            if (( booted )) || grep -Eq "^$serial[[:space:]]" <<< "$listed"; then
+              exact_serial_name || { echo QA_RECIPE_TEXT_CALIBRATION_CLEANUP_FAIL=owned_serial_name; return 1; }
+            fi
+            process_guard stop || { echo QA_RECIPE_TEXT_CALIBRATION_CLEANUP_FAIL=owned_stop; return 1; }
+            if wait "$proc"; then state=0; else state=$?; fi
+            [[ "$state" == 0 || "$state" == 143 ]] ||
+              { echo QA_RECIPE_TEXT_CALIBRATION_CLEANUP_FAIL=owned_exit_status; return 1; }
+            echo "QA_OWNED_CHILD_REAP=$state"
+            deadline=$((SECONDS + 12))
+            while :; do
+              listed="$(timeout 5s "$adb" devices | tr -d '\r')" ||
+                { echo QA_RECIPE_TEXT_CALIBRATION_CLEANUP_FAIL=poststop_devices; return 1; }
+              if ! grep -Eq "^$serial[[:space:]]" <<< "$listed"; then
+                echo QA_OWNED_AVD_STOP_AND_SERIAL_ABSENT=passed
+                return 0
+              fi
+              if (( SECONDS >= deadline )); then
+                echo QA_RECIPE_TEXT_CALIBRATION_CLEANUP_FAIL=owned_serial_persisted
+                return 1
+              fi
+              sleep 1
+            done
+          }
+          function verify_own_emulator() {
+            local live_devices live_avd current_user
+            [[ -n "$proc" && -n "$owner_start" ]] && owned_device || return 1
+            live_devices="$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" || return 1
+            [[ "$live_devices" == "$serial"$'\t'device ]] || return 1
+            exact_serial_name || return 1
+            live_avd="$(timeout 8s "$adb" -s "$serial" emu avd name | tr -d '\r')" || return 1
+            [[ "$live_avd" == "$name" || "$live_avd" == "$name"$'\nOK' ]] || return 1
+            current_user="$(timeout 12s "$adb" -s "$serial" shell am get-current-user | tr -d '\r')" || return 1
+            [[ "$current_user" == 0 ]] || return 1
+            [[ "$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" == 34 ]] || return 1
+            [[ "$(timeout 8s "$adb" -s "$serial" shell getprop ro.hardware | tr -d '\r')" == ranchu ]] || return 1
+            [[ "$(timeout 8s "$adb" -s "$serial" shell getprop ro.product.model | tr -d '\r')" == sdk_gphone64_x86_64 ]] || return 1
+            [[ "$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.fingerprint | tr -d '\r')" == google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys ]] || return 1
+          }
+
+          restore_attempted=0
+          baseline_accepted=0
+          latest_accepted=""
+          verification_pending=0
+          ui_verified=0
+          cleanup() {
+            local rc=$? restore_rc=0 acl_rc=0 proc_rc=0
+            trap - EXIT
+            set +e
+            if [[ "$verification_pending" == 1 && "$restore_attempted" == 0 ]]; then
+              restore_configuration || restore_rc=$?
+              if [[ "$restore_rc" != 0 ]]; then echo QA_RESTORE_FAILED; fi
+            fi
+            if [[ -z "$proc" ]]; then
+              echo QA_OWN_EMULATOR_STOPPED=not_started
+            elif stop_owned; then
+              echo QA_OWN_EMULATOR_STOPPED=passed
+            else
+              echo QA_OWN_EMULATOR_STOPPED=failed
+              proc_rc=1
+            fi
+            restore_acl || acl_rc=$?
+            if [[ "$rc" == 0 && ( "$restore_rc" != 0 || "$acl_rc" != 0 || "$proc_rc" != 0 ) ]]; then rc=1; fi
+            if [[ "$rc" == 0 ]]; then
+              if [[ "$ui_verified" == 1 && -n "$proc" && "$verification_pending" == 0 &&
+                    "$restore_attempted" == 1 && "$baseline_accepted" == 1 ]]; then
+                echo "NEXT_RECIPE_TEXT_CALIBRATION_RUNTIME_DIAGNOSTIC_ONLY_ACCEPTANCE=$QA_METHOD:$QA_PROFILE"
+              else
+                echo QA_FINAL_GATES_INCOMPLETE
+                rc=1
+              fi
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          [[ "$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" == "" ]]
+          timeout 90s avdmanager create avd --name "$name" --package 'system-images;android-34;google_apis;x86_64' <<< no
+          "$emulator" -avd "$name" -port 5582 -accel on -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$scratch/emulator.log" 2>&1 &
+          proc=$!
+          owner_start="$(process_guard capture)"
+          [[ "$owner_start" =~ ^[0-9]+$ ]]
+          booted=0
+          deadline=$((SECONDS + 360))
+          while (( SECONDS < deadline )); do
+            if ! kill -0 "$proc" 2>/dev/null; then echo AVD_PROCESS_EXITED; exit 1; fi
+            ready="$(timeout 8s "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [[ "$ready" == 1 ]] && timeout 8s "$adb" -s "$serial" shell pm path android >/dev/null 2>&1; then
+              details="$(timeout 8s "$adb" -s "$serial" emu avd name | tr -d '\r')"
+              [[ "$(printf '%s\n' "$details" | sed -n '1p')" == "$name" ]]
+              booted=1
+              break
+            fi
+            sleep 3
+          done
+          [[ "$booted" == 1 ]]
+          [[ "$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" == "$serial"$'\t'device ]]
+          api="$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')"
+          fingerprint="$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.fingerprint | tr -d '\r')"
+          hardware="$(timeout 8s "$adb" -s "$serial" shell getprop ro.hardware | tr -d '\r')"
+          model="$(timeout 8s "$adb" -s "$serial" shell getprop ro.product.model | tr -d '\r')"
+          printf 'QA_ANDROID_API=%s\nQA_ANDROID_HARDWARE=%s\nQA_ANDROID_MODEL=%s\nQA_ANDROID_FINGERPRINT=%s\n' "$api" "$hardware" "$model" "$fingerprint"
+          [[ "$api" == 34 && "$hardware" == ranchu && "$model" == sdk_gphone64_x86_64 ]]
+          [[ "$fingerprint" == google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys ]]
+          echo ANDROID_API34_BOOT=passed
+
+          verify_own_emulator || { echo QA_OWNED_DEVICE_OR_USER_UNCONFIRMED; exit 1; }
+          echo QA_OWNED_AVD_AND_USER0=passed
+          verify_own_emulator || { echo QA_INSTALL_EMULATOR_MISMATCH; exit 1; }
+          # Fresh synthetic Next-only profile. No legacy install, real user data, permission grant or timer action.
+          [[ "$(timeout 12s "$adb" -s "$serial" shell am get-current-user | tr -d '\r')" == 0 ]]
+          for pkg in cn.levanll.stoveside cn.levanll.stoveside.debug cn.levanll.stoveside.next.debug cn.levanll.stoveside.next.debug.test cn.levanll.stoveside.next cn.levanll.stoveside.debug.test; do
+            existing="$(timeout 12s "$adb" -s "$serial" shell pm list packages -u --user 0 "$pkg" | tr -d '\r')"
+            if grep -Fxq "package:$pkg" <<< "$existing"; then echo PACKAGE_ALREADY_PRESENT; exit 1; fi
+          done
+          app_apk="$GITHUB_WORKSPACE/fixture/app/build/outputs/apk/debug/app-debug.apk"
+          test_apk="$GITHUB_WORKSPACE/fixture/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          apk_manifest="$RUNNER_TEMP/stove-recipe-copy-stage-b-apk.sha256"
+          verify_apk_pair() {
+            local actual_line actual_sha
+            local -a pair
+            [[ -f "$apk_manifest" && ! -L "$apk_manifest" && "$(stat -c '%a:%u' -- "$apk_manifest")" == "600:$(id -u)" ]] || return 1
+            [[ "${QA_APK_PAIR_MANIFEST_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || return 1
+            actual_line="$(sha256sum -- "$apk_manifest")" || return 1
+            actual_sha="${actual_line:0:64}"
+            [[ "$actual_sha" == "$QA_APK_PAIR_MANIFEST_SHA256" ]] || return 1
+            mapfile -t pair < "$apk_manifest" || return 1
+            [[ "${#pair[@]}" == 2 ]] || return 1
+            [[ "${pair[0]:0:64}" =~ ^[0-9a-f]{64}$ && "${pair[0]:64}" == "  $app_apk" ]] || return 1
+            [[ "${pair[1]:0:64}" =~ ^[0-9a-f]{64}$ && "${pair[1]:64}" == "  $test_apk" ]] || return 1
+            [[ -f "$app_apk" && ! -L "$app_apk" && -s "$app_apk" && -f "$test_apk" && ! -L "$test_apk" && -s "$test_apk" ]] || return 1
+            [[ "$(realpath -e -- "$app_apk")" == "$app_apk" && "$(realpath -e -- "$test_apk")" == "$test_apk" ]] || return 1
+            sha256sum --check --strict --status "$apk_manifest"
+          }
+          install_exact() {
+            local role="$1" file output
+            local -a flags
+            case "$role" in
+              app) file="$app_apk"; flags=(--user 0) ;;
+              test) file="$test_apk"; flags=(-t --user 0) ;;
+              *) return 1 ;;
+            esac
+            verify_own_emulator || { echo QA_OWNED_INSTALL_DEVICE_UNCONFIRMED; return 1; }
+            verify_apk_pair || { echo QA_APK_PAIR_BEFORE_INSTALL_FAILED; return 1; }
+            echo "QA_APK_PAIR_BEFORE_INSTALL=$role:passed"
+            verify_own_emulator || { echo QA_OWNED_INSTALL_DEVICE_UNCONFIRMED; return 1; }
+            # -t is only permitted for the exact inspected instrumentation APK.
+            output="$(timeout 60s "$adb" -s "$serial" install "${flags[@]}" "$file" | tr -d '\r')" || return 1
+            [[ "$(grep -Fxc Success <<< "$output")" == 1 ]]
+          }
+          install_exact app
+          install_exact test
+          verify_own_emulator
+          timeout 20s "$adb" -s "$serial" shell input keyevent KEYCODE_WAKEUP
+          verify_own_emulator
+          timeout 20s "$adb" -s "$serial" shell wm dismiss-keyguard
+          target="$(timeout 12s "$adb" -s "$serial" shell pm list instrumentation cn.levanll.stoveside.next.debug | tr -d '\r')"
+          [[ "$target" == "instrumentation:cn.levanll.stoveside.next.debug.test/androidx.test.runner.AndroidJUnitRunner (target=cn.levanll.stoveside.next.debug)" ]]
+
+          function verify_virgin_db() {
+            verify_own_emulator || return 1
+            timeout 15s "$adb" -s "$serial" shell "run-as cn.levanll.stoveside.next.debug sh -c 'test ! -e databases/stoveside.db && test ! -e databases/stoveside.db-wal && test ! -e databases/stoveside.db-shm && test ! -e databases/stoveside.db-journal'" >/dev/null 2>&1
+          }
+          # No raw setting values or logcat are emitted. Read and verify only
+          # fixed fixture tag deltas and exact reviewed configuration fields.
+          function run_method() {
+            local test_class="$1" method="$2" label="$3" phase="$4"
+            local log="$scratch/$label.instrument" parse_rc=0
+            local -a args codes
+            verify_own_emulator || return 1
+            if [[ "$phase" == UI ]]; then
+              [[ "$test_class" == cn.levanll.stoveside.ui.RecipeTextLayoutCalibrationTest && "$method" == "$ui_method" && "$label" == UI ]] || return 1
+              args=(-e class "$test_class#$method" -e recipe_text_calibration_disposable true -e recipe_text_calibration_synthetic true -e recipe_text_calibration_profile "$QA_PROFILE" -e recipe_text_calibration_method "$QA_METHOD")
+            else
+              [[ "$test_class" == cn.levanll.stoveside.ui.CookingAwakeConfigurationProbeTest &&
+                 "$method" == readActualConfiguration ]] || return 1
+              args=(-e class "$test_class#$method" -e cook_awake_disposable true -e cook_awake_synthetic true -e cook_awake_profile "$QA_PROFILE" -e cook_awake_config_phase "$phase")
+            fi
+            verify_apk_pair || { echo QA_APK_PAIR_BEFORE_METHOD_FAILED; return 1; }
+            echo "QA_APK_PAIR_BEFORE_METHOD=$label:passed"
+            verify_own_emulator || return 1
+            echo "NEXT_RECIPE_TEXT_CALIBRATION_METHOD_START=$label:$method"
+            if timeout 4m "$adb" -s "$serial" shell am instrument --user 0 -w -r \
+              "${args[@]}" cn.levanll.stoveside.next.debug.test/androidx.test.runner.AndroidJUnitRunner \
+              2>&1 | head -c 1048577 > "$log"; then
+              codes=("${PIPESTATUS[@]}")
+            else
+              codes=("${PIPESTATUS[@]}")
+            fi
+            [[ "${#codes[@]}" == 2 ]] || return 1
+            printf 'NEXT_RECIPE_TEXT_CALIBRATION_METHOD_EXIT=%s:%s:%s\n' "$label" "${codes[0]}" "${codes[1]}"
+            [[ "$(wc -c < "$log")" -le 1048576 ]] || { echo QA_INSTRUMENTATION_LOG_LIMIT; return 1; }
+            # Never emit raw instrumentation output, which may include editable text
+            # or arbitrary failure messages. Emit bounded fixed diagnostics only.
+            python3 - "$log" "$test_class" "$method" <<'PY' || parse_rc=$?
+          import re, sys
+          from pathlib import Path
+          file, cls, method = sys.argv[1:]
+          try:
+              lines = Path(file).read_text(encoding="utf-8").splitlines()
+          except (OSError, UnicodeError):
+              sys.exit("QA_INSTRUMENTATION_UNREADABLE")
+          raw_codes = [line.removeprefix("INSTRUMENTATION_STATUS_CODE: ") for line in lines
+                       if line.startswith("INSTRUMENTATION_STATUS_CODE: ")]
+          allowed_codes = {"1", "0", "2", "-1", "-2", "-3", "-4"}
+          sanitized = [code if code in allowed_codes else "OTHER" for code in raw_codes[:8]]
+          print("QA_INSTRUMENTATION_STATUS_CODES=" + (",".join(sanitized) if sanitized else "NONE") +
+                (",EXCESS" if len(raw_codes) > 8 else ""))
+          fixed_failure = "NONE"
+          for line in lines:
+              if line.startswith("INSTRUMENTATION_STATUS: stack="):
+                  name = line.removeprefix("INSTRUMENTATION_STATUS: stack=").split(":", 1)[0]
+                  fixed_failure = {"java.lang.AssertionError":"ASSERTION",
+                                   "java.lang.IllegalStateException":"ILLEGAL_STATE",
+                                   "androidx.compose.ui.test.ComposeTimeoutException":"COMPOSE_TIMEOUT",
+                                   "java.lang.SecurityException":"SECURITY"}.get(name, "OTHER")
+                  break
+          print("QA_INSTRUMENTATION_FAILURE_KIND=" + fixed_failure)
+          for line in lines:
+              frame = re.search(r"\((?:RecipeTextLayoutCalibrationTest|CookingAwakeConfigurationProbeTest)\.kt:([1-9][0-9]{0,4})\)", line)
+              if frame:
+                  print("QA_INSTRUMENTATION_FIXTURE_LINE=" + frame.group(1))
+                  break
+          statuses, results, bundle = [], [], {}
+          for line in lines:
+              if line.startswith(("INSTRUMENTATION_FAILED:", "INSTRUMENTATION_ABORTED:",
+                                  "INSTRUMENTATION_RESULT: shortMsg=", "INSTRUMENTATION_RESULT: longMsg=")):
+                  sys.exit("QA_INSTRUMENTATION_ABORTED")
+              if line.startswith("INSTRUMENTATION_STATUS: "):
+                  key, sep, value = line.removeprefix("INSTRUMENTATION_STATUS: ").partition("=")
+                  if not sep or key in bundle:
+                      sys.exit("QA_INSTRUMENTATION_MALFORMED_STATUS")
+                  bundle[key] = value
+              if line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+                  statuses.append((line.removeprefix("INSTRUMENTATION_STATUS_CODE: "), bundle.get("class"),
+                                   bundle.get("test"), bundle.get("numtests"), bundle.get("current")))
+                  bundle = {}
+              if line.startswith("INSTRUMENTATION_CODE: "):
+                  results.append(line.removeprefix("INSTRUMENTATION_CODE: "))
+          if bundle or statuses != [(code, cls, method, "1", "1") for code in ("1", "0")] or results != ["-1"] or lines.count("OK (1 test)") != 1:
+              sys.exit("QA_INSTRUMENTATION_EXPECTED_EXACT_ONE_PASS")
+          if any("skipped" in line.lower() or "ignored" in line.lower() or "FAILURES!!!" in line for line in lines):
+              sys.exit("QA_INSTRUMENTATION_SKIP_OR_FAIL")
+          PY
+            [[ "${codes[0]}" == 0 && "${codes[1]}" == 0 && "$parse_rc" == 0 ]] || return 1
+            echo "NEXT_RECIPE_TEXT_CALIBRATION_METHOD_PASS=$label:$method"
+          }
+
+          function capture_tag() {
+            local tag="$1" dest="$2"
+            local -a codes
+            verify_own_emulator || return 1
+            [[ "$tag" == NEXT_COOK_AWAKE_CONFIG ]] || return 1
+            if timeout 20s "$adb" -s "$serial" logcat -b main -d -v brief -s "$tag:I" '*:S' \
+              2>&1 | head -c 16385 > "$dest"; then
+              codes=("${PIPESTATUS[@]}")
+            else
+              codes=("${PIPESTATUS[@]}")
+            fi
+            [[ "${#codes[@]}" == 2 && "${codes[0]}" == 0 && "${codes[1]}" == 0 ]] || return 1
+            [[ "$(wc -c < "$dest")" -le 16384 ]] || return 1
+          }
+
+          function run_probe() {
+            local phase="$1" expected_raw="$2" history_ok=1 method_rc=0
+            local before="$scratch/$phase.before" after="$scratch/$phase.after"
+            [[ ! -e "$scratch/$phase.attempted" ]] || return 1
+            : > "$scratch/$phase.attempted"
+            verify_own_emulator || return 1
+            case "$phase" in
+              BASELINE) [[ "$baseline_accepted" == 0 && -z "$latest_accepted" ]] || return 1 ;;
+              FINAL) [[ "$baseline_accepted" == 1 ]] || return 1 ;;
+              *) return 1 ;;
+            esac
+            capture_tag NEXT_COOK_AWAKE_CONFIG "$before" || return 1
+            if ! python3 - "$before" "$latest_accepted" "$phase" <<'PY'
+          import sys
+          from pathlib import Path
+          before, expected, phase = sys.argv[1:]
+          def read(path):
+              try:
+                  lines = Path(path).read_text(encoding="utf-8").splitlines()
+              except (OSError, UnicodeError):
+                  sys.exit("QA_CONFIG_HISTORY_UNREADABLE")
+              if lines and lines[0] == "--------- beginning of main":
+                  lines = lines[1:]
+              return lines
+          current = read(before)
+          prior = [] if not expected else read(expected)
+          if expected and not prior:
+              sys.exit("QA_CONFIG_HISTORY_EXPECTED_EMPTY")
+          if current != prior:
+              if len(current) >= len(prior) and current[:len(prior)] == prior:
+                  sys.exit("QA_CONFIG_HISTORY_UNACCEPTED_LINES")
+              sys.exit("QA_CONFIG_HISTORY_PREFIX_MISMATCH")
+          print("QA_CONFIG_HISTORY_EXACT=" + phase)
+          PY
+            then
+              if [[ "$phase" == BASELINE ]]; then return 1; fi
+              history_ok=0
+              echo "QA_CONFIG_DIAGNOSTIC_ONLY=$phase"
+            fi
+            run_method cn.levanll.stoveside.ui.CookingAwakeConfigurationProbeTest readActualConfiguration "$phase" "$phase" || method_rc=1
+            capture_tag NEXT_COOK_AWAKE_CONFIG "$after" || return 1
+            python3 - "$before" "$after" "$phase" "$expected_raw" "$scratch/baseline.json" "$history_ok" "$method_rc" <<'PY' || return 1
+          import json, re, sys
+          from pathlib import Path
+          before, after, phase, raw, baseline, history_ok, method_rc = sys.argv[1:]
+          def read(path):
+              try:
+                  lines = Path(path).read_text(encoding="utf-8").splitlines()
+              except (OSError, UnicodeError):
+                  sys.exit("QA_CONFIG_EVIDENCE_UNREADABLE")
+              if lines and lines[0] == "--------- beginning of main":
+                  lines = lines[1:]
+              return lines
+          previous, current = read(before), read(after)
+          if current[:len(previous)] != previous:
+              sys.exit("QA_CONFIG_HISTORY_CHANGED")
+          delta = current[len(previous):]
+          fields = ["WIDTH_DP", "DENSITY_DPI", "ORIENTATION", "FONT_SCALE",
+                    "RAW_FONT_CLASS", "FONT_SCALE_BITS"]
+          if len(delta) != len(fields):
+              sys.exit("QA_CONFIG_MARKER_COUNT")
+          values, pids = {}, set()
+          for field, line in zip(fields, delta):
+              match = re.fullmatch(r"I/NEXT_COOK_AWAKE_CONFIG\(\s*([1-9][0-9]*)\): (BASELINE|FINAL) ([A-Z_]+)=([A-Z0-9_.]+)", line)
+              if not match or match.group(2) != phase or match.group(3) != field:
+                  sys.exit("QA_CONFIG_MARKER_FORMAT")
+              pids.add(match.group(1))
+              values[field] = match.group(4)
+          if len(pids) != 1:
+              sys.exit("QA_CONFIG_PID_MISMATCH")
+          if not re.fullmatch(r"[1-9][0-9]{0,3}", values["WIDTH_DP"]) or not 1 <= int(values["WIDTH_DP"]) <= 2000:
+              sys.exit("QA_CONFIG_INVALID_WIDTH")
+          if not re.fullmatch(r"[1-9][0-9]{0,3}", values["DENSITY_DPI"]) or not 1 <= int(values["DENSITY_DPI"]) <= 1000:
+              sys.exit("QA_CONFIG_INVALID_DENSITY")
+          if values["ORIENTATION"] != "PORTRAIT":
+              sys.exit("QA_CONFIG_INVALID_ORIENTATION")
+          raw_classes = {"ABSENT","ONE_INTEGER","ONE_DECIMAL","TWO_INTEGER","TWO_DECIMAL","UNRECOGNIZED"}
+          if values["RAW_FONT_CLASS"] not in raw_classes:
+              sys.exit("QA_CONFIG_UNKNOWN_RAW_CLASS")
+          # Typed bounded diagnostic even on method/expected mismatch; never raw arbitrary value.
+          font_kind = {"1.0":"ONE","2.0":"TWO"}.get(values["FONT_SCALE"], "OTHER")
+          bits_kind = {"1065353216":"ONE","1073741824":"TWO"}.get(values["FONT_SCALE_BITS"], "OTHER")
+          print("QA_CONFIG_DIAGNOSTIC=" + phase + ":" + values["WIDTH_DP"] + ":" +
+                values["DENSITY_DPI"] + ":PORTRAIT:" + font_kind + ":" +
+                values["RAW_FONT_CLASS"] + ":" + bits_kind)
+          if history_ok != "1" or method_rc != "0":
+              sys.exit("QA_CONFIG_DIAGNOSTIC_ONLY_NOT_ACCEPTED")
+          mapping = {"null":("ABSENT","1.0","1065353216"),
+                     "1":("ONE_INTEGER","1.0","1065353216"),
+                     "1.0":("ONE_DECIMAL","1.0","1065353216")}
+          if raw not in mapping or (values["RAW_FONT_CLASS"], values["FONT_SCALE"], values["FONT_SCALE_BITS"]) != mapping[raw]:
+              sys.exit("QA_CONFIG_RAW_ACTUAL_MISMATCH")
+          if phase == "BASELINE":
+              if values["WIDTH_DP"] != "320" or values["DENSITY_DPI"] != "160" or values["FONT_SCALE"] != "1.0":
+                  sys.exit("QA_CONFIG_NORMAL_MISMATCH")
+              target = Path(baseline)
+              if target.exists():
+                  sys.exit("QA_CONFIG_DUPLICATE_BASELINE")
+              target.write_text(json.dumps(values), encoding="utf-8")
+          elif phase == "FINAL":
+              if json.loads(Path(baseline).read_text(encoding="utf-8")) != values:
+                  sys.exit("QA_CONFIG_FINAL_MISMATCH")
+          else:
+              sys.exit("QA_CONFIG_UNKNOWN_PHASE")
+          for field in fields:
+              print("NEXT_COOK_AWAKE_CONFIG_OBSERVED=" + phase + ":" + field + ":" + values[field])
+          print("NEXT_COOK_AWAKE_CONFIG_ACCEPTANCE=" + phase)
+          PY
+            [[ ! -e "$scratch/$phase.accepted" ]] || return 1
+            cp -- "$after" "$scratch/$phase.accepted" || return 1
+            latest_accepted="$scratch/$phase.accepted"
+            case "$phase" in
+              BASELINE) baseline_accepted=1 ;;
+            esac
+          }
+
+          # Capture original physical WM and exact canonical raw setting before mutation.
+          verify_own_emulator
+          original_size="$(timeout 12s "$adb" -s "$serial" shell wm size | tr -d '\r')"
+          original_density="$(timeout 12s "$adb" -s "$serial" shell wm density | tr -d '\r')"
+          original_font="$(timeout 12s "$adb" -s "$serial" shell settings --user 0 get system font_scale | tr -d '\r')"
+          [[ "$original_size" =~ ^Physical\ size:\ [1-9][0-9]*x[1-9][0-9]*$ ]]
+          [[ "$original_density" =~ ^Physical\ density:\ [1-9][0-9]*$ ]]
+          case "$original_font" in null|1|1.0) ;; *) echo QA_UNSUPPORTED_RAW_FONT; exit 1 ;; esac
+
+          # Read only the three exact known settings; never print arbitrary raw text.
+          function raw_matches() {
+            local expected_size="$1" expected_density="$2" expected_font="$3" phase="$4"
+            local size="" density="" font="" rc=0
+            verify_own_emulator || return 1
+            if size="$(timeout 12s "$adb" -s "$serial" shell wm size | tr -d '\r')" && [[ "$size" == "$expected_size" ]]; then
+              echo "QA_RAW_MATCH=$phase:SIZE:PASS"
+            else echo "QA_RAW_MATCH=$phase:SIZE:FAIL"; rc=1; fi
+            if density="$(timeout 12s "$adb" -s "$serial" shell wm density | tr -d '\r')" && [[ "$density" == "$expected_density" ]]; then
+              echo "QA_RAW_MATCH=$phase:DENSITY:PASS"
+            else echo "QA_RAW_MATCH=$phase:DENSITY:FAIL"; rc=1; fi
+            if font="$(timeout 12s "$adb" -s "$serial" shell settings --user 0 get system font_scale | tr -d '\r')" && [[ "$font" == "$expected_font" ]]; then
+              echo "QA_RAW_MATCH=$phase:FONT:PASS"
+            else echo "QA_RAW_MATCH=$phase:FONT:FAIL"; rc=1; fi
+            return "$rc"
+          }
+          function restore_configuration() {
+            local restore_rc=0
+            restore_attempted=1
+            # Directed NORMAL lanes never modify display metrics or font settings.
+            if ! verify_own_emulator; then
+              echo QA_RESTORE_EMULATOR_MISMATCH
+              return 1
+            fi
+            echo QA_NORMAL_NO_CONFIGURATION_MUTATION=passed
+            raw_matches "$original_size" "$original_density" "$original_font" FINAL_BEFORE || restore_rc=1
+            if run_probe FINAL "$original_font"; then
+              echo QA_FINAL_ACTUAL=passed
+            else echo QA_FINAL_ACTUAL=failed; restore_rc=1; fi
+            for sample in 1 2 3; do
+              if ! verify_own_emulator || ! raw_matches "$original_size" "$original_density" "$original_font" "FINAL_$sample"; then restore_rc=1; fi
+              if [[ "$sample" != 3 ]]; then sleep 1; fi
+            done
+            if [[ "$QA_METHOD" == REFERENCE ]]; then
+              if verify_virgin_db; then echo QA_REFERENCE_DB_ABSENT_AFTER_FINAL_PROBE=passed; else restore_rc=1; fi
+            fi
+            if [[ "$restore_rc" == 0 ]]; then
+              echo "NEXT_RECIPE_TEXT_CALIBRATION_CONFIGURATION_RESTORE_ACCEPTANCE=$QA_METHOD:$QA_PROFILE"
+              verification_pending=0
+            fi
+            return "$restore_rc"
+          }
+
+          verify_virgin_db
+          echo QA_VIRGIN_DB_BEFORE_BASELINE=passed
+          run_probe BASELINE "$original_font"
+          verification_pending=1
+          verify_own_emulator
+          raw_matches "$original_size" "$original_density" "$original_font" BASELINE
+          # One selected diagnostic method. Capture fixed observations/markers/failure tags in one PID history.
+          function capture_calibration_tags() {
+            local dest="$1"
+            local -a codes
+            verify_own_emulator || return 1
+            if timeout 25s "$adb" -s "$serial" logcat -b main -d -v brief -s \
+              NEXT_TEXT_CALIBRATION:I NEXT_TEXT_CALIBRATION_OBSERVATION:I NEXT_TEXT_CALIBRATION_FAILURE:I '*:S' \
+              2>&1 | head -c 65537 > "$dest"; then
+              codes=("${PIPESTATUS[@]}")
+            else
+              codes=("${PIPESTATUS[@]}")
+            fi
+            [[ "${#codes[@]}" == 2 && "${codes[0]}" == 0 && "${codes[1]}" == 0 ]] || return 1
+            [[ "$(wc -c < "$dest")" -le 65536 ]] || return 1
+          }
+          verify_virgin_db
+          echo QA_VIRGIN_DB_BEFORE_SELECTED_METHOD=passed
+          capture_calibration_tags "$scratch/cal.before"
+          PYTHONDONTWRITEBYTECODE=1 python3 - "$scratch/cal.before" <<'PY'
+          import sys
+          sys.path.insert(0,"fixture/qa")
+          from recipe_text_calibration_markers import read_history, CalibrationRejected
+          try:
+              if read_history(sys.argv[1]):
+                  raise CalibrationRejected("QA_CAL_HISTORY_NOT_EMPTY")
+          except CalibrationRejected as exc:
+              raise SystemExit(str(exc)) from None
+          print("QA_CAL_HISTORY_EMPTY=passed")
+          PY
+          method_rc=0
+          run_method cn.levanll.stoveside.ui.RecipeTextLayoutCalibrationTest "$ui_method" UI UI || method_rc=$?
+          capture_calibration_tags "$scratch/cal.after"
+          ui_rc=0
+          PYTHONDONTWRITEBYTECODE=1 python3 fixture/qa/recipe_text_calibration_markers.py \
+            "$scratch/cal.before" "$scratch/cal.after" "$QA_METHOD" "$QA_PROFILE" "$method_rc" || ui_rc=$?
+          [[ "$method_rc" == 0 && "$ui_rc" == 0 ]]
+          ui_verified=1
+          restore_configuration
