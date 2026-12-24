@@ -17,9 +17,11 @@ object TimeText {
     fun extendDue(dueAt: Long, now: Long, addMs: Long = 60_000L): Long =
         maxOf(now, dueAt) + addMs
 
-    /** 剩余毫秒 → 「12:05」或「1:02:03」，负数按 0 处理 */
+    /** 剩余毫秒向上取整到秒；正数不提前显示 00:00，到期或负数按 0 处理。 */
     fun clock(remainingMs: Long): String {
-        val total = (remainingMs / 1000).coerceAtLeast(0)
+        // Subtract only from positive values, avoiding overflow at Long.MAX_VALUE.
+        // This is display rounding only: it does not change timer deadlines or alarms.
+        val total = if (remainingMs <= 0L) 0L else (remainingMs - 1L) / 1000L + 1L
         val h = total / 3600
         val m = (total % 3600) / 60
         val s = total % 60
