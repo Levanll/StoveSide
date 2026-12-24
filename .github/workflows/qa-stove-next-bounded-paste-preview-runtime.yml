@@ -1,0 +1,600 @@
+name: StoveSide Next bounded paste preview actual API34 QA
+on:
+  push:
+    branches: [qa/stove-next-bounded-paste-preview-runtime-20261224]
+permissions:
+  contents: read
+concurrency:
+  group: stove-next-bounded-paste-preview-runtime
+  cancel-in-progress: false
+jobs:
+  bounded-paste-runtime:
+    if: github.repository == 'Levanll/StoveSide'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Check out exact Next-only QA source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: fixture
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Verify source and minimal Next-only instrumentation overlay
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          parent=15892da3b579ce0fc4af188e855ff8832d29362b
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git cat-file -p HEAD | sed -n 's/^parent //p')" == "$parent" ]]
+          [[ "$(git rev-parse "$parent^{tree}")" == 270b886aebf2c3b96f6d0c68a81806b6b505e61c ]]
+          diff -u <(printf '%s\n' .github/workflows/qa-stove-next-bounded-paste-preview-runtime.yml app/build.gradle.kts app/src/androidTest/java/cn/levanll/stoveside/ui/RecipePasteBoundedPreviewUiTest.kt) <(git diff --name-only "$parent" HEAD | sort)
+          [[ "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/ui/RecipePasteBoundedPreviewUiTest.kt)" == "d3b43db2230d99a5dd5284a746fd0543fe7c4fb1" ]]
+          [[ "$(git hash-object app/build.gradle.kts)" == "910ca36abf92f32720ac922f5d4556ed4909d062" ]]
+          [[ "$(git rev-parse "$parent:app/build.gradle.kts")" == 0537eb0f255603a85a93bc72dde68766bb1b7298 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/MainActivity.kt)" == 5ba20e5492134f390a0875974485a17e1dd0736f ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/StoveApp.kt)" == f3ca8e748dc4fadc8e6d213276cb99b6c1d5c73a ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/dao/StoveDao.kt)" == cac623e8ef06c3d253fb62e83f21da4c2719f2b2 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/domain/RecipeParser.kt)" == 9142fd43d42221dd3fe67bba60a8e1982d8f3935 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/domain/RecipePasteSession.kt)" == 17f1cbd2f188d8053e930c71d6d6bdd6455384cc ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/i18n/I18n.kt)" == 8f50794a11a5a99cc9a5bd100124b7fb6b2e99dc ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt)" == ed31501ecfca7448fc5b3e17e11a59d29533a635 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt)" == 66075b5bc72e83674cc171e3ed9c78bbe6659493 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeEditorScreen.kt)" == 67c18316c2eb8439c3b922d1ab5aa7ac0be84cc9 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt)" == 0065fa068012a1ec7cfcbdd2cca52ec6449eb00e ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/RecipePasteSessionTest.kt)" == f9c86d78a8ab220ce2395e4a50706c0f00eb13d2 ]]
+          [[ "$(git status --porcelain)" == "" ]]
+          test ! -e keystore/keystore.properties
+          test ! -e keystore/release.jks
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          base = subprocess.check_output(["git","show","15892da3b579ce0fc4af188e855ff8832d29362b:app/build.gradle.kts"]).decode("utf-8")
+          assert base.count('        targetSdk = 34\n') == 1
+          assert base.count('    androidTestImplementation(composeBom)\n') == 1
+          assert 'applicationId = "cn.levanll.stoveside.next"' in base
+          expected = base.replace('        targetSdk = 34\n', '        targetSdk = 34\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n').replace(
+              '    androidTestImplementation(composeBom)\n',
+              '    androidTestImplementation(composeBom)\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n    androidTestImplementation("androidx.compose.ui:ui-test-junit4")\n'
+          )
+          assert base.count('    debugImplementation("androidx.compose.ui:ui-tooling")\n') == 1
+          expected = expected.replace('    debugImplementation("androidx.compose.ui:ui-tooling")\n', '    debugImplementation("androidx.compose.ui:ui-tooling")\n    debugImplementation("androidx.compose.ui:ui-test-manifest")\n')
+          assert expected == Path("app/build.gradle.kts").read_text()
+          print("NEXT_BOUNDED_PASTE_PREVIEW_MINIMAL_OVERLAY=verified")
+          PY
+      - name: Build Next debug app and instrumentation APKs
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -x "$sdk_root/build-tools/34.0.0/aapt"
+          test -x "$sdk_root/build-tools/34.0.0/apksigner"
+          test -x "$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          timeout 17m gradle --no-daemon --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify exact debug app and test APK identities before runtime
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          tools="$sdk_root/build-tools/34.0.0"
+          analyzer="$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          dir="$(mktemp -d "$RUNNER_TEMP/stove-joint-document-exports.XXXXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          app=app/build/outputs/apk/debug/app-debug.apk
+          test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          for role in app test; do
+            file="$app"
+            [[ "$role" != test ]] || file="$test_apk"
+            test -s "$file"
+            timeout 30s "$tools/aapt" dump badging "$file" > "$dir/$role.badging"
+            timeout 30s "$analyzer" manifest print "$file" > "$dir/$role.xml"
+            timeout 30s "$tools/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$file" > "$dir/$role.signer"
+            sha256sum "$file"
+          done
+          python3 - "$dir" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          A='{http://schemas.android.com/apk/res/android}'
+          pkg="cn.levanll.stoveside.next.debug"
+          def read(role, ext):
+              path=root/(role+"."+ext)
+              assert 0 < path.stat().st_size <= 1024*1024
+              return path.read_text(encoding="utf-8")
+          def manifest(role):
+              raw=read(role,"xml")
+              assert "<!DOCTYPE" not in raw.upper() and "<!ENTITY" not in raw.upper()
+              m=ET.fromstring(raw)
+              assert m.tag=="manifest"
+              return m
+          def signer(role):
+              lines=read(role,"signer").splitlines()
+              assert "Verifies" in lines
+              assert [x for x in lines if x.startswith("Number of signers:")]==["Number of signers: 1"]
+              digests=[x.split(": ",1)[1] for x in lines if re.match(r"Signer #[0-9]+ certificate SHA-256 digest:",x)]
+              assert len(digests)==1 and re.fullmatch(r"[0-9a-f]{64}",digests[0])
+              return digests[0]
+          for role, expected in [("app",pkg),("test",pkg+".test")]:
+              badging=read(role,"badging").splitlines()
+              packages=[x for x in badging if x.startswith("package:")]
+              assert len(packages)==1 and packages[0].startswith("package: name='"+expected+"' ")
+              assert [x for x in badging if x.startswith("sdkVersion:")]==["sdkVersion:'24'"]
+              assert [x for x in badging if x.startswith("targetSdkVersion:")]==["targetSdkVersion:'34'"]
+              manifest_xml=manifest(role)
+              assert manifest_xml.get("package")==expected
+              sdk=manifest_xml.findall("uses-sdk")
+              assert len(sdk)==1 and sdk[0].get(A+"minSdkVersion")=="24" and sdk[0].get(A+"targetSdkVersion")=="34"
+              if role=="app":
+                  assert "versionCode='8' versionName='1.0.7'" in packages[0]
+                  assert "application-debuggable" in badging
+                  assert "application-label:'灶暖 Next'" in badging
+                  assert "application-label-en:'StoveSide Next'" in badging
+                  apps=manifest_xml.findall("application")
+                  assert len(apps)==1
+                  a=apps[0]
+                  assert a.get(A+"name")=="cn.levanll.stoveside.StoveApp" and a.get(A+"debuggable")=="true"
+                  launch=[x for x in a.findall("activity") if x.get(A+"name")=="cn.levanll.stoveside.MainActivity"]
+                  assert len(launch)==1 and launch[0].get(A+"exported")=="true"
+                  providers=[x for x in a.findall("provider") if x.get(A+"name")=="androidx.core.content.FileProvider"]
+                  assert len(providers)==1 and providers[0].get(A+"authorities")==pkg+".fileprovider"
+                  assert providers[0].get(A+"exported")=="false"
+              else:
+                  ins=manifest_xml.findall("instrumentation")
+                  assert len(ins)==1 and ins[0].get(A+"name")=="androidx.test.runner.AndroidJUnitRunner" and ins[0].get(A+"targetPackage")==pkg
+              print("QA_DEBUG_APK="+expected)
+          cert=signer("app")
+          assert signer("test")==cert
+          print("QA_DEBUG_SIGNER_SHA256="+cert)
+          print("NEXT_BOUNDED_PASTE_PREVIEW_RUNTIME_BUILD_ACCEPTANCE=passed")
+          PY
+      - name: Install official Android emulator and API 34 SDK system image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          sdkmanager=""
+          for d in "$sdk_root/cmdline-tools/latest/bin" "$sdk_root/cmdline-tools/12.0/bin" "$sdk_root/tools/bin"; do
+            if [[ -x "$d/sdkmanager" && -x "$d/avdmanager" ]]; then sdkmanager="$d/sdkmanager"; break; fi
+          done
+          if [[ -z "$sdkmanager" ]]; then echo ANDROID_CMDLINE_TOOLS_MISSING; exit 1; fi
+          dirname -- "$sdkmanager" >> "$GITHUB_PATH"
+          timeout 8m "$sdkmanager" --sdk_root="$sdk_root" --install emulator platform-tools 'system-images;android-34;google_apis;x86_64' </dev/null
+      - name: Validate bounded paste preview and restore one fresh disposable Next-only API34 emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          adb="$sdk_root/platform-tools/adb"
+          emulator="$sdk_root/emulator/emulator"
+          [[ -c /dev/kvm && -x "$adb" && -x "$emulator" ]]
+          command -v setfacl >/dev/null
+          command -v getfacl >/dev/null
+          runner_user="$(id -un)"
+          [[ "$(id -u)" != 0 ]]
+          scratch="$(mktemp -d "$RUNNER_TEMP/stove-next-card.XXXXXXXX")"
+          acl="$scratch/kvm-acl"
+          getfacl --absolute-names /dev/kvm > "$acl"
+          proc=""
+          configuration_dirty=0
+          restore_attempted=0
+          baseline_accepted=0
+          effective_accepted=0
+          cleanup() {
+            local rc=$? restore_rc=0 acl_rc=0
+            trap - EXIT
+            set +e
+            if [[ "$configuration_dirty" == 1 && "$restore_attempted" == 0 ]]; then
+              restore_configuration || restore_rc=$?
+              if [[ "$restore_rc" != 0 ]]; then echo QA_RESTORE_FAILED; fi
+            fi
+            if [[ -n "$proc" ]]; then kill "$proc" 2>/dev/null || true; fi
+            sudo -n setfacl --restore="$acl" || acl_rc=$?
+            if [[ "$acl_rc" != 0 ]]; then echo QA_KVM_RESTORE_FAILED; fi
+            if [[ "$rc" == 0 && ( "$restore_rc" != 0 || "$acl_rc" != 0 ) ]]; then rc=1; fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          sudo -n setfacl -m "u:$runner_user:rw" /dev/kvm
+          [[ -r /dev/kvm && -w /dev/kvm ]]
+          timeout 30s "$emulator" -accel-check
+          echo EMULATOR_ACCEL_CHECK=passed
+          export ANDROID_USER_HOME="$scratch/user"
+          export ANDROID_AVD_HOME="$scratch/avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          name="github_next_card_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
+          serial=emulator-5582
+          [[ "$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" == "" ]]
+          timeout 90s avdmanager create avd --name "$name" --package 'system-images;android-34;google_apis;x86_64' <<< no
+          "$emulator" -avd "$name" -port 5582 -accel on -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$scratch/emulator.log" 2>&1 &
+          proc=$!
+          booted=0
+          deadline=$((SECONDS + 360))
+          while (( SECONDS < deadline )); do
+            if ! kill -0 "$proc" 2>/dev/null; then echo AVD_PROCESS_EXITED; exit 1; fi
+            ready="$(timeout 8s "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [[ "$ready" == 1 ]] && timeout 8s "$adb" -s "$serial" shell pm path android >/dev/null 2>&1; then
+              details="$(timeout 8s "$adb" -s "$serial" emu avd name | tr -d '\r')"
+              [[ "$(printf '%s\n' "$details" | sed -n '1p')" == "$name" ]]
+              booted=1
+              break
+            fi
+            sleep 3
+          done
+          [[ "$booted" == 1 ]]
+          [[ "$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" == "$serial"$'\t'device ]]
+          api="$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')"
+          fingerprint="$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.fingerprint | tr -d '\r')"
+          hardware="$(timeout 8s "$adb" -s "$serial" shell getprop ro.hardware | tr -d '\r')"
+          model="$(timeout 8s "$adb" -s "$serial" shell getprop ro.product.model | tr -d '\r')"
+          printf 'QA_ANDROID_API=%s\nQA_ANDROID_HARDWARE=%s\nQA_ANDROID_MODEL=%s\nQA_ANDROID_FINGERPRINT=%s\n' "$api" "$hardware" "$model" "$fingerprint"
+          [[ "$api" == 34 && "$hardware" == ranchu && "$model" == sdk_gphone64_x86_64 ]]
+          [[ "$fingerprint" == google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys ]]
+          echo ANDROID_API34_BOOT=passed
+
+          # No user app or data. Never replace any package. No legacy builds/install, only a synthetic unsaved draft, actual bounded preview and read-only configuration probes; no save/use, user data, provider or timer/service action.
+          [[ "$(timeout 12s "$adb" -s "$serial" shell am get-current-user | tr -d '\r')" == 0 ]]
+          for pkg in cn.levanll.stoveside cn.levanll.stoveside.debug cn.levanll.stoveside.next.debug cn.levanll.stoveside.next.debug.test cn.levanll.stoveside.next cn.levanll.stoveside.debug.test; do
+            existing="$(timeout 12s "$adb" -s "$serial" shell pm list packages -u --user 0 "$pkg" | tr -d '\r')"
+            if grep -Fxq "package:$pkg" <<< "$existing"; then echo PACKAGE_ALREADY_PRESENT; exit 1; fi
+          done
+          timeout 60s "$adb" -s "$serial" install --user 0 fixture/app/build/outputs/apk/debug/app-debug.apk
+          timeout 60s "$adb" -s "$serial" install fixture/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          timeout 20s "$adb" -s "$serial" shell input keyevent KEYCODE_WAKEUP
+          timeout 20s "$adb" -s "$serial" shell wm dismiss-keyguard
+          target="$(timeout 12s "$adb" -s "$serial" shell pm list instrumentation cn.levanll.stoveside.next.debug | tr -d '\r')"
+          [[ "$target" == "instrumentation:cn.levanll.stoveside.next.debug.test/androidx.test.runner.AndroidJUnitRunner (target=cn.levanll.stoveside.next.debug)" ]]
+
+          # No raw setting values or logcat are emitted. Read and verify only
+          # fixed fixture tag deltas and exact reviewed configuration fields.
+          function run_method() {
+            local test_class="$1" method="$2" label="$3" phase="$4"
+            local log="$scratch/$label.instrument" parse_rc=0
+            local -a args codes
+            args=(-e class "$test_class#$method" -e bounded_paste_disposable true -e bounded_paste_synthetic true)
+            if [[ "$phase" != UI ]]; then args+=(-e bounded_paste_config_phase "$phase"); fi
+            echo "NEXT_BOUNDED_PASTE_METHOD_START=$label:$method"
+            if timeout 4m "$adb" -s "$serial" shell am instrument --user 0 -w -r \
+              "${args[@]}" cn.levanll.stoveside.next.debug.test/androidx.test.runner.AndroidJUnitRunner \
+              2>&1 | head -c 1048577 > "$log"; then
+              codes=("${PIPESTATUS[@]}")
+            else
+              codes=("${PIPESTATUS[@]}")
+            fi
+            [[ "${#codes[@]}" == 2 ]] || return 1
+            printf 'NEXT_BOUNDED_PASTE_METHOD_EXIT=%s:%s:%s\n' "$label" "${codes[0]}" "${codes[1]}"
+            [[ "$(wc -c < "$log")" -le 1048576 ]] || { echo QA_INSTRUMENTATION_LOG_LIMIT; return 1; }
+            # Never emit raw instrumentation output, which may include editable text
+            # or arbitrary failure messages. Emit bounded fixed diagnostics only.
+            python3 - "$log" "$test_class" "$method" <<'PY' || parse_rc=$?
+          import re, sys
+          from pathlib import Path
+          file, cls, method = sys.argv[1:]
+          try:
+              lines = Path(file).read_text(encoding="utf-8").splitlines()
+          except (OSError, UnicodeError):
+              sys.exit("QA_INSTRUMENTATION_UNREADABLE")
+          raw_codes = [line.removeprefix("INSTRUMENTATION_STATUS_CODE: ") for line in lines
+                       if line.startswith("INSTRUMENTATION_STATUS_CODE: ")]
+          allowed_codes = {"1", "0", "2", "-1", "-2", "-3", "-4"}
+          sanitized = [code if code in allowed_codes else "OTHER" for code in raw_codes[:8]]
+          print("QA_INSTRUMENTATION_STATUS_CODES=" + (",".join(sanitized) if sanitized else "NONE") +
+                (",EXCESS" if len(raw_codes) > 8 else ""))
+          fixed_failure = "NONE"
+          for line in lines:
+              if line.startswith("INSTRUMENTATION_STATUS: stack="):
+                  name = line.removeprefix("INSTRUMENTATION_STATUS: stack=").split(":", 1)[0]
+                  fixed_failure = {"java.lang.AssertionError":"ASSERTION",
+                                   "java.lang.IllegalStateException":"ILLEGAL_STATE",
+                                   "androidx.compose.ui.test.ComposeTimeoutException":"COMPOSE_TIMEOUT",
+                                   "java.lang.SecurityException":"SECURITY"}.get(name, "OTHER")
+                  break
+          print("QA_INSTRUMENTATION_FAILURE_KIND=" + fixed_failure)
+          for line in lines:
+              frame = re.search(r"\(RecipePasteBoundedPreviewUiTest\.kt:([1-9][0-9]{0,4})\)", line)
+              if frame:
+                  print("QA_INSTRUMENTATION_FIXTURE_LINE=" + frame.group(1))
+                  break
+          statuses, results, bundle = [], [], {}
+          for line in lines:
+              if line.startswith(("INSTRUMENTATION_FAILED:", "INSTRUMENTATION_ABORTED:",
+                                  "INSTRUMENTATION_RESULT: shortMsg=", "INSTRUMENTATION_RESULT: longMsg=")):
+                  sys.exit("QA_INSTRUMENTATION_ABORTED")
+              if line.startswith("INSTRUMENTATION_STATUS: "):
+                  key, sep, value = line.removeprefix("INSTRUMENTATION_STATUS: ").partition("=")
+                  if not sep or key in bundle:
+                      sys.exit("QA_INSTRUMENTATION_MALFORMED_STATUS")
+                  bundle[key] = value
+              if line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+                  statuses.append((line.removeprefix("INSTRUMENTATION_STATUS_CODE: "), bundle.get("class"),
+                                   bundle.get("test"), bundle.get("numtests"), bundle.get("current")))
+                  bundle = {}
+              if line.startswith("INSTRUMENTATION_CODE: "):
+                  results.append(line.removeprefix("INSTRUMENTATION_CODE: "))
+          if bundle or statuses != [(code, cls, method, "1", "1") for code in ("1", "0")] or results != ["-1"] or lines.count("OK (1 test)") != 1:
+              sys.exit("QA_INSTRUMENTATION_EXPECTED_EXACT_ONE_PASS")
+          if any("skipped" in line.lower() or "ignored" in line.lower() or "FAILURES!!!" in line for line in lines):
+              sys.exit("QA_INSTRUMENTATION_SKIP_OR_FAIL")
+          PY
+            [[ "${codes[0]}" == 0 && "${codes[1]}" == 0 && "$parse_rc" == 0 ]] || return 1
+            echo "NEXT_BOUNDED_PASTE_METHOD_PASS=$label:$method"
+          }
+
+          function capture_tag() {
+            local tag="$1" dest="$2"
+            local -a codes
+            [[ "$tag" == NEXT_PASTE_CONFIG || "$tag" == NEXT_PASTE_PREVIEW ]] || return 1
+            if timeout 20s "$adb" -s "$serial" logcat -b main -d -v brief -s "$tag:I" '*:S' \
+              2>&1 | head -c 16385 > "$dest"; then
+              codes=("${PIPESTATUS[@]}")
+            else
+              codes=("${PIPESTATUS[@]}")
+            fi
+            [[ "${#codes[@]}" == 2 && "${codes[0]}" == 0 && "${codes[1]}" == 0 ]] || return 1
+            [[ "$(wc -c < "$dest")" -le 16384 ]] || return 1
+          }
+
+          function run_probe() {
+            local phase="$1" expected_raw="$2" history_ok=1 expected_history=""
+            local before="$scratch/$phase.before" after="$scratch/$phase.after"
+            [[ "$(timeout 12s "$adb" -s "$serial" shell am get-current-user | tr -d '\r')" == 0 ]] || return 1
+            case "$phase" in
+              BASELINE) [[ "$baseline_accepted" == 0 && "$effective_accepted" == 0 ]] || return 1 ;;
+              EFFECTIVE)
+                [[ "$baseline_accepted" == 1 && "$effective_accepted" == 0 ]] || return 1
+                expected_history="$scratch/BASELINE.accepted" ;;
+              FINAL)
+                [[ "$baseline_accepted" == 1 ]] || return 1
+                if [[ "$effective_accepted" == 1 ]]; then
+                  expected_history="$scratch/EFFECTIVE.accepted"
+                else
+                  expected_history="$scratch/BASELINE.accepted"
+                fi ;;
+              *) return 1 ;;
+            esac
+            capture_tag NEXT_PASTE_CONFIG "$before" || return 1
+            # A new phase must begin with the EXACT previously accepted history.
+            # If EFFECTIVE failed, FINAL may still be measured once, but any
+            # unaccepted or changed prior lines make restoration evidence invalid.
+            if ! python3 - "$before" "$expected_history" "$phase" <<'PY'
+          import sys
+          from pathlib import Path
+          before, expected, phase = sys.argv[1:]
+          def read(path):
+              try:
+                  lines = Path(path).read_text(encoding="utf-8").splitlines()
+              except (OSError, UnicodeError):
+                  sys.exit("QA_CONFIG_HISTORY_UNREADABLE")
+              if lines and lines[0] == "--------- beginning of main":
+                  lines = lines[1:]
+              return lines
+          current = read(before)
+          prior = [] if not expected else read(expected)
+          if expected and not prior:
+              sys.exit("QA_CONFIG_HISTORY_EXPECTED_EMPTY")
+          if current != prior:
+              if len(current) >= len(prior) and current[:len(prior)] == prior:
+                  sys.exit("QA_CONFIG_HISTORY_UNACCEPTED_LINES")
+              sys.exit("QA_CONFIG_HISTORY_PREFIX_MISMATCH")
+          print("QA_CONFIG_HISTORY_EXACT=" + phase)
+          PY
+            then
+              if [[ "$phase" != FINAL ]]; then return 1; fi
+              history_ok=0
+              echo QA_FINAL_PROBE_DIAGNOSTIC_ONLY_UNACCEPTED_HISTORY
+            fi
+            run_method cn.levanll.stoveside.ui.RecipePasteConfigurationProbeTest readActualConfiguration "$phase" "$phase" || return 1
+            capture_tag NEXT_PASTE_CONFIG "$after" || return 1
+            [[ "$history_ok" == 1 ]] || return 1
+            python3 - "$before" "$after" "$phase" "$expected_raw" "$scratch/baseline.json" <<'PY' || return 1
+          import json, re, sys
+          from pathlib import Path
+          before, after, phase, raw, baseline = sys.argv[1:]
+          def read(path):
+              try:
+                  lines = Path(path).read_text(encoding="utf-8").splitlines()
+              except (OSError, UnicodeError):
+                  sys.exit("Unreadable config probe evidence")
+              if lines and lines[0] == "--------- beginning of main":
+                  lines = lines[1:]
+              return lines
+          previous, current = read(before), read(after)
+          if current[:len(previous)] != previous:
+              sys.exit("Configuration tag history changed")
+          delta = current[len(previous):]
+          fields = ["WIDTH_DP", "DENSITY_DPI", "ORIENTATION", "FONT_SCALE",
+                    "RAW_FONT_CLASS", "FONT_SCALE_BITS"]
+          if len(delta) != len(fields):
+              sys.exit("Unexpected config probe marker count")
+          values = {}
+          pids = set()
+          for field, line in zip(fields, delta):
+              match = re.fullmatch(r"I/NEXT_PASTE_CONFIG\(\s*([1-9][0-9]*)\): (BASELINE|EFFECTIVE|FINAL) ([A-Z_]+)=([A-Z0-9_.]+)", line)
+              if not match or match.group(2) != phase or match.group(3) != field:
+                  sys.exit("Unexpected configuration marker format/order")
+              pids.add(match.group(1))
+              values[field] = match.group(4)
+          if len(pids) != 1:
+              sys.exit("Config markers not from one process")
+          mapping = {"null":("ABSENT","1.0","1065353216"),
+                     "1":("ONE_INTEGER","1.0","1065353216"),
+                     "1.0":("ONE_DECIMAL","1.0","1065353216"),
+                     "2":("TWO_INTEGER","2.0","1073741824"),
+                     "2.0":("TWO_DECIMAL","2.0","1073741824")}
+          if raw not in mapping or (values["RAW_FONT_CLASS"], values["FONT_SCALE"], values["FONT_SCALE_BITS"]) != mapping[raw]:
+              sys.exit("Raw setting and actual configuration disagree or unsupported")
+          if not re.fullmatch(r"[1-9][0-9]{0,3}", values["WIDTH_DP"]) or not 1 <= int(values["WIDTH_DP"]) <= 2000:
+              sys.exit("Invalid actual width")
+          if not re.fullmatch(r"[1-9][0-9]{0,3}", values["DENSITY_DPI"]) or not 1 <= int(values["DENSITY_DPI"]) <= 1000:
+              sys.exit("Invalid actual density")
+          if values["ORIENTATION"] != "PORTRAIT":
+              sys.exit("Actual configuration is not portrait")
+          if phase == "BASELINE":
+              target = Path(baseline)
+              if target.exists():
+                  sys.exit("Duplicate baseline evidence")
+              target.write_text(json.dumps(values), encoding="utf-8")
+          elif phase == "EFFECTIVE":
+              if values != {"WIDTH_DP":"320","DENSITY_DPI":"320","ORIENTATION":"PORTRAIT","FONT_SCALE":"2.0",
+                            "RAW_FONT_CLASS":"TWO_DECIMAL","FONT_SCALE_BITS":"1073741824"}:
+                  sys.exit("Actual compact configuration mismatch")
+          elif phase == "FINAL":
+              if json.loads(Path(baseline).read_text(encoding="utf-8")) != values:
+                  sys.exit("Actual restored configuration differs from baseline")
+          else:
+              sys.exit("Unknown config phase")
+          for field in fields:
+              print("NEXT_PASTE_CONFIG_OBSERVED=" + phase + ":" + field + ":" + values[field])
+          print("NEXT_PASTE_CONFIG_ACCEPTANCE=" + phase)
+          PY
+            if [[ "$phase" == BASELINE || "$phase" == EFFECTIVE ]]; then
+              # A history is eligible only after the method and parser both passed.
+              [[ ! -e "$scratch/$phase.accepted" ]] || return 1
+              cp -- "$after" "$scratch/$phase.accepted" || return 1
+              if [[ "$phase" == BASELINE ]]; then baseline_accepted=1; else effective_accepted=1; fi
+            fi
+          }
+
+          function verify_own_emulator() {
+            local live_devices live_avd current_user
+            [[ -n "$proc" ]] && kill -0 "$proc" 2>/dev/null || return 1
+            live_devices="$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" || return 1
+            [[ "$live_devices" == "$serial"$'\t'device ]] || return 1
+            live_avd="$(timeout 8s "$adb" -s "$serial" emu avd name | tr -d '\r')" || return 1
+            [[ "$live_avd" == "$name" || "$live_avd" == "$name"$'\nOK' ]] || return 1
+            current_user="$(timeout 12s "$adb" -s "$serial" shell am get-current-user | tr -d '\r')" || return 1
+            [[ "$current_user" == 0 ]] || return 1
+            [[ "$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" == 34 ]] || return 1
+            [[ "$(timeout 8s "$adb" -s "$serial" shell getprop ro.hardware | tr -d '\r')" == ranchu ]] || return 1
+            [[ "$(timeout 8s "$adb" -s "$serial" shell getprop ro.product.model | tr -d '\r')" == sdk_gphone64_x86_64 ]] || return 1
+            [[ "$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.fingerprint | tr -d '\r')" == google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys ]] || return 1
+          }
+
+          # Capture original physical WM and exact canonical raw setting before mutation.
+          original_size="$(timeout 12s "$adb" -s "$serial" shell wm size | tr -d '\r')"
+          original_density="$(timeout 12s "$adb" -s "$serial" shell wm density | tr -d '\r')"
+          original_font="$(timeout 12s "$adb" -s "$serial" shell settings --user 0 get system font_scale | tr -d '\r')"
+          [[ "$original_size" =~ ^Physical\ size:\ [1-9][0-9]*x[1-9][0-9]*$ ]]
+          [[ "$original_density" =~ ^Physical\ density:\ [1-9][0-9]*$ ]]
+          case "$original_font" in null|1|1.0|2|2.0) ;; *) echo QA_UNSUPPORTED_RAW_FONT; exit 1 ;; esac
+
+          function restore_configuration() {
+            local restore_rc=0 current_size="" current_density="" current_font="" final_size="" final_density="" final_font=""
+            restore_attempted=1
+            # Independently attempt each restore on the same disposable user0.
+            if ! verify_own_emulator; then
+              echo QA_RESTORE_EMULATOR_MISMATCH
+              return 1
+            fi
+            timeout 15s "$adb" -s "$serial" shell wm size reset >/dev/null 2>&1 || restore_rc=1
+            timeout 15s "$adb" -s "$serial" shell wm density reset >/dev/null 2>&1 || restore_rc=1
+            if [[ "$original_font" == null ]]; then
+              # Baseline actual probe verified true absence, never literal "null".
+              timeout 15s "$adb" -s "$serial" shell settings --user 0 delete system font_scale >/dev/null 2>&1 || restore_rc=1
+            else
+              timeout 15s "$adb" -s "$serial" shell settings --user 0 put system font_scale "$original_font" >/dev/null 2>&1 || restore_rc=1
+            fi
+            current_size="$(timeout 12s "$adb" -s "$serial" shell wm size | tr -d '\r')" || restore_rc=1
+            current_density="$(timeout 12s "$adb" -s "$serial" shell wm density | tr -d '\r')" || restore_rc=1
+            current_font="$(timeout 12s "$adb" -s "$serial" shell settings --user 0 get system font_scale | tr -d '\r')" || restore_rc=1
+            if [[ "$current_size" != "$original_size" || "$current_density" != "$original_density" || "$current_font" != "$original_font" ]]; then
+              restore_rc=1
+            fi
+            if [[ "$restore_rc" == 0 ]]; then echo NEXT_PASTE_RAW_RESTORE=passed; else echo NEXT_PASTE_RAW_RESTORE=failed; fi
+            # Run final actual probe once even if raw restoration failed, to
+            # distinguish raw readback from actual resource restoration.
+            if run_probe FINAL "$original_font"; then
+              echo NEXT_PASTE_ACTUAL_RESTORE=passed
+            else
+              echo NEXT_PASTE_ACTUAL_RESTORE=failed
+              restore_rc=1
+            fi
+            final_size="$(timeout 12s "$adb" -s "$serial" shell wm size | tr -d '\r')" || restore_rc=1
+            final_density="$(timeout 12s "$adb" -s "$serial" shell wm density | tr -d '\r')" || restore_rc=1
+            final_font="$(timeout 12s "$adb" -s "$serial" shell settings --user 0 get system font_scale | tr -d '\r')" || restore_rc=1
+            if [[ "$final_size" != "$original_size" || "$final_density" != "$original_density" || "$final_font" != "$original_font" ]]; then
+              restore_rc=1
+              echo NEXT_PASTE_RAW_FINAL_RECHECK=failed
+            else
+              echo NEXT_PASTE_RAW_FINAL_RECHECK=passed
+            fi
+            if [[ "$restore_rc" == 0 ]]; then
+              echo NEXT_PASTE_CONFIGURATION_RESTORE_ACCEPTANCE=passed
+              configuration_dirty=0
+            fi
+            return "$restore_rc"
+          }
+
+          run_probe BASELINE "$original_font"
+          [[ "$(timeout 12s "$adb" -s "$serial" shell am get-current-user | tr -d '\r')" == 0 ]]
+          [[ "$(timeout 12s "$adb" -s "$serial" shell wm size | tr -d '\r')" == "$original_size" ]]
+          [[ "$(timeout 12s "$adb" -s "$serial" shell wm density | tr -d '\r')" == "$original_density" ]]
+          [[ "$(timeout 12s "$adb" -s "$serial" shell settings --user 0 get system font_scale | tr -d '\r')" == "$original_font" ]]
+          verify_own_emulator || { echo QA_MUTATION_EMULATOR_MISMATCH; exit 1; }
+          # Mark dirty before any change so EXIT cleanup always attempts restoration.
+          configuration_dirty=1
+          timeout 15s "$adb" -s "$serial" shell wm size 640x1280 >/dev/null 2>&1
+          timeout 15s "$adb" -s "$serial" shell wm density 320 >/dev/null 2>&1
+          timeout 15s "$adb" -s "$serial" shell settings --user 0 put system font_scale 2.0 >/dev/null 2>&1
+          [[ "$(timeout 12s "$adb" -s "$serial" shell wm size | tr -d '\r')" == "$original_size"$'\nOverride size: 640x1280' ]]
+          [[ "$(timeout 12s "$adb" -s "$serial" shell wm density | tr -d '\r')" == "$original_density"$'\nOverride density: 320' ]]
+          [[ "$(timeout 12s "$adb" -s "$serial" shell settings --user 0 get system font_scale | tr -d '\r')" == 2.0 ]]
+          echo NEXT_PASTE_RAW_EFFECTIVE=passed
+          run_probe EFFECTIVE 2.0
+          [[ "$(timeout 12s "$adb" -s "$serial" shell wm size | tr -d '\r')" == "$original_size"$'\nOverride size: 640x1280' ]]
+          [[ "$(timeout 12s "$adb" -s "$serial" shell wm density | tr -d '\r')" == "$original_density"$'\nOverride density: 320' ]]
+          [[ "$(timeout 12s "$adb" -s "$serial" shell settings --user 0 get system font_scale | tr -d '\r')" == 2.0 ]]
+          [[ "$(timeout 12s "$adb" -s "$serial" shell am get-current-user | tr -d '\r')" == 0 ]]
+          capture_tag NEXT_PASTE_PREVIEW "$scratch/ui.before"
+          run_method cn.levanll.stoveside.ui.RecipePasteBoundedPreviewUiTest boundedPreviewBilingualCompactCorrectionCancelKeepsDraft UI UI
+          capture_tag NEXT_PASTE_PREVIEW "$scratch/ui.after"
+          python3 - "$scratch/ui.before" "$scratch/ui.after" <<'PY'
+          import re, sys
+          from pathlib import Path
+          def read(path):
+              try:
+                  lines = Path(path).read_text(encoding="utf-8").splitlines()
+              except (OSError, UnicodeError):
+                  sys.exit("Unreadable bounded preview stage evidence")
+              if lines and lines[0] == "--------- beginning of main":
+                  lines = lines[1:]
+              return lines
+          before, after = map(read, sys.argv[1:])
+          if before:
+              sys.exit("Previous UI stage evidence present")
+          expected = ["COMPACT_CONFIG","FRESH_DRAFT","INITIAL_PREVIEW","UTF16_EXACT",
+                      "UTF16_PLUS1_EN","UTF16_PLUS1_ZH","LINES_EXACT","LINES_PLUS1_ZH",
+                      "LINES_PLUS1_EN","CORRECTED_SOURCE_NO_STALE_USE","REPREVIEW_VISIBLE",
+                      "CANCEL_DRAFT_UNCHANGED","LANG_RESTORED","DB_EMPTY"]
+          pids = set()
+          stages = []
+          for line in after:
+              match = re.fullmatch(r"I/NEXT_PASTE_PREVIEW\(\s*([1-9][0-9]*)\): ([A-Z0-9_]+)", line)
+              if not match:
+                  sys.exit("Unexpected bounded preview stage format")
+              pids.add(match.group(1))
+              stages.append(match.group(2))
+          if len(pids) != 1 or stages != expected:
+              sys.exit("Missing, duplicate or out-of-order UI stage evidence")
+          for stage in stages:
+              print("NEXT_PASTE_PREVIEW_STAGE=" + stage)
+          print("NEXT_PASTE_PREVIEW_STAGE_ACCEPTANCE=passed")
+          PY
+          restore_configuration
+          echo "NEXT_BOUNDED_PASTE_PREVIEW_RUNTIME_ACCEPTANCE=passed (one UI method, three config probes)"
