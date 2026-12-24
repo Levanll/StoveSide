@@ -1,6 +1,8 @@
 package cn.levanll.stoveside.ui.screen
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -68,7 +70,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import cn.levanll.stoveside.data.entity.Recipe
-import cn.levanll.stoveside.domain.RecipeParser
 import cn.levanll.stoveside.domain.RecipePasteSession
 import cn.levanll.stoveside.data.entity.Step
 import cn.levanll.stoveside.i18n.I18n
@@ -292,6 +293,7 @@ fun RecipeEditorScreen(
 
         pasteSession?.let { opening ->
             val displayedPreview = opening.preview
+            val displayedDishName = name
             ModalBottomSheet(
                 onDismissRequest = {
                     if (pasteSession?.isSameOpening(opening) == true) pasteSession = null
@@ -306,7 +308,8 @@ fun RecipeEditorScreen(
                             pasteSession = it.edit(text)
                         }
                     },
-                    preview = displayedPreview?.recipe,
+                    previewSnapshot = displayedPreview,
+                    displayedDishName = displayedDishName,
                     replacesDraftSteps = draft.isNotEmpty(),
                     onPreview = {
                         pasteSession?.takeIf {
@@ -336,13 +339,16 @@ fun RecipeEditorScreen(
 private fun PasteSheet(
     paste: String,
     onPasteChange: (String) -> Unit,
-    preview: RecipeParser.ParsedRecipe?,
+    previewSnapshot: RecipePasteSession.Snapshot?,
+    displayedDishName: String,
     replacesDraftSteps: Boolean,
     onPreview: () -> Unit,
     onUse: () -> Unit,
 ) {
-    // One scroll container lets the user reach the preview even when the
-    // input or a compact sheet leaves no room for a nested list.
+    val preview = previewSnapshot?.recipe
+    val titleDisposition = pasteTitleDisposition(displayedDishName, previewSnapshot, I18n::t)
+    // One outer scroll container keeps the input, title disposition, actions
+    // and step preview reachable. Only a long name has its own bounded scroll.
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
@@ -362,6 +368,13 @@ private fun PasteSheet(
                 modifier = Modifier.padding(top = 8.dp).fillMaxWidth()
                     .heightIn(min = 160.dp, max = 260.dp),
             )
+        }
+        if (previewSnapshot != null && titleDisposition != null) {
+            item {
+                key(previewSnapshot) {
+                    PastePreviewTitle(titleDisposition)
+                }
+            }
         }
         item {
             Row(
@@ -399,6 +412,39 @@ private fun PasteSheet(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PastePreviewTitle(disposition: PasteTitleDisposition) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(disposition.liveRule, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall)
+        Text(disposition.currentObservation, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall)
+        Text(
+            I18n.t("预览名称", "Preview name"),
+            modifier = Modifier.fillMaxWidth().semantics { heading() },
+            style = MaterialTheme.typography.titleSmall,
+        )
+        if (disposition.longName) {
+            Text(
+                I18n.t("滚动可阅读完整的预览名称", "Scroll to read the full preview name"),
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.labelSmall,
+            )
+            // The caller keys this subtree by the exact preview snapshot, so a
+            // new parse starts at the beginning. No programmatic scroll/focus.
+            val nameScroll = remember { ScrollState(0) }
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp).verticalScroll(nameScroll),
+            ) {
+                Text(disposition.candidate, modifier = Modifier.fillMaxWidth())
+            }
+        } else {
+            Text(disposition.candidate, modifier = Modifier.fillMaxWidth())
         }
     }
 }
