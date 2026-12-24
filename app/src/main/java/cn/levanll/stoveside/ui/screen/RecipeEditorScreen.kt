@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -46,7 +47,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -87,12 +88,16 @@ fun RecipeEditorScreen(
     onClose: () -> Unit,
     onSaved: (Recipe) -> Unit,
 ) {
-    val draft by vm.draft.collectAsState()
-    val canSaveDraft = hasMeaningfulRecipeStep(draft)
+    val observedDraft by vm.draft.collectAsState()
     var name by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var pasteSession by remember { mutableStateOf<RecipePasteSession?>(null) }
     var appliedPasteGeneration by remember { mutableStateOf(0L) }
+    // Compose collection can lag behind a synchronous paste replacement.
+    // Pair the generation with the authoritative list, not an older emission.
+    val renderedGeneration = appliedPasteGeneration
+    val draft = remember(observedDraft, renderedGeneration) { vm.draft.value }
+    val canSaveDraft = hasMeaningfulRecipeStep(draft)
     var confirmingDiscard by remember { mutableStateOf(false) }
     val saveScope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
@@ -112,7 +117,9 @@ fun RecipeEditorScreen(
         if (pendingManualStepIndex == stepIndex) pendingManualStepIndex = null
     }
 
-    fun canEditNow() = !saving && acceptingSaveResult
+    fun canEditNow() = !saving && acceptingSaveResult && saveScope.isActive
+    fun canMutateStep(generation: Long) = canEditNow() && pasteSession == null &&
+        !confirmingDiscard && generation == appliedPasteGeneration
 
     fun closeEditor() {
         acceptingSaveResult = false
@@ -258,25 +265,55 @@ fun RecipeEditorScreen(
                 }
             }
 
-            itemsIndexed(draft) { index, step ->
-                val generation = appliedPasteGeneration
-                key(generation) {
-                    StepEditorCard(
-                        step = step,
-                        displayOrdinal = index + 1,
-                        enabled = !saving,
-                        canEditNow = ::canEditNow,
-                        onChange = { transform ->
-                            if (canEditNow() && generation == appliedPasteGeneration) vm.updateDraftStep(index, transform)
-                        },
-                        onDelete = {
-                            if (canEditNow() && generation == appliedPasteGeneration) {
-                                pendingManualStepIndex = null
-                                vm.removeDraftStep(index)
-                            }
-                        },
-                    )
+            // The lazy provider may outlive this composition. Both the key
+            // and callbacks must capture its immutable rendered generation.
+            itemsIndexed(draft, key = { _, step -> recipeDraftStepKey(renderedGeneration, step.orderNo) }) { index, step ->
+                val generation = renderedGeneration
+                val token = step.orderNo
+                val previous = draft.getOrNull(index - 1)?.orderNo
+                val next = draft.getOrNull(index + 1)?.orderNo
+                fun move(direction: Int, adjacent: Int?) {
+                    if (!canMutateStep(generation) || adjacent == null) return
+                    val moved = moveRecipeDraftStep(
+                        vm.draft.value, appliedPasteGeneration, generation, token, direction, adjacent,
+                    ) ?: return
+                    pendingManualStepIndex = null
+                    vm.replaceDraft(moved)
                 }
+                StepEditorCard(
+                    step = step,
+                    displayOrdinal = index + 1,
+                    enabled = !saving,
+                    canEditNow = { canMutateStep(generation) },
+                    canMoveUp = previous != null,
+                    canMoveDown = next != null,
+                    onMoveUp = { move(-1, previous) },
+                    onMoveDown = { move(1, next) },
+                    onChange = { transform ->
+                        if (!canMutateStep(generation)) false
+                        else {
+                            val updated = updateRecipeDraftStep(
+                                vm.draft.value, appliedPasteGeneration, generation, token, transform,
+                            )
+                            if (updated == null) false
+                            else {
+                                vm.replaceDraft(updated)
+                                true
+                            }
+                        }
+                    },
+                    onDelete = {
+                        if (canMutateStep(generation)) {
+                            val remaining = removeRecipeDraftStep(
+                                vm.draft.value, appliedPasteGeneration, generation, token,
+                            )
+                            if (remaining != null) {
+                                pendingManualStepIndex = null
+                                vm.replaceDraft(remaining)
+                            }
+                        }
+                    },
+                )
             }
 
             if (draft.isEmpty()) {
@@ -423,7 +460,11 @@ private fun StepEditorCard(
     displayOrdinal: Int,
     enabled: Boolean,
     canEditNow: () -> Boolean,
-    onChange: ((Step) -> Step) -> Unit,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onChange: ((Step) -> Step) -> Boolean,
     onDelete: () -> Unit,
 ) {
     var title by remember(step.id, step.orderNo) { mutableStateOf(step.title) }
@@ -451,13 +492,30 @@ private fun StepEditorCard(
                     )
                 }
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = onMoveUp,
+                    enabled = enabled && canMoveUp,
+                    modifier = Modifier.weight(1f).widthIn(min = 48.dp).heightIn(min = 48.dp).semantics {
+                        contentDescription = I18n.t("上移第${displayOrdinal}步", "Move step $displayOrdinal up")
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) { Text(I18n.t("上移", "Move up")) }
+                TextButton(
+                    onClick = onMoveDown,
+                    enabled = enabled && canMoveDown,
+                    modifier = Modifier.weight(1f).widthIn(min = 48.dp).heightIn(min = 48.dp).semantics {
+                        contentDescription = I18n.t("下移第${displayOrdinal}步", "Move step $displayOrdinal down")
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) { Text(I18n.t("下移", "Move down")) }
+            }
             OutlinedTextField(
                 enabled = enabled,
                 value = title,
                 onValueChange = { value ->
                     if (!canEditNow()) return@OutlinedTextField
-                    title = value
-                    onChange { it.copy(title = value) }
+                    if (onChange { it.copy(title = value) }) title = value
                 },
                 label = { Text(I18n.t("这一步做什么", "What to do")) },
                 singleLine = true,
@@ -477,9 +535,10 @@ private fun StepEditorCard(
                             minutesOutOfRange = true
                             return@OutlinedTextField
                         }
-                        minutesOutOfRange = false
-                        minutes = value
-                        onChange { it.copy(durationSec = durationSec) }
+                        if (onChange { it.copy(durationSec = durationSec) }) {
+                            minutesOutOfRange = false
+                            minutes = value
+                        }
                     },
                     label = { Text(I18n.t("分钟（留空=不计时）", "Minutes (blank = none)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -506,8 +565,7 @@ private fun StepEditorCard(
                     value = note,
                     onValueChange = { value ->
                         if (!canEditNow()) return@OutlinedTextField
-                        note = value
-                        onChange { it.copy(note = value) }
+                        if (onChange { it.copy(note = value) }) note = value
                     },
                     label = { Text(I18n.t("备注", "Note")) },
                     singleLine = true,
