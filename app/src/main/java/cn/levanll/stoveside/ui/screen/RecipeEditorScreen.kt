@@ -86,11 +86,14 @@ fun RecipeEditorScreen(
     vm: StoveViewModel,
     onClose: () -> Unit,
     onSaved: (Recipe) -> Unit,
+    initialName: String = "",
+    initialNote: String = "",
+    isCopyDraft: Boolean = false,
 ) {
     val draft by vm.draft.collectAsState()
     val canSaveDraft = hasMeaningfulRecipeStep(draft)
-    var name by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(initialName) }
+    var note by remember { mutableStateOf(initialNote) }
     var pasteSession by remember { mutableStateOf<RecipePasteSession?>(null) }
     var appliedPasteGeneration by remember { mutableStateOf(0L) }
     var confirmingDiscard by remember { mutableStateOf(false) }
@@ -155,7 +158,7 @@ fun RecipeEditorScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text(I18n.t("新建食谱", "New recipe")) },
+                    title = { Text(if (isCopyDraft) I18n.t("新建副本草稿", "New copy draft") else I18n.t("新建食谱", "New recipe")) },
                     navigationIcon = {
                         IconButton(onClick = ::requestClose, enabled = !saving) {
                             Icon(Icons.Outlined.ArrowBack, I18n.t("返回", "Back"))

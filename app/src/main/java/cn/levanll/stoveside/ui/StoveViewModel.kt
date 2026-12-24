@@ -3,6 +3,7 @@ package cn.levanll.stoveside.ui
 import android.app.Application
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteException
+import cn.levanll.stoveside.data.RecipeCopyRequest
 import cn.levanll.stoveside.data.dao.CompleteStepTransactionAbort
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -303,6 +304,8 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- 实例 ----------
 
     internal suspend fun readRecipeSteps(recipeId: Long): List<Step> = repo.stepsOf(recipeId)
+
+    internal suspend fun readRecipeCopyDraft(request: RecipeCopyRequest) = repo.readRecipeCopyDraft(request)
 
     internal fun startCook(recipe: Recipe, onResult: (CatalogActionResult) -> Unit) {
         runCatalogAction(onResult) {
