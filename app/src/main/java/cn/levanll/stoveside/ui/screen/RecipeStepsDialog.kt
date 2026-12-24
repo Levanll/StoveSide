@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -174,24 +175,24 @@ internal fun RecipeStepsDialog(
         title = { Text(I18n.t("食谱步骤", "Recipe steps")) },
         text = {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                modifier = Modifier.testTag("next-copy-reader-list").fillMaxWidth().heightIn(max = 360.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {
                     Text(
                         recipe.name.ifBlank { I18n.t("未命名食谱", "Untitled recipe") },
                         style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.semantics { heading() },
+                        modifier = Modifier.testTag("next-copy-reader-name").semantics { heading() },
                     )
                 }
-                if (recipe.note.isNotBlank()) item { Text(recipe.note) }
+                if (recipe.note.isNotBlank()) item { Text(recipe.note, modifier = Modifier.testTag("next-copy-reader-note")) }
                 (read as? RecipeStepsRead.Loaded)?.let { displayed ->
                     item {
                         Column {
                             TextButton(
                                 enabled = acceptingCopy && sourceAvailable && activeAttempt == null,
                                 onClick = { copyDisplayed(recipe, displayed) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                modifier = Modifier.testTag("next-copy-reader-copy").fillMaxWidth().heightIn(min = 48.dp),
                             ) { Text(I18n.t("复制为新草稿", "Copy into new draft")) }
                             if (activeAttempt != null) {
                                 Text(
@@ -203,7 +204,7 @@ internal fun RecipeStepsDialog(
                                 Text(
                                     recipeCopyProblemText(problem),
                                     color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                    modifier = Modifier.testTag("next-copy-reader-problem").semantics { liveRegion = LiveRegionMode.Polite },
                                 )
                             }
                         }
@@ -238,6 +239,6 @@ internal fun RecipeStepsDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = ::close) { Text(I18n.t("关闭", "Close")) } },
+        confirmButton = { TextButton(onClick = ::close, modifier = Modifier.testTag("next-copy-reader-close")) { Text(I18n.t("关闭", "Close")) } },
     )
 }

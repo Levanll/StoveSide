@@ -49,6 +49,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -284,14 +285,14 @@ fun RecipesScreen(
                         vm.clearDraft()
                     }
                 },
-                modifier = Modifier.onSizeChanged { newRecipeButtonHeightPx = it.height },
+                modifier = Modifier.testTag("next-copy-new").onSizeChanged { newRecipeButtonHeightPx = it.height },
                 icon = { Icon(Icons.Outlined.Add, null) },
                 text = { Text(I18n.t("新建食谱", "New recipe")) },
             )
         },
     ) { pad ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(pad).imePadding(),
+            modifier = Modifier.testTag("next-copy-catalog").fillMaxSize().padding(pad).imePadding(),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + fabClearance),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -370,7 +371,7 @@ fun RecipesScreen(
                                 recipeDisplayTitle(r.name, position, I18n::t),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.semantics { heading() },
+                                modifier = Modifier.testTag("next-copy-card-title-${r.id}").semantics { heading() },
                             )
                             TextButton(
                                 onClick = {
@@ -378,7 +379,7 @@ fun RecipesScreen(
                                         readerOpening = RecipeReaderOpening(r.id)
                                     }
                                 },
-                                modifier = Modifier.semantics { contentDescription = viewStepsLabel },
+                                modifier = Modifier.testTag("next-copy-view-${r.id}").semantics { contentDescription = viewStepsLabel },
                             ) { Text(I18n.t("查看步骤", "View steps")) }
                             if (r.note.isNotBlank()) {
                                 Text(

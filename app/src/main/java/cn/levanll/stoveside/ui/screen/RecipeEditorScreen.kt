@@ -53,6 +53,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -144,7 +145,7 @@ fun RecipeEditorScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(modifier = Modifier.testTag("next-copy-editor-discard"), onClick = {
                     confirmingDiscard = false
                     closeEditor()
                 }) {
@@ -158,9 +159,9 @@ fun RecipeEditorScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text(if (isCopyDraft) I18n.t("新建副本草稿", "New copy draft") else I18n.t("新建食谱", "New recipe")) },
+                    title = { Text(if (isCopyDraft) I18n.t("新建副本草稿", "New copy draft") else I18n.t("新建食谱", "New recipe"), modifier = Modifier.testTag("next-copy-editor-title")) },
                     navigationIcon = {
-                        IconButton(onClick = ::requestClose, enabled = !saving) {
+                        IconButton(onClick = ::requestClose, enabled = !saving, modifier = Modifier.testTag("next-copy-editor-back")) {
                             Icon(Icons.Outlined.ArrowBack, I18n.t("返回", "Back"))
                         }
                     },
@@ -186,6 +187,7 @@ fun RecipeEditorScreen(
                                 }
                             },
                             enabled = canSaveDraft && !saving,
+                            modifier = Modifier.testTag("next-copy-editor-save"),
                         ) {
                             Text(if (saving) I18n.t("正在保存", "Saving") else I18n.t("保存", "Save"))
                         }
@@ -213,7 +215,7 @@ fun RecipeEditorScreen(
         },
     ) { pad ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(pad).imePadding(),
+            Modifier.testTag("next-copy-editor-list").fillMaxSize().padding(pad).imePadding(),
             state = stepListState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -225,7 +227,7 @@ fun RecipeEditorScreen(
                     enabled = !saving,
                     label = { Text(I18n.t("菜名", "Dish name")) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                    modifier = Modifier.testTag("next-copy-editor-name").fillMaxWidth().scrollIntoViewOnFocus(),
                 )
             }
             item {
@@ -234,7 +236,7 @@ fun RecipeEditorScreen(
                     onValueChange = { if (canEditNow()) note = it },
                     enabled = !saving,
                     label = { Text(I18n.t("整体备注（可选）", "Notes (optional)")) },
-                    modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                    modifier = Modifier.testTag("next-copy-editor-note").fillMaxWidth().scrollIntoViewOnFocus(),
                 )
             }
             item {
@@ -464,7 +466,7 @@ private fun StepEditorCard(
                 },
                 label = { Text(I18n.t("这一步做什么", "What to do")) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                modifier = Modifier.testTag("next-copy-step-title-$displayOrdinal").fillMaxWidth().scrollIntoViewOnFocus(),
             )
             Spacer(Modifier.height(6.dp))
             StepDetailFields {
@@ -498,11 +500,12 @@ private fun StepEditorCard(
                                     "当前时长：${step.durationSec} 秒。修改分钟会替换此时长。",
                                     "Current duration: ${step.durationSec} seconds. Changing minutes replaces it.",
                                 ),
+                                modifier = Modifier.testTag("next-copy-step-duration-$displayOrdinal"),
                             )
                         }
                     } else null,
                     singleLine = true,
-                    modifier = Modifier.scrollIntoViewOnFocus(),
+                    modifier = Modifier.testTag("next-copy-step-minutes-$displayOrdinal").scrollIntoViewOnFocus(),
                 )
                 OutlinedTextField(
                     enabled = enabled,
@@ -514,7 +517,7 @@ private fun StepEditorCard(
                     },
                     label = { Text(I18n.t("备注", "Note")) },
                     singleLine = true,
-                    modifier = Modifier.scrollIntoViewOnFocus(),
+                    modifier = Modifier.testTag("next-copy-step-note-$displayOrdinal").scrollIntoViewOnFocus(),
                 )
             }
         }
