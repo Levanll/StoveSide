@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -177,6 +178,7 @@ fun AppRoot(vm: StoveViewModel) {
                     label = { Text(I18n.t("在煮", "Cooking")) },
                 )
                 NavigationBarItem(
+                    modifier = Modifier.testTag("next-paste-tab-recipes"),
                     selected = tab == 1,
                     onClick = { selectTab(1) },
                     icon = { Icon(Icons.Outlined.MenuBook, contentDescription = null) },
