@@ -84,6 +84,7 @@ private const val RECENT_RECIPE_LIMIT = 3
 fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, onCookActionMessage: (String) -> Unit, modifier: Modifier = Modifier) {
     val cooks by vm.cooks.collectAsState()
     val recipes by vm.recipes.collectAsState()
+    val runningOverview = remember(cooks) { buildRunningStepOverview(cooks) }
     val hasMoreRecipes = recipes.size > RECENT_RECIPE_LIMIT
     val duplicateNamePositions = remember(recipes) { duplicateRecipeNamePositions(recipes) }
     val recentRecipes = remember(recipes) { recipes.take(RECENT_RECIPE_LIMIT) }
@@ -109,6 +110,12 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, onCookActionMes
                 }
             }
             Spacer(Modifier.height(8.dp))
+        }
+
+        if (runningOverview.totalRunning > 0L) {
+            item(key = "running-step-overview") {
+                RunningStepOverviewCard(runningOverview)
+            }
         }
 
         quickStartError?.let { message ->
