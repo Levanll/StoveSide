@@ -5,6 +5,12 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import cn.levanll.stoveside.data.RECIPE_COPY_MAX_STEPS
+import cn.levanll.stoveside.data.RECIPE_COPY_MAX_TEXT_BYTES
+import cn.levanll.stoveside.data.RecipeCopyRead
+import cn.levanll.stoveside.data.RecipeCopyRecipeRow
+import cn.levanll.stoveside.data.RecipeCopyRequest
+import cn.levanll.stoveside.data.RecipeCopyStepRow
 import cn.levanll.stoveside.data.entity.Cook
 import cn.levanll.stoveside.data.entity.CookStep
 import cn.levanll.stoveside.data.entity.CookWithRecipe
@@ -93,6 +99,83 @@ interface StoveDao {
 
     @Query("DELETE FROM steps WHERE recipe_id = :recipeId")
     suspend fun deleteStepsOf(recipeId: Long)
+
+    // Read-only copy capture. Never return a partial/truncated recipe.
+    @Query("SELECT EXISTS(SELECT 1 FROM recipes WHERE id = :recipeId)")
+    suspend fun recipeCopyExists(recipeId: Long): Boolean
+
+    @Query("SELECT COUNT(*) FROM (SELECT id FROM steps WHERE recipe_id = :recipeId LIMIT :bound)")
+    suspend fun recipeCopyStepCount(recipeId: Long, bound: Int): Long
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM recipes WHERE id = :recipeId AND (
+            typeof(id) != 'integer' OR id <= 0 OR
+            typeof(name) != 'text' OR typeof(note) != 'text' OR
+            typeof(is_builtin) != 'integer' OR is_builtin NOT IN (0, 1) OR
+            typeof(created_at) != 'integer' OR typeof(updated_at) != 'integer'
+        ))
+    """)
+    suspend fun recipeCopyInvalidRecipeStorage(recipeId: Long): Boolean
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM steps WHERE recipe_id = :recipeId AND (
+            typeof(id) != 'integer' OR id <= 0 OR
+            typeof(recipe_id) != 'integer' OR recipe_id <= 0 OR
+            typeof(order_no) != 'integer' OR order_no < 0 OR order_no > 2147483647 OR
+            typeof(title) != 'text' OR typeof(note) != 'text' OR
+            typeof(duration_sec) != 'integer' OR duration_sec < 0 OR duration_sec > 2147483647
+        ))
+    """)
+    suspend fun recipeCopyInvalidStepStorage(recipeId: Long): Boolean
+
+    @Query("""
+        SELECT COALESCE(SUM(length(CAST(name AS BLOB)) + length(CAST(note AS BLOB))), 0)
+        FROM recipes WHERE id = :recipeId
+    """)
+    suspend fun recipeCopyRecipeTextBytes(recipeId: Long): Long
+
+    @Query("""
+        SELECT COALESCE(SUM(length(CAST(title AS BLOB)) + length(CAST(note AS BLOB))), 0)
+        FROM steps WHERE recipe_id = :recipeId
+    """)
+    suspend fun recipeCopyStepTextBytes(recipeId: Long): Long
+
+    @Query("""
+        SELECT id, CAST(name AS BLOB) AS nameBytes, CAST(note AS BLOB) AS noteBytes,
+               is_builtin AS builtin, created_at AS createdAt, updated_at AS updatedAt
+        FROM recipes WHERE id = :recipeId
+    """)
+    suspend fun recipeCopyRecipeRow(recipeId: Long): RecipeCopyRecipeRow?
+
+    @Query("""
+        SELECT id, recipe_id AS recipeId, order_no AS orderNo, CAST(title AS BLOB) AS titleBytes,
+               duration_sec AS durationSec, CAST(note AS BLOB) AS noteBytes
+        FROM steps WHERE recipe_id = :recipeId ORDER BY order_no, id LIMIT :bound
+    """)
+    suspend fun recipeCopyStepRows(recipeId: Long, bound: Int): List<RecipeCopyStepRow>
+
+    @Transaction
+    suspend fun readRecipeCopyDraft(request: RecipeCopyRequest): RecipeCopyRead {
+        val id = request.recipeId
+        if (!recipeCopyExists(id)) return RecipeCopyRead.Missing
+        val bound = RECIPE_COPY_MAX_STEPS + 1
+        val count = recipeCopyStepCount(id, bound)
+        if (count < 0L) return RecipeCopyRead.Malformed
+        if (count > RECIPE_COPY_MAX_STEPS) return RecipeCopyRead.TooLarge
+        if (recipeCopyInvalidRecipeStorage(id) || recipeCopyInvalidStepStorage(id)) {
+            return RecipeCopyRead.Malformed
+        }
+        val recipeBytes = recipeCopyRecipeTextBytes(id)
+        val stepBytes = recipeCopyStepTextBytes(id)
+        if (recipeBytes < 0L || stepBytes < 0L) return RecipeCopyRead.Malformed
+        if (recipeBytes > RECIPE_COPY_MAX_TEXT_BYTES ||
+            stepBytes > RECIPE_COPY_MAX_TEXT_BYTES - recipeBytes
+        ) return RecipeCopyRead.TooLarge
+        val recipe = recipeCopyRecipeRow(id) ?: return RecipeCopyRead.Malformed
+        val steps = recipeCopyStepRows(id, bound)
+        if (steps.size.toLong() != count) return RecipeCopyRead.Malformed
+        return request.complete(recipe, steps)
+    }
 
     // ---- 实例 ----
 

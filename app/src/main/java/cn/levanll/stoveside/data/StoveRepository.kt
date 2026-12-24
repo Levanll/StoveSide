@@ -1,10 +1,13 @@
 package cn.levanll.stoveside.data
 
+import android.database.sqlite.SQLiteException
 import cn.levanll.stoveside.data.dao.StoveDao
 import cn.levanll.stoveside.data.entity.Cook
 import cn.levanll.stoveside.data.entity.CookStep
 import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.data.entity.Step
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 
 class StoveRepository(private val dao: StoveDao) {
@@ -20,6 +23,18 @@ class StoveRepository(private val dao: StoveDao) {
     suspend fun allCookSteps(): List<CookStep> = dao.allCookSteps()
     suspend fun cookStepsOf(cookId: Long): List<CookStep> = dao.cookSteps(cookId)
     suspend fun runningSteps(): List<CookStep> = dao.runningSteps()
+
+    /** Read-only new-draft capture. A cancelled caller never receives a result. */
+    suspend fun readRecipeCopyDraft(request: RecipeCopyRequest): RecipeCopyRead {
+        currentCoroutineContext().ensureActive()
+        val result = try {
+            dao.readRecipeCopyDraft(request)
+        } catch (_: SQLiteException) {
+            RecipeCopyRead.Unavailable
+        }
+        currentCoroutineContext().ensureActive()
+        return result
+    }
 
     suspend fun saveRecipe(recipe: Recipe, steps: List<Step>): Long {
         val now = System.currentTimeMillis()
