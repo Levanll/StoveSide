@@ -1,7 +1,6 @@
 package cn.levanll.stoveside.ui.screen
 
 import android.net.Uri
-import android.database.sqlite.SQLiteException
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -36,12 +35,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import cn.levanll.stoveside.data.StoveDatabase
 import cn.levanll.stoveside.data.TemplateExportCapture
-import cn.levanll.stoveside.data.TemplateCaptureResult
 import cn.levanll.stoveside.domain.TimeText
 import cn.levanll.stoveside.domain.extensionTarget
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.AlarmPrompt
-import cn.levanll.stoveside.ui.TemplateExportOwner
+import cn.levanll.stoveside.ui.DocumentExportAssembly
+import cn.levanll.stoveside.ui.ProcessDocumentExportAccess
+import cn.levanll.stoveside.ui.NextDocumentTransferSession
+import cn.levanll.stoveside.ui.FullDataCopyPhase
+import cn.levanll.stoveside.ui.FullDataCopyView
+import cn.levanll.stoveside.StoveApp
+import cn.levanll.stoveside.backup.BackupService
 import cn.levanll.stoveside.ui.TemplateExportPhase
 import cn.levanll.stoveside.ui.TemplateExportView
 import cn.levanll.stoveside.ui.TemplatePickerLauncher
@@ -50,8 +54,6 @@ import cn.levanll.stoveside.ui.StoveViewModel
 import cn.levanll.stoveside.ui.StepExtensionFeedback
 import cn.levanll.stoveside.ui.StepExtensionResult
 import cn.levanll.stoveside.ui.failureMessage
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -69,11 +71,16 @@ fun AppRoot(vm: StoveViewModel) {
     val registry = LocalActivityResultRegistryOwner.current?.activityResultRegistry
     val appContext = ctx.applicationContext
     val templateView = remember(registry, rootScope, appContext) { mutableStateOf(TemplateExportView(TemplateExportPhase.Idle)) }
-    val templateOwner = remember(registry, rootScope, appContext) {
-        lateinit var owner: TemplateExportOwner<Uri>
-        owner = TemplateExportOwner(
-            publish = { templateView.value = it },
-            initialView = templateView.value,
+    val fullCopyView = remember(registry, rootScope, appContext) { mutableStateOf(FullDataCopyView(FullDataCopyPhase.Idle)) }
+    val transferBusy by NextDocumentTransferSession.busy.collectAsState()
+    val documentExports = remember(registry, rootScope, appContext) {
+        DocumentExportAssembly<Uri>(
+            scope = rootScope,
+            access = ProcessDocumentExportAccess,
+            publishTemplate = { templateView.value = it },
+            publishFull = { fullCopyView.value = it },
+            initialTemplateView = templateView.value,
+            initialFullView = fullCopyView.value,
             validUri = { it.scheme == "content" && !it.authority.isNullOrBlank() },
             register = { key, callback ->
                 val activeRegistry = checkNotNull(registry)
@@ -85,43 +92,20 @@ fun AppRoot(vm: StoveViewModel) {
                     override fun unregister() = registered.unregister()
                 }
             },
-            write = { id, uri, bytes ->
-                val job = rootScope.launch(start = CoroutineStart.LAZY) {
-                    val confirmed = writeTemplateDocument(bytes) {
-                        appContext.contentResolver.openOutputStream(uri, "w")
-                    }
-                    owner.written(id, confirmed)
-                }
-                owner.attachWriteCancellation(id) { job.cancel() }
-                job.start()
+            capture = { TemplateExportCapture(StoveDatabase.get(appContext)).capture() },
+            writeTemplate = { uri, bytes ->
+                writeTemplateDocument(bytes) { appContext.contentResolver.openOutputStream(uri, "w") }
             },
+            writeFull = { uri -> BackupService(appContext, StoveApp.instance.repository).exportTo(uri).isSuccess },
         )
-        owner
     }
-    DisposableEffect(templateOwner) {
-        onDispose { templateOwner.dispose() }
+    DisposableEffect(documentExports) {
+        onDispose { documentExports.dispose() }
     }
     fun selectTab(next: Int) {
-        if (tab == 2 && next != 2) templateOwner.cancelUnchosen()
+        val leavingSettings = tab == 2 && next != 2
         tab = next
-    }
-    fun prepareTemplates(expected: TemplateExportView) {
-        if (tab != 2 || !rootScope.isActive) return
-        val id = templateOwner.beginCapture(expected) ?: return
-        val job = rootScope.launch(start = CoroutineStart.LAZY) {
-            val capture = try {
-                TemplateExportCapture(StoveDatabase.get(appContext)).capture()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: SQLiteException) {
-                TemplateCaptureResult.StorageUnconfirmed
-            } catch (_: IllegalStateException) {
-                TemplateCaptureResult.StorageUnconfirmed
-            }
-            templateOwner.captured(id, capture)
-        }
-        templateOwner.attachCaptureCancellation(id) { job.cancel() }
-        job.start()
+        if (leavingSettings) documentExports.cancelUnchosen()
     }
 
     // 弹窗挂在 Scaffold 外层：不论当前在哪个 tab，到点都会弹
@@ -210,11 +194,18 @@ fun AppRoot(vm: StoveViewModel) {
                 vm = vm,
                 modifier = Modifier.padding(pad),
                 templateView = templateView.value,
-                onPrepareTemplates = { prepareTemplates(it) },
-                onChooseTemplateDestination = { expected ->
-                    if (tab == 2 && rootScope.isActive) templateOwner.choose(expected)
+                fullCopyView = fullCopyView.value,
+                transferBusy = transferBusy,
+                onChooseFullCopy = { expected ->
+                    if (tab == 2 && rootScope.isActive) documentExports.fullOwner.choose(expected)
                 },
-                onCancelTemplates = { expected -> if (tab == 2) templateOwner.cancelUnchosen(expected) },
+                onPrepareTemplates = { expected ->
+                    if (tab == 2 && rootScope.isActive) documentExports.prepare(expected)
+                },
+                onChooseTemplateDestination = { expected ->
+                    if (tab == 2 && rootScope.isActive) documentExports.templateOwner.choose(expected)
+                },
+                onCancelTemplates = { expected -> if (tab == 2) documentExports.templateOwner.cancelUnchosen(expected) },
             )
         }
     }

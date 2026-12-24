@@ -3,8 +3,6 @@ package cn.levanll.stoveside.ui.screen
 
 import android.app.Activity
 import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,7 +29,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -44,49 +41,28 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import cn.levanll.stoveside.BuildConfig
 import cn.levanll.stoveside.service.AlarmPrefs
 import cn.levanll.stoveside.service.AlarmService
-import cn.levanll.stoveside.StoveApp
-import cn.levanll.stoveside.backup.BackupService
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
 import cn.levanll.stoveside.ui.TemplateExportPhase
+import cn.levanll.stoveside.ui.FullDataCopyPhase
+import cn.levanll.stoveside.ui.FullDataCopyView
+import cn.levanll.stoveside.ui.DocumentTransferKind
 import cn.levanll.stoveside.ui.TemplateExportView
-import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @Composable
 internal fun SettingsScreen(
     vm: StoveViewModel,
     modifier: Modifier = Modifier,
     templateView: TemplateExportView,
+    fullCopyView: FullDataCopyView,
+    transferBusy: DocumentTransferKind?,
+    onChooseFullCopy: (FullDataCopyView) -> Unit,
     onPrepareTemplates: (TemplateExportView) -> Unit,
     onChooseTemplateDestination: (TemplateExportView) -> Unit,
     onCancelTemplates: (TemplateExportView) -> Unit,
 ) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val app = StoveApp.instance
-    val backup = remember {
-        BackupService(ctx, app.repository)
-    }
-    var message by remember { mutableStateOf("") }
     var lang by remember { mutableStateOf(I18n.lang) }
     var alarmMode by remember { mutableStateOf(AlarmPrefs.mode) }
-
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val r = backup.exportTo(uri)
-                message = r.fold(
-                    { I18n.t("已导出", "Exported") },
-                    { I18n.t("导出失败：${it.message}", "Export failed: ${it.message}") },
-                )
-            }
-        }
-    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -163,16 +139,25 @@ internal fun SettingsScreen(
             }
         }
 
+        if (transferBusy != null) {
+            item {
+                Text(I18n.t(
+                    "文件操作仍在进行，结束前不能开始新的文件操作。",
+                    "A document operation is still in progress. New document operations are unavailable until it finishes.",
+                ), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
         item {
-            FullDataCopySection(onExport = {
-                val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                exportLauncher.launch("stoveside-$stamp.json")
-            })
+            FullDataCopySection(onExport = { onChooseFullCopy(fullCopyView) },
+                enabled = transferBusy == null, view = fullCopyView)
         }
 
         item {
             TemplateExportSection(
                 templateView, onPrepareTemplates, onChooseTemplateDestination, onCancelTemplates,
+                startEnabled = transferBusy == null,
             )
         }
 
@@ -197,11 +182,6 @@ internal fun SettingsScreen(
             }
         }
 
-        if (message.isNotBlank()) {
-            item {
-                Text(message, color = MaterialTheme.colorScheme.primary)
-            }
-        }
     }
 }
 
@@ -290,10 +270,15 @@ internal fun AboutDataDisclosure() {
 }
 
 @Composable
-internal fun FullDataCopySection(onExport: () -> Unit) {
+internal fun FullDataCopySection(
+    onExport: () -> Unit,
+    enabled: Boolean = true,
+    view: FullDataCopyView = FullDataCopyView(FullDataCopyPhase.Idle),
+) {
     SectionCard(I18n.t("数据", "Data")) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onExport) { Text(I18n.t("导出数据副本", "Export data copy")) }
+            OutlinedButton(onClick = onExport, enabled = enabled && view.phase != FullDataCopyPhase.AwaitingDocument &&
+                view.phase != FullDataCopyPhase.Writing) { Text(I18n.t("导出数据副本", "Export data copy")) }
         }
         Spacer(Modifier.height(6.dp))
         Text(
@@ -304,6 +289,24 @@ internal fun FullDataCopySection(onExport: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Spacer(Modifier.height(6.dp))
+        Text(I18n.t(
+            "请选择位置并保持应用打开。界面重建或进程退出后不会恢复请求；已开始的写入可能仍会结束。若中断，请检查可能的空文件或不完整文件。",
+            "Choose a location and keep the app open. The request is not resumed after recreation or process loss; a write already started may still finish. If interrupted, check for an empty or incomplete file.",
+        ), style = MaterialTheme.typography.bodySmall)
+        val status = when (view.phase) {
+            FullDataCopyPhase.Idle -> null
+            FullDataCopyPhase.AwaitingDocument -> I18n.t("等待选择保存位置…", "Waiting for save location…")
+            FullDataCopyPhase.Writing -> I18n.t("正在写入数据副本…", "Writing data copy…")
+            FullDataCopyPhase.Canceled -> I18n.t("已取消，未写入数据副本。", "Canceled; no data copy was written.")
+            FullDataCopyPhase.Written -> I18n.t("数据副本已写入；未验证同步或长期保存。", "Data copy written; sync and long-term storage have not been verified.")
+            FullDataCopyPhase.Unconfirmed -> I18n.t("未能确认数据副本完整保存，可能存在空文件或不完整文件，请检查后再手动处理。",
+                "Complete saving could not be confirmed. An empty or incomplete file may exist; check before handling it manually.")
+        }
+        if (status != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(status, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
@@ -313,6 +316,7 @@ internal fun TemplateExportSection(
     onPrepare: (TemplateExportView) -> Unit,
     onChoose: (TemplateExportView) -> Unit,
     onCancel: (TemplateExportView) -> Unit,
+    startEnabled: Boolean = true,
 ) {
     SectionCard(I18n.t("食谱模板文件", "Recipe template file")) {
         Text(
@@ -341,7 +345,7 @@ internal fun TemplateExportSection(
                 OutlinedButton(onClick = { onCancel(view) }) { Text(I18n.t("取消", "Cancel")) }
             }
             TemplateExportPhase.AwaitingDocument, TemplateExportPhase.Writing -> Unit
-            else -> OutlinedButton(onClick = { onPrepare(view) }) {
+            else -> OutlinedButton(onClick = { onPrepare(view) }, enabled = startEnabled) {
                 Text(I18n.t("准备模板文件", "Prepare template file"))
             }
         }

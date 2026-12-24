@@ -29,13 +29,14 @@ internal interface TemplatePickerLauncher {
  */
 internal class TemplateExportOwner<U : Any>(
     private val publish: (TemplateExportView) -> Unit,
+    private val access: DocumentExportAccess,
     initialView: TemplateExportView = TemplateExportView(TemplateExportPhase.Idle),
     private val validUri: (U) -> Boolean,
     private val register: (String, (U?) -> Unit) -> TemplatePickerLauncher,
-    private val write: (Any, U, ByteArray) -> Unit,
+    private val write: (DocumentExportRequest, U, ByteArray) -> Unit,
 ) {
     private var live = true
-    private var current: Any? = null
+    private var current: DocumentExportRequest? = null
     private var payload: ByteArray? = null
     private var launcher: TemplatePickerLauncher? = null
     private var captureCancel: (() -> Unit)? = null
@@ -45,7 +46,7 @@ internal class TemplateExportOwner<U : Any>(
         private set
 
     private fun matches(id: Any, phase: TemplateExportPhase) =
-        live && current === id && view.phase == phase
+        live && current === id && current?.current() == true && view.phase == phase
 
     private fun show(phase: TemplateExportPhase, count: Int = 0) {
         view = TemplateExportView(phase, count)
@@ -64,6 +65,7 @@ internal class TemplateExportOwner<U : Any>(
     }
 
     private fun clear(phase: TemplateExportPhase) {
+        val old = current
         val oldLauncher = launcher
         val oldCancel = captureCancel
         val oldWriteCancel = writeCancel
@@ -73,26 +75,45 @@ internal class TemplateExportOwner<U : Any>(
         captureCancel = null
         writeCancel = null
         launchStarted = false
-        show(phase)
+        val terminal = TemplateExportView(phase)
+        view = terminal
         try {
             unregister(oldLauncher)
         } finally {
-            try { oldCancel?.invoke() } finally { oldWriteCancel?.invoke() }
+            try { old?.requestRelease() } finally {
+                try { oldCancel?.invoke() } finally { oldWriteCancel?.invoke() }
+            }
         }
+        if (live && view === terminal) publish(terminal)
     }
 
-    fun beginCapture(expected: TemplateExportView = view): Any? {
-        if (view !== expected || !live || view.phase in setOf(TemplateExportPhase.Capturing, TemplateExportPhase.Ready,
+    fun beginCapture(expected: TemplateExportView = view): DocumentExportRequest? {
+        if (view !== expected || !live || current != null || view.phase in setOf(TemplateExportPhase.Capturing, TemplateExportPhase.Ready,
                 TemplateExportPhase.AwaitingDocument, TemplateExportPhase.Writing)
         ) return null
-        val id = Any()
+        val lease = access.acquire(DocumentTransferKind.TemplateExport) ?: return null
+        val id = DocumentExportRequest(lease, access)
+        if (!live || view !== expected || current != null || !id.current()) {
+            id.requestRelease()
+            return null
+        }
         current = id
         show(TemplateExportPhase.Capturing)
-        return id
+        return id.takeIf { matches(it, TemplateExportPhase.Capturing) }
     }
 
-    fun attachCaptureCancellation(id: Any, cancel: () -> Unit) {
-        if (matches(id, TemplateExportPhase.Capturing)) captureCancel = cancel else cancel()
+    fun attachCaptureCancellation(id: Any, cancel: () -> Unit): Boolean {
+        if (!matches(id, TemplateExportPhase.Capturing) || captureCancel != null) {
+            cancel()
+            return false
+        }
+        captureCancel = cancel
+        return true
+    }
+
+    fun workerRejected(id: Any, phase: TemplateExportPhase) {
+        if (matches(id, phase)) clear(if (phase == TemplateExportPhase.Capturing)
+            TemplateExportPhase.StorageUnconfirmed else TemplateExportPhase.Unconfirmed)
     }
 
     fun captured(id: Any, result: TemplateCaptureResult) {
@@ -134,22 +155,27 @@ internal class TemplateExportOwner<U : Any>(
         launchStarted = false
         show(TemplateExportPhase.AwaitingDocument, count)
         if (!matches(id, TemplateExportPhase.AwaitingDocument)) return
+        id.beginPickerCleanup()
         val handle = try {
-            register(key) { uri -> documentResult(id, uri) }
+            val returned = register(key) { uri -> documentResult(id, uri) }
+            // A synchronous result before launch cannot authorize a new document.
+            if (!matches(id, TemplateExportPhase.AwaitingDocument)) {
+                unregister(returned)
+                return
+            }
+            launcher = returned
+            returned
         } catch (e: CancellationException) {
             if (matches(id, TemplateExportPhase.AwaitingDocument)) clear(TemplateExportPhase.Unconfirmed)
             throw e
         } catch (_: RuntimeException) {
             if (matches(id, TemplateExportPhase.AwaitingDocument)) clear(TemplateExportPhase.Unconfirmed)
             return
+        } finally {
+            // A reentrant clear may only release after the returned stale handle is cleaned up.
+            id.endPickerCleanup()
         }
-        // A synchronous result during registration is not a result of this new launch.
-        // Reject it and unregister the stale returned handle without launching.
-        if (!matches(id, TemplateExportPhase.AwaitingDocument)) {
-            unregister(handle)
-            return
-        }
-        launcher = handle
+        if (!matches(id, TemplateExportPhase.AwaitingDocument)) return
         launchStarted = true
         try {
             handle.launch(name)
@@ -162,7 +188,7 @@ internal class TemplateExportOwner<U : Any>(
         }
     }
 
-    private fun documentResult(id: Any, uri: U?) {
+    private fun documentResult(id: DocumentExportRequest, uri: U?) {
         if (!matches(id, TemplateExportPhase.AwaitingDocument)) return
         if (!launchStarted) {
             clear(TemplateExportPhase.Unconfirmed)
@@ -182,8 +208,12 @@ internal class TemplateExportOwner<U : Any>(
         launchStarted = false
         payload = null
         // Consume callback authority BEFORE unregister or starting the writer.
-        show(TemplateExportPhase.Writing, view.count)
-        unregister(handle)
+        id.beginPickerCleanup()
+        try {
+            show(TemplateExportPhase.Writing, view.count)
+        } finally {
+            try { unregister(handle) } finally { id.endPickerCleanup() }
+        }
         if (!matches(id, TemplateExportPhase.Writing)) return
         try {
             write(id, uri, bytes)
@@ -195,8 +225,13 @@ internal class TemplateExportOwner<U : Any>(
         }
     }
 
-    fun attachWriteCancellation(id: Any, cancel: () -> Unit) {
-        if (matches(id, TemplateExportPhase.Writing)) writeCancel = cancel else cancel()
+    fun attachWriteCancellation(id: Any, cancel: () -> Unit): Boolean {
+        if (!matches(id, TemplateExportPhase.Writing) || writeCancel != null) {
+            cancel()
+            return false
+        }
+        writeCancel = cancel
+        return true
     }
 
     fun written(id: Any, confirmed: Boolean) {
