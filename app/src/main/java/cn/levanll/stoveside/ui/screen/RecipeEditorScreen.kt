@@ -69,6 +69,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.domain.RecipeParser
+import cn.levanll.stoveside.domain.RecipePasteEligibility
 import cn.levanll.stoveside.domain.RecipePasteSession
 import cn.levanll.stoveside.data.entity.Step
 import cn.levanll.stoveside.i18n.I18n
@@ -301,22 +302,23 @@ fun RecipeEditorScreen(
             ) {
                 PasteSheet(
                     paste = opening.source,
+                    eligibility = opening.eligibility,
                     onPasteChange = { text ->
                         pasteSession?.takeIf { it.isSameOpening(opening) }?.let {
                             pasteSession = it.edit(text)
                         }
                     },
-                    preview = displayedPreview?.recipe,
+                    preview = displayedPreview?.recipe?.takeIf { opening.eligibility == RecipePasteEligibility.READY },
                     replacesDraftSteps = draft.isNotEmpty(),
                     onPreview = {
                         pasteSession?.takeIf {
-                            it.isSameOpening(opening) && it.source == opening.source
+                            it.isSameSourceRevision(opening)
                         }?.let {
                             pasteSession = it.parse(name.ifBlank { I18n.t("未命名食谱", "Untitled") })
                         }
                     },
                     onUse = {
-                        pasteSession.takeIf { canEditNow() }?.takeIf { it.isSameOpening(opening) }
+                        pasteSession.takeIf { canEditNow() }?.takeIf { it.isSameSourceRevision(opening) }
                             ?.recipeFor(displayedPreview)?.let { recipe ->
                                 if (name.isBlank()) name = recipe.name
                                 appliedPasteGeneration += 1
@@ -335,6 +337,7 @@ fun RecipeEditorScreen(
 @Composable
 private fun PasteSheet(
     paste: String,
+    eligibility: RecipePasteEligibility,
     onPasteChange: (String) -> Unit,
     preview: RecipeParser.ParsedRecipe?,
     replacesDraftSteps: Boolean,
@@ -363,15 +366,31 @@ private fun PasteSheet(
                     .heightIn(min = 160.dp, max = 260.dp),
             )
         }
+        if (eligibility == RecipePasteEligibility.TOO_LONG || eligibility == RecipePasteEligibility.TOO_MANY_LINES) {
+            item {
+                Text(
+                    if (eligibility == RecipePasteEligibility.TOO_LONG) I18n.t(
+                        "原文超过预览上限（65,536 个 UTF-16 单位，部分字符计作两个）。请在当前输入框缩短原文后再预览，预览不会截断当前输入框文字。",
+                        "Preview limit: 65,536 UTF-16 units (some characters count as two). Shorten the text in this field to preview; preview does not truncate the text in this field.",
+                    ) else I18n.t(
+                        "原文超过预览上限（200 行，含空行及末尾换行后的空行）。请在当前输入框缩短原文后再预览，预览不会截断当前输入框文字。",
+                        "Preview limit: 200 lines, including empty lines and a final empty line after a line break. Shorten the text in this field to preview; preview does not truncate the text in this field.",
+                    ),
+                    modifier = Modifier.padding(top = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
         item {
             Row(
                 modifier = Modifier.padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(onClick = onPreview, enabled = paste.isNotBlank()) {
+                Button(onClick = onPreview, enabled = eligibility == RecipePasteEligibility.READY) {
                     Text(I18n.t("解析预览", "Preview"))
                 }
-                if (preview != null) {
+                if (preview != null && eligibility == RecipePasteEligibility.READY) {
                     Button(onClick = onUse) {
                         val count = preview.steps.size
                         val steps = if (count == 1) "step" else "steps"
@@ -383,7 +402,7 @@ private fun PasteSheet(
                 }
             }
         }
-        if (preview != null) {
+        if (preview != null && eligibility == RecipePasteEligibility.READY) {
             item {
                 Text(
                     I18n.t("应用预览后，可在编辑器中修改步骤。", "You can edit the steps in the editor after applying this preview."),
