@@ -84,6 +84,9 @@ private const val RECENT_RECIPE_LIMIT = 3
 fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, onCookActionMessage: (String) -> Unit, modifier: Modifier = Modifier) {
     val cooks by vm.cooks.collectAsState()
     val recipes by vm.recipes.collectAsState()
+    val awakeEligible = cooks.any { cookingAwakeEligible(it.cook.status, it.steps.map { step -> step.step.status }) }
+    // Keep ownership at the screen level, not inside a lazily disposed row.
+    val screenAwake = rememberCookingScreenAwake(awakeEligible)
     val hasMoreRecipes = recipes.size > RECENT_RECIPE_LIMIT
     val duplicateNamePositions = remember(recipes) { duplicateRecipeNamePositions(recipes) }
     val recentRecipes = remember(recipes) { recipes.take(RECENT_RECIPE_LIMIT) }
@@ -107,6 +110,9 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, onCookActionMes
                     )
                     CookingSessionTally(cooks.size)
                 }
+            }
+            if (awakeEligible) {
+                CookingScreenAwakeToggle(screenAwake)
             }
             Spacer(Modifier.height(8.dp))
         }
