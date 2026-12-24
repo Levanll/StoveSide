@@ -1,0 +1,261 @@
+name: StoveSide Next recipe copy Stage A compile-only QA
+on:
+  push:
+    branches: [qa/stove-next-recipe-copy-stage-a-compile-20261224]
+permissions:
+  contents: read
+concurrency:
+  group: stove-next-recipe-copy-stage-a-compile
+  cancel-in-progress: false
+jobs:
+  recipe-copy-stage-a-compile:
+    if: github.repository == 'Levanll/StoveSide'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out exact Next-only QA source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: fixture
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Verify source and minimal Next-only instrumentation overlay
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_EVENT_NAME" == push ]]
+          [[ "$GITHUB_REF" == refs/heads/qa/stove-next-recipe-copy-stage-a-compile-20261224 ]]
+          parent=75eb725c91ebd9f85ad5e65dea25a0b6822a06cb
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git cat-file -p HEAD | sed -n 's/^parent //p')" == "$parent" ]]
+          [[ "$(git rev-parse "$parent^{tree}")" == 1cbff8906a03fd47fb3af2316c81720ce1383f51 ]]
+          diff -u <(printf '%s\n' .github/workflows/qa-stove-next-recipe-copy-stage-a-compile.yml app/build.gradle.kts app/src/androidTest/java/cn/levanll/stoveside/data/RecipeCopySnapshotRoomTest.kt) <(git diff --name-only "$parent" HEAD | sort)
+          [[ "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/data/RecipeCopySnapshotRoomTest.kt)" == "833c11aab9e3d37f67f7a5c8d0f879a2c5450ff3" ]]
+          [[ "$(git hash-object app/build.gradle.kts)" == "910ca36abf92f32720ac922f5d4556ed4909d062" ]]
+          [[ "$(git rev-parse "$parent:app/build.gradle.kts")" == 0537eb0f255603a85a93bc72dde68766bb1b7298 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/MainActivity.kt)" == 5ba20e5492134f390a0875974485a17e1dd0736f ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/StoveApp.kt)" == f3ca8e748dc4fadc8e6d213276cb99b6c1d5c73a ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/RecipeCopyContract.kt)" == 5978b24513b7998fa91955e1ebc1cca151a36abd ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/StoveDatabase.kt)" == b171e968b0e1eaf2b3abc59c7d48050b3884cf88 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/StoveRepository.kt)" == f02f636625ea053cc2576ed011d85024ce21895b ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/dao/StoveDao.kt)" == ea805c3e02012af3b865a5fd0ee40fcda82fff3c ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/entity/Entities.kt)" == 31981b46d8ff1d0e0da46c7faaa17546909d6cbb ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/data/RecipeCopyContractTest.kt)" == 09b091dc02d36ed546a581591dc3190490d1166e ]]
+          [[ "$(git status --porcelain)" == "" ]]
+          test ! -e keystore/keystore.properties
+          test ! -e keystore/release.jks
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          base = subprocess.check_output(["git","show","75eb725c91ebd9f85ad5e65dea25a0b6822a06cb:app/build.gradle.kts"]).decode("utf-8")
+          assert base.count('        targetSdk = 34\n') == 1
+          assert base.count('    androidTestImplementation(composeBom)\n') == 1
+          assert 'applicationId = "cn.levanll.stoveside.next"' in base
+          expected = base.replace('        targetSdk = 34\n', '        targetSdk = 34\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n').replace(
+              '    androidTestImplementation(composeBom)\n',
+              '    androidTestImplementation(composeBom)\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n    androidTestImplementation("androidx.compose.ui:ui-test-junit4")\n'
+          )
+          assert base.count('    debugImplementation("androidx.compose.ui:ui-tooling")\n') == 1
+          expected = expected.replace('    debugImplementation("androidx.compose.ui:ui-tooling")\n', '    debugImplementation("androidx.compose.ui:ui-tooling")\n    debugImplementation("androidx.compose.ui:ui-test-manifest")\n')
+          assert expected == Path("app/build.gradle.kts").read_text()
+          print("NEXT_RECIPE_COPY_MINIMAL_OVERLAY=verified")
+          PY
+      - name: Build Next debug app and instrumentation APKs
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -x "$sdk_root/build-tools/34.0.0/aapt"
+          test -x "$sdk_root/build-tools/34.0.0/apksigner"
+          test -x "$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          [[ ! -e app/build/test-results/testDebugUnitTest && ! -L app/build/test-results/testDebugUnitTest ]]
+          timeout 17m gradle --no-daemon --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify exact named recipe copy Stage A JVM test results
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          cls = "cn.levanll.stoveside.data.RecipeCopyContractTest"
+          expected = [
+              "exactDisplayedSourceBecomesOnlyIndependentDraftFields",
+              "requestOwnsDisplayedListBeforeCallerMutation",
+              "changedRecipeFieldsNeverCreateDraft",
+              "changedStepFieldsAndAddedOrRemovedRowsNeverCreateDraft",
+              "malformedDisplayedIdentitiesOrdersAndDurationRefuseRequest",
+              "malformedStoredIdentitiesOrdersAndWideValuesRefuseResult",
+              "preservesExactLargeSupportedSecondsAndEmptyStepList",
+              "preservesBlankNamesWhitespaceAndUnicodeWithoutNormalization",
+              "rejectsMalformedUtf8AndUnpairedDisplayedSurrogates",
+              "stepCountBoundaryAcceptsExactLimitAndRefusesOneMore",
+              "aggregateByteBoundaryIncludesRecipeAndStepFields",
+              "rawRowBytesDoNotEscapeIntoDraft",
+          ]
+          directory = Path("app/build/test-results/testDebugUnitTest")
+          target = directory / ("TEST-" + cls + ".xml")
+          assert directory.is_dir() and not directory.is_symlink() and target.is_file() and not target.is_symlink()
+          assert list(directory.rglob(target.name)) == [target]
+          assert 0 < target.stat().st_size <= 1024*1024
+          raw = target.read_bytes()
+          assert b"<!DOCTYPE" not in raw.upper() and b"<!ENTITY" not in raw.upper()
+          suite = ET.fromstring(raw)
+          assert suite.tag == "testsuite" and suite.get("name") == cls
+          assert suite.get("tests") == "12" and suite.get("failures") == "0"
+          assert suite.get("errors") == "0" and suite.get("skipped") == "0"
+          cases = suite.findall("testcase")
+          assert len(cases) == 12 and all(case.get("classname") == cls for case in cases)
+          names = [case.get("name") for case in cases]
+          assert len(set(names)) == 12 and set(names) == set(expected)
+          for case in cases:
+              assert all(case.find(tag) is None for tag in ("failure","error","skipped"))
+          # Exact named class only; no unrelated suite zero-skip claim.
+          for name in expected:
+              print("QA_RECIPE_COPY_JVM_PASS=" + cls + "#" + name)
+          print("QA_RECIPE_COPY_JVM_NAMED_ACCEPTANCE=12:0:0:0")
+          PY
+      - name: Verify generated Room transaction and wide raw copy reads
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, re
+          root = pathlib.Path("app/build/generated/ksp/debug")
+          target = root / "java/cn/levanll/stoveside/data/dao/StoveDao_Impl.java"
+          assert root.is_dir() and not root.is_symlink()
+          assert list(root.rglob(target.name)) == [target] and target.is_file() and not target.is_symlink()
+          assert 0 < target.stat().st_size <= 2 * 1024 * 1024
+          source = target.read_text(encoding="utf-8")
+          def body(name):
+              hits = list(re.finditer(r"(?m)^([ \t]*)public[ \t]+Object[ \t]+" + name + r"\(", source))
+              assert len(hits) == 1, "generated method identity: " + name
+              h = hits[0]
+              tail = source[h.end():]
+              end = re.search(r"(?m)^" + re.escape(h.group(1)) + r"@Override\b", tail)
+              assert end is not None, "generated method boundary: " + name
+              return tail[:end.start()]
+          transaction = body("readRecipeCopyDraft")
+          assert re.search(r"RoomDatabaseKt\.withTransaction\(\s*__db\s*,", transaction), "Room coroutine transaction wrapper"
+          assert re.search(r"(?:StoveDao\.DefaultImpls|StoveDao\.super)\.readRecipeCopyDraft\(", transaction), "exact DAO default method delegation"
+          print("QA_RECIPE_COPY_GENERATED_TRANSACTION=verified")
+          queries = {
+              "recipeCopyExists": ["SELECT EXISTS", "FROM recipes WHERE id = ?"],
+              "recipeCopyStepCount": ["SELECT COUNT(*)", "FROM steps WHERE recipe_id = ?", "LIMIT ?"],
+              "recipeCopyInvalidRecipeStorage": ["typeof(name)", "typeof(note)", "typeof(is_builtin)", "typeof(created_at)", "typeof(updated_at)", "is_builtin NOT IN (0, 1)"],
+              "recipeCopyInvalidStepStorage": ["typeof(recipe_id)", "typeof(order_no)", "typeof(title)", "typeof(note)", "typeof(duration_sec)", "order_no > 2147483647", "duration_sec > 2147483647"],
+              "recipeCopyRecipeTextBytes": ["length(CAST(name AS BLOB))", "length(CAST(note AS BLOB))", "FROM recipes WHERE id = ?"],
+              "recipeCopyStepTextBytes": ["length(CAST(title AS BLOB))", "length(CAST(note AS BLOB))", "FROM steps WHERE recipe_id = ?"],
+              "recipeCopyRecipeRow": ["CAST(name AS BLOB) AS nameBytes", "CAST(note AS BLOB) AS noteBytes", "is_builtin AS builtin", "created_at AS createdAt", "updated_at AS updatedAt"],
+              "recipeCopyStepRows": ["CAST(title AS BLOB) AS titleBytes", "CAST(note AS BLOB) AS noteBytes", "order_no AS orderNo", "duration_sec AS durationSec", "ORDER BY order_no, id LIMIT ?"],
+          }
+          for name, fragments in queries.items():
+              actual=body(name)
+              assert re.search(r"CoroutinesRoom\.execute\(\s*__db\s*,\s*false\s*,",actual), "generated read dispatch: " + name
+              assert all(fragment in actual for fragment in fragments), "generated SQL shape: " + name
+              assert not re.search(r"\b(?:INSERT|UPDATE|DELETE|REPLACE)\s+(?:INTO\b|FROM\b|recipes\b|steps\b)",actual), "unexpected DML: " + name
+              if name=="recipeCopyRecipeRow":
+                  for column in ("Id","Builtin","CreatedAt","UpdatedAt"):
+                      assert re.search(r"\.getLong\(\s*_cursorIndexOf"+column+r"\s*\)",actual), "wide recipe column: "+column
+                  for column in ("NameBytes","NoteBytes"):
+                      assert re.search(r"\.getBlob\(\s*_cursorIndexOf"+column+r"\s*\)",actual), "raw recipe column: "+column
+              if name=="recipeCopyStepRows":
+                  for column in ("Id","RecipeId","OrderNo","DurationSec"):
+                      assert re.search(r"\.getLong\(\s*_cursorIndexOf"+column+r"\s*\)",actual), "wide step column: "+column
+                  for column in ("TitleBytes","NoteBytes"):
+                      assert re.search(r"\.getBlob\(\s*_cursorIndexOf"+column+r"\s*\)",actual), "raw step column: "+column
+              print("QA_RECIPE_COPY_GENERATED_QUERY="+name+":read")
+          PY
+      - name: Verify exact debug app and test APK identities (compile only)
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          tools="$sdk_root/build-tools/34.0.0"
+          analyzer="$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          dir="$(mktemp -d "$RUNNER_TEMP/stove-recipe-copy-stage-a-compile.XXXXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          app=app/build/outputs/apk/debug/app-debug.apk
+          test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          for role in app test; do
+            file="$app"
+            [[ "$role" != test ]] || file="$test_apk"
+            test -s "$file"
+            timeout 30s "$tools/aapt" dump badging "$file" > "$dir/$role.badging"
+            timeout 30s "$analyzer" manifest print "$file" > "$dir/$role.xml"
+            timeout 30s "$tools/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$file" > "$dir/$role.signer"
+            sha256sum "$file"
+          done
+          python3 - "$dir" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          A='{http://schemas.android.com/apk/res/android}'
+          pkg="cn.levanll.stoveside.next.debug"
+          def read(role, ext):
+              path=root/(role+"."+ext)
+              assert 0 < path.stat().st_size <= 1024*1024
+              return path.read_text(encoding="utf-8")
+          def manifest(role):
+              raw=read(role,"xml")
+              assert "<!DOCTYPE" not in raw.upper() and "<!ENTITY" not in raw.upper()
+              m=ET.fromstring(raw)
+              assert m.tag=="manifest"
+              return m
+          def signer(role):
+              lines=read(role,"signer").splitlines()
+              assert "Verifies" in lines
+              assert [x for x in lines if x.startswith("Number of signers:")]==["Number of signers: 1"]
+              digests=[x.split(": ",1)[1] for x in lines if re.match(r"Signer #[0-9]+ certificate SHA-256 digest:",x)]
+              assert len(digests)==1 and re.fullmatch(r"[0-9a-f]{64}",digests[0])
+              return digests[0]
+          for role, expected in [("app",pkg),("test",pkg+".test")]:
+              badging=read(role,"badging").splitlines()
+              packages=[x for x in badging if x.startswith("package:")]
+              assert len(packages)==1 and packages[0].startswith("package: name='"+expected+"' ")
+              assert [x for x in badging if x.startswith("sdkVersion:")]==["sdkVersion:'24'"]
+              assert [x for x in badging if x.startswith("targetSdkVersion:")]==["targetSdkVersion:'34'"]
+              manifest_xml=manifest(role)
+              assert manifest_xml.get("package")==expected
+              sdk=manifest_xml.findall("uses-sdk")
+              assert len(sdk)==1 and sdk[0].get(A+"minSdkVersion")=="24" and sdk[0].get(A+"targetSdkVersion")=="34"
+              if role=="app":
+                  assert "versionCode='8' versionName='1.0.7'" in packages[0]
+                  assert "application-debuggable" in badging
+                  assert "application-label:'灶暖 Next'" in badging
+                  assert "application-label-en:'StoveSide Next'" in badging
+                  apps=manifest_xml.findall("application")
+                  assert len(apps)==1
+                  a=apps[0]
+                  assert a.get(A+"name")=="cn.levanll.stoveside.StoveApp" and a.get(A+"debuggable")=="true"
+                  launch=[x for x in a.findall("activity") if x.get(A+"name")=="cn.levanll.stoveside.MainActivity"]
+                  assert len(launch)==1 and launch[0].get(A+"exported")=="true"
+                  providers=[x for x in a.findall("provider") if x.get(A+"name")=="androidx.core.content.FileProvider"]
+                  assert len(providers)==1 and providers[0].get(A+"authorities")==pkg+".fileprovider"
+                  assert providers[0].get(A+"exported")=="false"
+              else:
+                  ins=manifest_xml.findall("instrumentation")
+                  assert len(ins)==1 and ins[0].get(A+"name")=="androidx.test.runner.AndroidJUnitRunner" and ins[0].get(A+"targetPackage")==pkg
+              print("QA_DEBUG_APK="+expected)
+          cert=signer("app")
+          assert signer("test")==cert
+          print("QA_DEBUG_SIGNER_SHA256="+cert)
+          print("NEXT_RECIPE_COPY_COMPILE_ACCEPTANCE=passed")
+          PY
