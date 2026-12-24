@@ -368,11 +368,11 @@ private fun PasteSheet(
                 modifier = Modifier.padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(onClick = onPreview, enabled = paste.isNotBlank()) {
+                Button(onClick = onPreview, enabled = paste.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(I18n.t("解析预览", "Preview"))
                 }
                 if (preview != null) {
-                    Button(onClick = onUse) {
+                    Button(onClick = onUse, modifier = Modifier.heightIn(min = 48.dp)) {
                         val count = preview.steps.size
                         val steps = if (count == 1) "step" else "steps"
                         Text(
