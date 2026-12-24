@@ -1,5 +1,7 @@
 package cn.levanll.stoveside.domain
 
+import java.math.BigDecimal
+
 /**
  * 把用户粘贴的自然语言食谱拆成带时长、带备注的步骤。
  *
@@ -15,17 +17,40 @@ object RecipeParser {
 
     data class ParsedRecipe(val name: String, val steps: List<ParsedStep>)
 
-    private val bulletPrefix = Regex("^\\s*(?:[0-9]{1,2}[.、)]|[-*•·]|第[一二三四五六七八九十]+步)\\s*")
+    // A decimal point or signed number is not a list marker. A dash followed
+    // only by horizontal spacing then an amount is ambiguous; preserve it.
+    private val bulletPrefix = Regex("^\\s*(?:[0-9]{1,2}(?:\\.(?![\\p{N}.．])|[、)])|-(?![ \\t\\p{Zs}]*[\\p{N}零一二两三四五六七八九十百千万亿半.．])|[*•·]|第[一二三四五六七八九十]+步)\\s*")
 
-    /** 「X 个半小时」/「半小时」：必须排在通用规则之前，否则「半」会被当成 0.5 小时。 */
+    // Match the entire adjacent numeric-looking token before validating it. This
+    // deliberately recognizes malformed/unsupported tokens (ranges, separators,
+    // mixed digits, exponent forms) so their suffix cannot become a timer.
+    private const val baseNumeral = "\\p{N}零一二两三四五六七八九十百千万亿"
+    private const val numeral = "${baseNumeral}半"
+    private const val connector = ".,．，eE+＋\\-−－–—~～≈≃/:／：至到to×*＊x"
+    // Flat possessive runs avoid recursive backtracking on very long malformed amounts.
+    // Trailing horizontal spacing is trimmed only when validating the token.
+    // A sentence-ending full stop followed by whitespace is not a leading decimal.
+    private const val leading = "(?:[+＋\\-−－–—~～≈≃][ \\t\\p{Zs}]*+|[.．])?"
+    private const val amount = "$leading[$numeral][$numeral$connector \\t\\p{Zs}]*+"
+    private const val wholeCounterAmount = "$leading[$baseNumeral][$baseNumeral$connector \\t\\p{Zs}]*+"
+    private const val boundary = "(?<![$numeral.．+＋\\-−－–—~～≈≃])"
+    private const val hourUnit = "(?:小时|(?:hours?|hrs?|h)(?![a-z]))"
+    private val asciiDecimal = Regex("[0-9]+(?:\\.[0-9]+)?")
+    private val chineseSingle = Regex("[零一二两三四五六七八九]")
+    private val chineseTens = Regex("[一二两三四五六七八九]?十[一二三四五六七八九]?")
+    private const val maxScanChars = 4096
+    private val maxSeconds = BigDecimal("43200")
+    private val half = BigDecimal("0.5")
+
+    /** 「X 个半小时」/「半小时」；在同一位置优先于通用规则。 */
     private val halfHourPattern = Regex(
-        "([0-9]{1,3}|[一二两三四五六七八九十]+)?\\s*个?\\s*半\\s*个?\\s*(?:小时|hours?|hrs?)",
+        "$boundary(?:($wholeCounterAmount)\\s*个?\\s*)?半\\s*个?\\s*$hourUnit(半*)",
         RegexOption.IGNORE_CASE,
     )
 
     private val timePattern = Regex(
-        "([0-9]{1,3}(?:\\.[0-9])?|[一二两三四五六七八九十半]+)\\s*个?\\s*" +
-            "(小时半|个小时|小时|分钟|分|秒钟|秒|hours?|hrs?|minutes?|mins?|seconds?|secs?|h(?![a-z]))",
+        "$boundary($amount)\\s*个?\\s*" +
+            "(小时半+|个小时|小时|分钟|分|秒钟|秒|(?:hours?|hrs?|minutes?|mins?|seconds?|secs?|h)(?![a-z]))",
         RegexOption.IGNORE_CASE,
     )
 
@@ -49,7 +74,7 @@ object RecipeParser {
         var startIndex = 0
         var name = fallbackName
         val head = lines.first()
-        if (!hasTime(head) && !bulletPrefix.containsMatchIn(head) && head.length <= 24) {
+        if (head.length <= 24 && !hasTime(head) && !bulletPrefix.containsMatchIn(head)) {
             name = head
             startIndex = 1
         }
@@ -71,16 +96,29 @@ object RecipeParser {
         halfHourPattern.containsMatchIn(text) || timePattern.containsMatchIn(text)
 
     private fun parseLine(body: String): ParsedStep {
-        // 先试「X 个半小时」，避免被通用规则拆成「半 + 小时」
-        halfHourPattern.find(body)?.let { m ->
-            val base = m.groupValues[1].ifBlank { "0" }
-            val baseValue = parseNumber(base) ?: 0.0
-            return build(body, m.range.first, m.range.last + 1, (baseValue * 3600 + 1800).toInt())
+        // Extremely long lines remain readable, without scanning them for timers.
+        if (body.length > maxScanChars) return untimedStep(body)
+        val special = halfHourPattern.find(body)
+        val ordinary = timePattern.find(body)
+        // The first complete time expression wins; a half-hour expression wins
+        // only at the same position. Never skip an invalid first candidate.
+        // Expressions with their own units remain separate timers/text; do not
+        // infer full natural-language ranges or combined-duration semantics.
+        val useSpecial = special != null &&
+            (ordinary == null || special.range.first <= ordinary.range.first)
+        val match = if (useSpecial) special else ordinary
+        if (match == null) return untimedStep(body)
+        val seconds = if (useSpecial) {
+            val token = match.groupValues[1].trimEnd()
+            val base = if (token.isBlank()) BigDecimal.ZERO else exactAmount(token)
+            // Counter forms require a whole nonnegative base (e.g. 一个半小时).
+            if (match.groupValues[2].isNotEmpty() || base == null || base.signum() < 0 || base.stripTrailingZeros().scale() > 0) 0
+            else boundedWholeSeconds(base.multiply(BigDecimal("3600")).add(BigDecimal("1800")))
+        } else {
+            toSeconds(match.groupValues[1].trimEnd(), match.groupValues[2])
         }
-        val m = timePattern.find(body) ?: return untimedStep(body)
-        val seconds = toSeconds(m.groupValues[1], m.groupValues[2])
         if (seconds == 0) return untimedStep(body)
-        return build(body, m.range.first, m.range.last + 1, seconds)
+        return build(body, match.range.first, match.range.last + 1, seconds)
     }
 
     private fun untimedStep(body: String): ParsedStep {
@@ -94,18 +132,47 @@ object RecipeParser {
         return ParsedStep(before.ifBlank { body.take(60) }, seconds, after)
     }
 
-    /** 「1.5 小时」「十五分钟」「半小时」都要能算对；无法解析返回 0（= 不计时）。 */
-    fun toSeconds(amount: String, unit: String): Int {
-        val value = parseNumber(amount) ?: return 0
-        val seconds = when (unit.lowercase()) {
-            "小时", "个小时", "hour", "hours", "hr", "hrs", "h" -> value * 3600
-            "小时半" -> value * 3600 + 1800
-            "分钟", "分", "minute", "minutes", "min", "mins" -> value * 60
-            "秒钟", "秒", "second", "seconds", "sec", "secs" -> value
-            else -> 0.0
+    /** 只接受完整可解释的数字；过长、分组、范围、混合数字及不明确写法均保留原文。 */
+    private fun exactAmount(token: String): BigDecimal? {
+        if (token.isEmpty() || token.length > 32) return null
+        if (asciiDecimal.matches(token)) return token.toBigDecimalOrNull()
+        if (token == "半") return half
+        if (chineseSingle.matches(token)) {
+            return BigDecimal.valueOf(cnDigits.getValue(token[0]).toLong())
         }
-        // 单步超过 12 小时基本是误判，直接丢弃时长，避免出现荒谬的倒计时
-        return if (seconds > 43200) 0 else seconds.toInt()
+        if (chineseTens.matches(token)) {
+            val index = token.indexOf('十')
+            val tens = if (index == 0) 1 else cnDigits.getValue(token[0])
+            val units = if (index == token.lastIndex) 0 else cnDigits.getValue(token[index + 1])
+            return BigDecimal.valueOf((tens * 10 + units).toLong())
+        }
+        return null
+    }
+
+    private fun boundedWholeSeconds(value: BigDecimal): Int {
+        if (value.signum() <= 0 || value > maxSeconds) return 0
+        // Never round a fractional second or clip an overflow into a shorter timer.
+        return try {
+            value.intValueExact()
+        } catch (_: ArithmeticException) {
+            0
+        }
+    }
+
+    /** 「1.5 小时」「十五分钟」「半小时」都要能算对；无法精确解析返回 0（= 不计时）。 */
+    fun toSeconds(amount: String, unit: String): Int {
+        val value = exactAmount(amount) ?: return 0
+        val seconds = when (unit.lowercase()) {
+            "小时", "个小时", "hour", "hours", "hr", "hrs", "h" -> value.multiply(BigDecimal("3600"))
+            "小时半" -> {
+                if (value.stripTrailingZeros().scale() > 0) return 0
+                value.multiply(BigDecimal("3600")).add(BigDecimal("1800"))
+            }
+            "分钟", "分", "minute", "minutes", "min", "mins" -> value.multiply(BigDecimal("60"))
+            "秒钟", "秒", "second", "seconds", "sec", "secs" -> value
+            else -> return 0
+        }
+        return boundedWholeSeconds(seconds)
     }
 
     fun parseNumber(text: String): Double? {
