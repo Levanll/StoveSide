@@ -1,0 +1,219 @@
+name: StoveSide Next draft step order compile-only QA
+on:
+  push:
+    branches: [qa/stove-next-draft-step-order-compile-20261224]
+permissions:
+  contents: read
+concurrency:
+  group: stove-next-draft-step-order-compile
+  cancel-in-progress: false
+jobs:
+  draft-step-order-compile:
+    if: github.repository == 'Levanll/StoveSide'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out exact Next-only QA source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: fixture
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Verify source and minimal Next-only instrumentation overlay
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_EVENT_NAME" == push ]]
+          [[ "$GITHUB_REF" == refs/heads/qa/stove-next-draft-step-order-compile-20261224 ]]
+          parent=aedde9af633ec4cbb4f65744f207be4ffee53271
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git cat-file -p HEAD | sed -n 's/^parent //p')" == "$parent" ]]
+          [[ "$(git rev-parse "$parent^{tree}")" == 439e38e603ca498fdabfad41ef8bf4d92c993483 ]]
+          diff -u <(printf '%s\n' .github/workflows/qa-stove-next-draft-step-order-compile.yml app/build.gradle.kts app/src/androidTest/java/cn/levanll/stoveside/ui/CookingAwakeConfigurationProbeTest.kt app/src/androidTest/java/cn/levanll/stoveside/ui/RecipeDraftOrderingUiTest.kt) <(git diff --name-only "$parent" HEAD | sort)
+          [[ "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/ui/RecipeDraftOrderingUiTest.kt)" == "83fc0fc9ba96b150a790224f8b884c31ab10111d" ]]
+          [[ "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/ui/CookingAwakeConfigurationProbeTest.kt)" == "cf3bd5ee232b69361d00e6030ac6e6f9b8db693e" ]]
+          [[ "$(git hash-object app/build.gradle.kts)" == "910ca36abf92f32720ac922f5d4556ed4909d062" ]]
+          [[ "$(git rev-parse "$parent:app/build.gradle.kts")" == 0537eb0f255603a85a93bc72dde68766bb1b7298 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/MainActivity.kt)" == 5ba20e5492134f390a0875974485a17e1dd0736f ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/StoveApp.kt)" == f3ca8e748dc4fadc8e6d213276cb99b6c1d5c73a ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/StoveDatabase.kt)" == b171e968b0e1eaf2b3abc59c7d48050b3884cf88 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/StoveRepository.kt)" == 018b79c5ef6d49fd040616935d8086f00c8570e7 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/dao/StoveDao.kt)" == cac623e8ef06c3d253fb62e83f21da4c2719f2b2 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/entity/Entities.kt)" == 31981b46d8ff1d0e0da46c7faaa17546909d6cbb ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/domain/RecipeParser.kt)" == 9142fd43d42221dd3fe67bba60a8e1982d8f3935 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/domain/RecipePasteSession.kt)" == 05954e086036ffcee52da92d2a4c62aac4d42c8d ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/i18n/I18n.kt)" == 8f50794a11a5a99cc9a5bd100124b7fb6b2e99dc ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt)" == ed31501ecfca7448fc5b3e17e11a59d29533a635 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt)" == 66075b5bc72e83674cc171e3ed9c78bbe6659493 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeDraftOrder.kt)" == 353423e0adaf6fdb58fc64367cc7af72d7690a18 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeEditorScreen.kt)" == 6439adafe064cc88293987e8ae128384b7102d69 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt)" == 0065fa068012a1ec7cfcbdd2cca52ec6449eb00e ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/ui/screen/RecipeDraftEligibilityTest.kt)" == 5da65a823b4e14b6bf6b87d99fd41cbd795363cf ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/ui/screen/RecipeDraftOrderTest.kt)" == e5870fb7b6ab6eff962fd61bdf87adaf042f7242 ]]
+          [[ "$(git status --porcelain)" == "" ]]
+          test ! -e keystore/keystore.properties
+          test ! -e keystore/release.jks
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          base = subprocess.check_output(["git","show","aedde9af633ec4cbb4f65744f207be4ffee53271:app/build.gradle.kts"]).decode("utf-8")
+          assert base.count('        targetSdk = 34\n') == 1
+          assert base.count('    androidTestImplementation(composeBom)\n') == 1
+          assert 'applicationId = "cn.levanll.stoveside.next"' in base
+          expected = base.replace('        targetSdk = 34\n', '        targetSdk = 34\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n').replace(
+              '    androidTestImplementation(composeBom)\n',
+              '    androidTestImplementation(composeBom)\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n    androidTestImplementation("androidx.compose.ui:ui-test-junit4")\n'
+          )
+          assert base.count('    debugImplementation("androidx.compose.ui:ui-tooling")\n') == 1
+          expected = expected.replace('    debugImplementation("androidx.compose.ui:ui-tooling")\n', '    debugImplementation("androidx.compose.ui:ui-tooling")\n    debugImplementation("androidx.compose.ui:ui-test-manifest")\n')
+          assert expected == Path("app/build.gradle.kts").read_text()
+          print("NEXT_DRAFT_ORDER_MINIMAL_OVERLAY=verified")
+          PY
+      - name: Build Next debug app and instrumentation APKs
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -x "$sdk_root/build-tools/34.0.0/aapt"
+          test -x "$sdk_root/build-tools/34.0.0/apksigner"
+          test -x "$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          [[ ! -e app/build/test-results/testDebugUnitTest && ! -L app/build/test-results/testDebugUnitTest ]]
+          timeout 17m gradle --no-daemon --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify exact named draft step order JVM test results
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          cls = "cn.levanll.stoveside.ui.screen.RecipeDraftOrderTest"
+          expected = [
+              "moveUpCarriesCompleteStepAndKeepsOriginalImmutable",
+              "moveDownCarriesCompleteStepAndReversalUsesFreshNeighbor",
+              "boundaryAndInvalidDirectionsNeverMove",
+              "repeatedOldMoveOrChangedNeighborCannotMoveAgain",
+              "editAfterReorderResolvesTokenNotFormerIndex",
+              "removeAfterReorderResolvesTokenNotFormerIndex",
+              "deletedTokenCannotEditOrRemoveOrMoveReplacement",
+              "oldPasteGenerationCannotMutateReusedTokens",
+              "ambiguousTokenAnywhereRefusesEveryOperation",
+              "nonDraftRowsRefuseOperationsEvenOnDifferentToken",
+              "editorTransformCannotChangeIdentity",
+              "renderedKeysFollowTokensAcrossMovesAndNeverAliasNewPaste",
+              "extremeTemporaryTokensAndEqualFieldsRemainDistinct",
+          ]
+          directory = Path("app/build/test-results/testDebugUnitTest")
+          target = directory / ("TEST-" + cls + ".xml")
+          assert directory.is_dir() and not directory.is_symlink() and target.is_file() and not target.is_symlink()
+          assert list(directory.rglob(target.name)) == [target]
+          assert 0 < target.stat().st_size <= 1024*1024
+          raw = target.read_bytes()
+          assert b"<!DOCTYPE" not in raw.upper() and b"<!ENTITY" not in raw.upper()
+          suite = ET.fromstring(raw)
+          assert suite.tag == "testsuite" and suite.get("name") == cls
+          assert suite.get("tests") == "13" and suite.get("failures") == "0"
+          assert suite.get("errors") == "0" and suite.get("skipped") == "0"
+          cases = suite.findall("testcase")
+          assert len(cases) == 13 and all(case.get("classname") == cls for case in cases)
+          names = [case.get("name") for case in cases]
+          assert len(set(names)) == 13 and set(names) == set(expected)
+          for case in cases:
+              assert all(case.find(tag) is None for tag in ("failure","error","skipped"))
+          # Exact named class only; no unrelated suite zero-skip claim.
+          for name in expected:
+              print("QA_DRAFT_ORDER_JVM_PASS=" + cls + "#" + name)
+          print("QA_DRAFT_ORDER_JVM_NAMED_ACCEPTANCE=13:0:0:0")
+          PY
+      - name: Verify exact debug app and test APK identities (compile only)
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          tools="$sdk_root/build-tools/34.0.0"
+          analyzer="$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          dir="$(mktemp -d "$RUNNER_TEMP/stove-draft-step-order-compile.XXXXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          app=app/build/outputs/apk/debug/app-debug.apk
+          test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          for role in app test; do
+            file="$app"
+            [[ "$role" != test ]] || file="$test_apk"
+            test -s "$file"
+            timeout 30s "$tools/aapt" dump badging "$file" > "$dir/$role.badging"
+            timeout 30s "$analyzer" manifest print "$file" > "$dir/$role.xml"
+            timeout 30s "$tools/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$file" > "$dir/$role.signer"
+            sha256sum "$file"
+          done
+          python3 - "$dir" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          A='{http://schemas.android.com/apk/res/android}'
+          pkg="cn.levanll.stoveside.next.debug"
+          def read(role, ext):
+              path=root/(role+"."+ext)
+              assert 0 < path.stat().st_size <= 1024*1024
+              return path.read_text(encoding="utf-8")
+          def manifest(role):
+              raw=read(role,"xml")
+              assert "<!DOCTYPE" not in raw.upper() and "<!ENTITY" not in raw.upper()
+              m=ET.fromstring(raw)
+              assert m.tag=="manifest"
+              return m
+          def signer(role):
+              lines=read(role,"signer").splitlines()
+              assert "Verifies" in lines
+              assert [x for x in lines if x.startswith("Number of signers:")]==["Number of signers: 1"]
+              digests=[x.split(": ",1)[1] for x in lines if re.match(r"Signer #[0-9]+ certificate SHA-256 digest:",x)]
+              assert len(digests)==1 and re.fullmatch(r"[0-9a-f]{64}",digests[0])
+              return digests[0]
+          for role, expected in [("app",pkg),("test",pkg+".test")]:
+              badging=read(role,"badging").splitlines()
+              packages=[x for x in badging if x.startswith("package:")]
+              assert len(packages)==1 and packages[0].startswith("package: name='"+expected+"' ")
+              assert [x for x in badging if x.startswith("sdkVersion:")]==["sdkVersion:'24'"]
+              assert [x for x in badging if x.startswith("targetSdkVersion:")]==["targetSdkVersion:'34'"]
+              manifest_xml=manifest(role)
+              assert manifest_xml.get("package")==expected
+              sdk=manifest_xml.findall("uses-sdk")
+              assert len(sdk)==1 and sdk[0].get(A+"minSdkVersion")=="24" and sdk[0].get(A+"targetSdkVersion")=="34"
+              if role=="app":
+                  assert "versionCode='8' versionName='1.0.7'" in packages[0]
+                  assert "application-debuggable" in badging
+                  assert "application-label:'灶暖 Next'" in badging
+                  assert "application-label-en:'StoveSide Next'" in badging
+                  apps=manifest_xml.findall("application")
+                  assert len(apps)==1
+                  a=apps[0]
+                  assert a.get(A+"name")=="cn.levanll.stoveside.StoveApp" and a.get(A+"debuggable")=="true"
+                  launch=[x for x in a.findall("activity") if x.get(A+"name")=="cn.levanll.stoveside.MainActivity"]
+                  assert len(launch)==1 and launch[0].get(A+"exported")=="true"
+                  providers=[x for x in a.findall("provider") if x.get(A+"name")=="androidx.core.content.FileProvider"]
+                  assert len(providers)==1 and providers[0].get(A+"authorities")==pkg+".fileprovider"
+                  assert providers[0].get(A+"exported")=="false"
+              else:
+                  ins=manifest_xml.findall("instrumentation")
+                  assert len(ins)==1 and ins[0].get(A+"name")=="androidx.test.runner.AndroidJUnitRunner" and ins[0].get(A+"targetPackage")==pkg
+              print("QA_DEBUG_APK="+expected)
+          cert=signer("app")
+          assert signer("test")==cert
+          print("QA_DEBUG_SIGNER_SHA256="+cert)
+          print("NEXT_DRAFT_ORDER_COMPILE_ACCEPTANCE=passed")
+          PY
