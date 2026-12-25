@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -63,7 +64,7 @@ internal fun SettingsScreen(
     var alarmMode by remember { mutableStateOf(AlarmPrefs.mode) }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().testTag("qa_b2b_settings_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -301,6 +302,7 @@ private fun ExportControls(
     onPrepare: (ExportView) -> Unit, onChoose: (ExportView) -> Unit, onCancel: (ExportView) -> Unit,
 ) {
     val full = kind == DocumentTransferKind.FullCopy
+    val qaPrefix = if (full) "qa_b2b_full" else "qa_b2b_template"
     val phase = view?.phase ?: ExportPhase.Idle
     Spacer(Modifier.height(6.dp))
     Text(
@@ -316,17 +318,17 @@ private fun ExportControls(
     when (phase) {
         ExportPhase.Ready -> {
             OutlinedButton(enabled = canAct && ownsPhase, onClick = { view?.let(onChoose) },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text(I18n.t("选择保存位置", "Choose where to save")) }
+                modifier = Modifier.heightIn(min = 48.dp).testTag("$qaPrefix-choose")) { Text(I18n.t("选择保存位置", "Choose where to save")) }
             OutlinedButton(enabled = canAct && ownsPhase, onClick = { view?.let(onCancel) },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text(I18n.t("取消", "Cancel")) }
+                modifier = Modifier.heightIn(min = 48.dp).testTag("$qaPrefix-cancel")) { Text(I18n.t("取消", "Cancel")) }
         }
         ExportPhase.Capturing -> {
             OutlinedButton(enabled = canAct && ownsPhase, onClick = { view?.let(onCancel) },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text(I18n.t("取消", "Cancel")) }
+                modifier = Modifier.heightIn(min = 48.dp).testTag("$qaPrefix-cancel")) { Text(I18n.t("取消", "Cancel")) }
         }
         ExportPhase.AwaitingDocument, ExportPhase.Writing -> Unit
         else -> OutlinedButton(enabled = canAct && busy == null, onClick = { view?.let(onPrepare) },
-            modifier = Modifier.heightIn(min = 48.dp)) {
+            modifier = Modifier.heightIn(min = 48.dp).testTag("$qaPrefix-prepare")) {
             Text(if (full) I18n.t("准备数据副本", "Prepare data copy") else I18n.t("准备模板文件", "Prepare template file"))
         }
     }
@@ -336,7 +338,7 @@ private fun ExportControls(
             I18n.t("另一项导出正在进行或清理，请等待。", "An export is in progress or finishing cleanup. Please wait.")
         else -> null
     }
-    if (availability != null) Text(availability, style = MaterialTheme.typography.bodySmall)
+    if (availability != null) Text(availability, modifier = Modifier.testTag("$qaPrefix-availability"), style = MaterialTheme.typography.bodySmall)
     val status = when (phase) {
         ExportPhase.Idle -> null
         ExportPhase.Capturing -> I18n.t("正在准备快照…", "Preparing snapshot…")
@@ -388,7 +390,7 @@ private fun ExportControls(
     }
     if (status != null) {
         Spacer(Modifier.height(6.dp))
-        Text(status, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        Text(status, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$qaPrefix-status"),
             style = MaterialTheme.typography.bodySmall)
     }
 }

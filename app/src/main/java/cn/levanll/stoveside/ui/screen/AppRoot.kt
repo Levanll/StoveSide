@@ -28,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -133,18 +134,21 @@ fun AppRoot(vm: StoveViewModel) {
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
+                    modifier = Modifier.testTag("qa_b2b_nav_0"),
                     selected = tab == 0,
                     onClick = { selectTab(0) },
                     icon = { Icon(Icons.Outlined.Timer, contentDescription = null) },
                     label = { Text(I18n.t("在煮", "Cooking")) },
                 )
                 NavigationBarItem(
+                    modifier = Modifier.testTag("qa_b2b_nav_1"),
                     selected = tab == 1,
                     onClick = { selectTab(1) },
                     icon = { Icon(Icons.Outlined.MenuBook, contentDescription = null) },
                     label = { Text(I18n.t("食谱", "Recipes")) },
                 )
                 NavigationBarItem(
+                    modifier = Modifier.testTag("qa_b2b_nav_2"),
                     selected = tab == 2,
                     onClick = { selectTab(2) },
                     icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
