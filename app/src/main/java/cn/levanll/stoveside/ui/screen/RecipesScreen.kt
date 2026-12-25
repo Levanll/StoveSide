@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +55,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.levanll.stoveside.data.entity.Recipe
@@ -285,7 +287,9 @@ fun RecipesScreen(
             items(visibleRecipes, key = { it.id }) { r ->
                 val position = duplicateNamePositions[r.id]
                 val actionLabels = recipeActionLabels(r.name, position, I18n::t)
-                val viewStepsLabel = recipeViewStepsLabel(r.name, position, I18n::t)
+                val hasNote = r.note.isNotBlank()
+                val viewStepsLabel = recipeViewStepsLabel(r.name, position, hasNote = hasNote, translate = I18n::t)
+                val viewStepsText = recipeViewStepsActionText(hasNote, I18n::t)
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -304,13 +308,16 @@ fun RecipesScreen(
                                         selectedRecipeId = r.id
                                     }
                                 },
-                                modifier = Modifier.semantics { contentDescription = viewStepsLabel },
-                            ) { Text(I18n.t("查看步骤", "View steps")) }
-                            if (r.note.isNotBlank()) {
+                                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .semantics { contentDescription = viewStepsLabel },
+                            ) { Text(viewStepsText) }
+                            if (hasNote) {
                                 Text(
                                     r.note,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
