@@ -24,14 +24,26 @@ private fun RecipeNamePosition?.zhSuffix(): String =
 private fun RecipeNamePosition?.enSuffix(): String =
     this?.let { " (${it.ordinal} of ${it.total} recipes with this name)" }.orEmpty()
 
+internal fun recipeViewStepsActionText(
+    hasNote: Boolean,
+    translate: (zh: String, en: String) -> String,
+): String = if (hasNote) {
+    translate("查看备注与步骤", "View notes & steps")
+} else {
+    translate("查看步骤", "View steps")
+}
+
 internal fun recipeViewStepsLabel(
     name: String,
     position: RecipeNamePosition?,
+    hasNote: Boolean = false,
     translate: (zh: String, en: String) -> String,
-): String = if (name.isBlank()) {
-    translate("查看步骤", "View steps")
-} else {
-    translate("查看步骤：$name${position.zhSuffix()}", "View steps: $name${position.enSuffix()}")
+): String = recipeViewStepsActionText(hasNote) { zh, en ->
+    if (name.isBlank()) {
+        translate(zh, en)
+    } else {
+        translate("${zh}：$name${position.zhSuffix()}", "$en: $name${position.enSuffix()}")
+    }
 }
 
 internal data class RecipeActionLabels(val cook: String, val delete: String)

@@ -39,4 +39,15 @@ class RecipeSearchTest {
         assertFalse(recipeMatchesSearch("", "\uff21BC \u2460", "1"))
         assertTrue(recipeMatchesSearch("", "spice 100%", "%"))
     }
+
+    @Test
+    fun fullNoteTailRemainsSearchableBeyondTheCatalogPreview() {
+        val note = (1..24).joinToString("\n") { "Ingredient $it" } + "\n香菜 cafe\u0301 末尾"
+        assertTrue(recipeMatchesSearch("汤", note, "香菜"))
+        assertTrue(recipeMatchesSearch("汤", note, "CAF\u00c9"))
+        assertTrue(recipeMatchesSearch("汤", note, "末尾"))
+        assertFalse(recipeMatchesSearch("汤", note, "not in note"))
+        assertTrue(recipeMatchesSearch("汤", "盐", "盐"))
+        assertFalse(recipeMatchesSearch("汤", " \n\t", "盐"))
+    }
 }
