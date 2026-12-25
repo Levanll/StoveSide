@@ -1,0 +1,334 @@
+{
+  "cn.levanll.stoveside.NextRestoreUnavailableTest": [
+    "restorePolicyAlwaysReturnsTypedUnavailable"
+  ],
+  "cn.levanll.stoveside.NextUpdateUnavailableTest": [
+    "checkFailsClosedWithoutAnUpdateOffer"
+  ],
+  "cn.levanll.stoveside.OwnedDownloadTest": [
+    "canceledAtIoHandoffDeletesNewFileWithoutPublishingOrTouchingOlderFile",
+    "onlySuccessfulPublicationKeepsTheNewOwnedFile"
+  ],
+  "cn.levanll.stoveside.RecipeActionLabelsTest": [
+    "bothActionsIdentifyEachRecipeInBothLanguages",
+    "onlyDuplicateExactNamesHavePositionsInTheFullListOrder",
+    "blankNamesKeepUsableGenericLabels"
+  ],
+  "cn.levanll.stoveside.RecipeParserTest": [
+    "parses chinese minutes",
+    "parses english units",
+    "chinese numerals",
+    "unparseable text is kept as a note",
+    "absurd duration dropped",
+    "version comparison",
+    "half hour with counter",
+    "english single h unit",
+    "whole complete quantities and exact fractional units are accepted",
+    "invalid complete amounts stay untimed and preserve all text",
+    "first complete time wins and invalid first amount is not skipped",
+    "untimed rejected long lines retain Unicode code points and notes",
+    "public timer conversion rejects nonfinite overflow and inexact seconds"
+  ],
+  "cn.levanll.stoveside.RecipePasteSessionTest": [
+    "freshPreviewMatchesExactSourceAndKeepsParsedMetadata",
+    "replacingOrClearingTextInvalidatesOldUseEvenWhenEditedBack",
+    "reopeningOrReparsingTheSameTextDoesNotAcceptOldCallback"
+  ],
+  "cn.levanll.stoveside.RecipeSearchTest": [
+    "emptyQueryMatchesEvenBlankFields",
+    "partialNameAndNoteMatchesIgnoreCase",
+    "matchesChineseAndTreatsPunctuationLiterally",
+    "matchesCanonicalFormsInNamesAndNotes",
+    "preservesAccentsWidthAndLiteralMatches"
+  ],
+  "cn.levanll.stoveside.RecipeViewStepsLabelTest": [
+    "namesAndBlankFallbackInBothLanguages",
+    "duplicatedNamesUseTheExistingCatalogOrdinalInBothLanguages"
+  ],
+  "cn.levanll.stoveside.ReleaseNotesPreviewTest": [
+    "shortOrEmptyNotesDoNotNeedExpansion",
+    "exactLimitDoesNotTruncateAstralCodePoint",
+    "longPreviewCountsCodePointsRatherThanUtf16Units"
+  ],
+  "cn.levanll.stoveside.TimeTextTest": [
+    "extend before due keeps original deadline plus one minute",
+    "extend exactly at due gives full minute",
+    "extend 40s overdue gives full minute not 20s",
+    "extend 60s overdue still gives full minute",
+    "extend long overdue gives full minute",
+    "repeated extend after overdue accumulates",
+    "clock never displays zero for a positive fraction of a second",
+    "clock rounds at minute and hour boundaries but not exact seconds",
+    "clock rounds Long MAX without overflow"
+  ],
+  "cn.levanll.stoveside.UntimedRecipeTextTest": [
+    "longUntimedStepKeepsTheRestOfItsInstructionsInNotes",
+    "pastePreviewKeepsASupplementaryCharacterWholeAtTheTitleBoundary",
+    "shortUntimedTextKeepsItsOriginalTitleAndEmptyNote",
+    "exactTitleBoundaryDoesNotIntroduceASeparateNote",
+    "timedStepKeepsExistingTitleDurationAndNote"
+  ],
+  "cn.levanll.stoveside.UpdateApkAssetTest": [
+    "picksTheCanonicalAssetInEitherOrder",
+    "rejectsUnavailableOrAmbiguousCanonicalAssets"
+  ],
+  "cn.levanll.stoveside.UpdateArchiveCheckTest": [
+    "eligibilityUsesTheParsedPackageAndStrictLongVersionOrder",
+    "missingOrInvalidMetadataCannotOfferInstallation"
+  ],
+  "cn.levanll.stoveside.UpdateOfferTest": [
+    "sameOrOlderVersionIsNotOfferedEvenWithAnApk",
+    "newerVersionWithoutAnApkHasADistinctStatus",
+    "onlyNewerVersionWithAnApkIsDownloadable"
+  ],
+  "cn.levanll.stoveside.UpdateReleaseTagTest": [
+    "acceptsCanonicalStableTagsWithinComparatorRange",
+    "rejectsMissingMalformedAndOverflowingTags"
+  ],
+  "cn.levanll.stoveside.backup.FullCopyPreparationTest": [
+    "frozenLegacyV1EmptyBytesExact",
+    "frozenLegacyMappedFieldsHistoryAndEscapesExact",
+    "frozenLegacyNonemptyLiteralWithNullOmissionAndControlEscape",
+    "tieOrderDeterministicAndNoHistoryFilter",
+    "encodedBytesOwnedAndNoMutableAlias",
+    "smallExactByteLimitBoundaryAndOneLess",
+    "actualSixteenMiBExactAndAmplifiedOneByteOverflow",
+    "malformedSurrogatesAndUnsupportedLanguageReject",
+    "everyObservedMappingCheckpointPropagatesCancellation",
+    "everyObservedEncoderCheckpointPropagatesCancellation",
+    "wrappedAndSuppressedCancellationNeverConvertedToFailure",
+    "ordinaryEncoderFailureCannotMasqueradeAsLimitOrSuccess",
+    "suppressedCloseLimitDoesNotOverrideOrdinaryPrimary",
+    "suppressedCodingIsNotPrimaryInvalidButCausalCodingIs"
+  ],
+  "cn.levanll.stoveside.data.FullCopySnapshotTest": [
+    "emptySnapshotIsComplete",
+    "preservesEveryRepresentableLegacyField",
+    "detachesAndProtectsLists",
+    "rejectsInvalidOrUnorderedPrimaryIds",
+    "rejectsOnlyActualOrphanLinks",
+    "rejectsDuplicateParentOrderWithoutRenumbering",
+    "signedIntAndBooleanWidthsAreExact",
+    "rowBudgetAtBoundaryAndOverflow",
+    "textBudgetAtBoundaryAndOverflow",
+    "exactUtf8IncludingNullAndSupplementary",
+    "sharedProjectionBudgetRejectsBeforeDecodingOverflow",
+    "validationCheckpointPropagatesCancellation",
+    "malformedUtf8NeverReplaced"
+  ],
+  "cn.levanll.stoveside.data.RecipeCopyContractTest": [
+    "exactDisplayedSourceBecomesOnlyIndependentDraftFields",
+    "requestOwnsDisplayedListBeforeCallerMutation",
+    "changedRecipeFieldsNeverCreateDraft",
+    "changedStepFieldsAndAddedOrRemovedRowsNeverCreateDraft",
+    "malformedDisplayedIdentitiesOrdersAndDurationRefuseRequest",
+    "malformedStoredIdentitiesOrdersAndWideValuesRefuseResult",
+    "preservesExactLargeSupportedSecondsAndEmptyStepList",
+    "preservesBlankNamesWhitespaceAndUnicodeWithoutNormalization",
+    "rejectsMalformedUtf8AndUnpairedDisplayedSurrogates",
+    "stepCountBoundaryAcceptsExactLimitAndRefusesOneMore",
+    "aggregateByteBoundaryIncludesRecipeAndStepFields",
+    "rawRowBytesDoNotEscapeIntoDraft"
+  ],
+  "cn.levanll.stoveside.data.TemplateAppendGuardsTest": [
+    "prospectiveStorageAndTextBoundariesAreConservative",
+    "prospectiveRecipeAndStepCountsIncludeAllNewTemplates",
+    "generatedIdsRejectCollisionsAndInvalidCountsWithinEachTable",
+    "receiptIsSingleUseAndBoundToOpaqueIssuer"
+  ],
+  "cn.levanll.stoveside.data.TemplateCatalogMappingTest": [
+    "emptyCatalogIsValid",
+    "exactMetadataCanonicalOrdersAndUnusualLocalIntsAreRetained",
+    "rejectMalformedIdentityOrProjectionCounts",
+    "invalidBooleanLongNarrowingAndNulAreRejected",
+    "countAndTextCapsRejectBeforeReturningSnapshot"
+  ],
+  "cn.levanll.stoveside.data.TemplateExportMappingTest": [
+    "joinsAndOrdersWithoutExportingIdsOrHistory",
+    "rejectsMissingParentDuplicateIdentityOrCompositeOrder",
+    "validatesLongRangesBeforeNarrowingEvenIfCallerSuppliesBadRows",
+    "wholeRejectionForCountEmptyOrUnsupportedText"
+  ],
+  "cn.levanll.stoveside.domain.StepExtensionTest": [
+    "rejectsUnsupportedStatusAndDurationOverflow",
+    "keepsExistingDueMathAndUntimedBehavior",
+    "checksBothLongBasesAtExactBoundary",
+    "feedbackIdentityChangesWithPromptOccurrenceButNotNote"
+  ],
+  "cn.levanll.stoveside.domain.templates.TemplateAppendPlannerTest": [
+    "exactDedupAndSameNameDifferentContentIsAnExplicitAdd",
+    "exactCaseWhitespaceOrderAndHashCollisionDoNotDeduplicate",
+    "exactCatalogRecheckIncludesIdentityRevisionAndOrder",
+    "duplicateOnlyPlanAndExistingOddDurationDoNotAlterAnything",
+    "planCopiesCallerListsAndRejectsChangedDestination",
+    "invalidCatalogIdentityAndLimitsFailClosed",
+    "typedInputStillRequiresWireLimits",
+    "repeatPlansAreDeterministicAndReturnedListsAreReadOnly",
+    "forgedDispositionCannotOverrideRecheckedSourceOrStaleness"
+  ],
+  "cn.levanll.stoveside.domain.templates.TemplateInputReaderTest": [
+    "partialReadsAndSuccessfulCloseBeforeExactDecode",
+    "exactByteLimitAndOneSentinelRejectWithoutReadingMore",
+    "strictDecoderRejectionsAndLegacyNotAccepted",
+    "noOpenOnStaleAndNullOrThrowAreTyped",
+    "zeroOrInvalidReadCountAndPartialThrowNeverDecode",
+    "closeFailureRejectsEvenValidBytes",
+    "ownerLostDuringOpenReadAndCloseDoesNotPublish",
+    "canceledContextAtOpenReadAndCloseNeverReturnsValid",
+    "cancellationFromReaderClosesAndPropagates"
+  ],
+  "cn.levanll.stoveside.domain.templates.TemplateWireTest": [
+    "exactSecondsAndUnicodeRoundTrip",
+    "noLegacyBackupIdentityHistoryOrUnknownFields",
+    "duplicateMissingWrongTypesAndExactFieldNames",
+    "rejectsCoercionInvalidNumbersAndTrailingSyntax",
+    "byteCountUtf8AndTextBoundaries",
+    "recipePerRecipeAndTotalCountsAndMeaningfulStep",
+    "callerCreatedInvalidBundleCannotBeEncoded",
+    "deeplyNestedUnknownValueIsRejectedBeforeTraversal",
+    "invalidUtf8VariantsAreNeverReplacementDecoded",
+    "exactWriterByteBoundaryWithSupplementaryAndEscapes",
+    "decodedListsCannotBeMutatedAndFormatTextStaysExact"
+  ],
+  "cn.levanll.stoveside.ui.CookDeletionResultTest": [
+    "staleOrUnknownDeleteNeverRequestsStop",
+    "confirmedDeleteRequestsStopOnceAndReportsKnownFailure",
+    "cancellationPropagatesWithoutRetry"
+  ],
+  "cn.levanll.stoveside.ui.CoordinatedExportAssemblyTest": [
+    "fullEmptyAndTemplateBothUseSharedLeaseAndNames",
+    "templateEmptyAndFullLimitNeverRegister",
+    "captureCancelKeepsLeaseUntilActualJobDrainAcrossRoots",
+    "jobCompletionDuringTerminalPublicationWaitsForFrameDrain",
+    "registerDisposeAndReturnedHandleCleanupBlockNewRoot",
+    "synchronousPrelaunchCallbackNeverLaunchesEvenRegisterThrows",
+    "synchronousValidLaunchThenOrdinaryThrowWritesOnlyAfterUnregisterAndLaunchDrain",
+    "synchronousNullInvalidAndCanceledLaunchNeverWrite",
+    "validUriReentryCancelAndDuplicateCannotConsume",
+    "writingPublicationDisposeStillUnregistersDetachedHandleBeforeRelease",
+    "validResultUnregisterFailureBlocksWriterAndNeverRetries",
+    "canceledPublicationAndRefusedLazyAttachNeverInvokeCapture",
+    "templateAwaitingLeaveRevokesOldCallbackAndPreservesUnconfirmed",
+    "chosenWriteSurvivesTabChangeButDisposeKeepsLeaseThroughPhysicalDrain",
+    "throwingValidatorAndStaleResultDoNotOpenProvider",
+    "failedMainCompletionPostNeverForceReleasesLease",
+    "synchronousBusyPublicationRevokesBeforeCaptureAdmission",
+    "cancellationReentryAfterLazyTicketAttachDrainsActualCanceledJob",
+    "leaveReenterBusyReleaseCannotCancelNewOtherLane",
+    "leaveAndReenterWithoutAttemptPreservesViews",
+    "clockReentrantChooseCannotConsumeSameReadyTwice",
+    "scopeCanceledByUnregisterOrdinaryThrowReleasesWithoutWrite",
+    "scopeCanceledInsideLaunchBeforeResultDrainsAwaitingLease"
+  ],
+  "cn.levanll.stoveside.ui.DocumentTransferCoordinatorTest": [
+    "oneHolderAcrossAllThreeTransferKinds",
+    "disposedRootKeepsLeaseUntilExactActualCompletion",
+    "readCompletionRetainsLeaseForPreviewAndNewConfirmTicket",
+    "cancellationBeforeAttachRevokesAndLateAttachCannotAffectNewHolder",
+    "fabricatedAndDuplicateIdentitiesNeverReleaseCurrentHolder",
+    "reentrantReleasePublicationMayAcquireNewHolderWithoutOldCleanup",
+    "reentrantUnchosenReleaseDoesNotClobberReplacementAndBusyPublicationIsExact",
+    "independentNewProcessModelDoesNotResumeOldRequest"
+  ],
+  "cn.levanll.stoveside.ui.FullCopyDocumentWriterTest": [
+    "exactBytesChunkedOneOpenFlushClose",
+    "nullDeniedWriteFlushCloseFailureNeverRetry",
+    "wrappedAndSuppressedCancellationOutranksPrimaryIo",
+    "actualInactiveContextDuringBlockedProviderNullOrIoCannotReportFalse",
+    "actualInactiveDuringCloseCannotReportSuccess",
+    "exactLimitPreparedWritesOnlyBoundedChunks"
+  ],
+  "cn.levanll.stoveside.ui.StepCompletionResultTest": [
+    "rejectedUnconfirmedNeverRequestServices",
+    "committedRequestOrderAndKnownFailures",
+    "cancellationPropagatesAndDoesNotContinue",
+    "nextActivationChecksClockAndDurationBounds",
+    "onlyConfirmedRequestFailuresAreEligibleForRootWarning"
+  ],
+  "cn.levanll.stoveside.ui.StepExtensionResultTest": [
+    "rejectedUnconfirmedAndUntimedHaveNoReminderEffects",
+    "committedTimedEffectOrderAndKnownStopFailures",
+    "cancellationIsRethrownBeforeOtherEffects",
+    "feedbackTracksClickedRowAndCommittedTimerNotDifferentPrompt"
+  ],
+  "cn.levanll.stoveside.ui.StepPauseResultTest": [
+    "onlyOneAffectedRowRequestsStop",
+    "synchronousExpectedStopFailuresAreReportedWithoutRetry",
+    "cancellationAndUnexpectedExceptionsPropagate"
+  ],
+  "cn.levanll.stoveside.ui.StepStartResultTest": [
+    "onlyOneAffectedRowRequestsService",
+    "synchronousExpectedServiceFailuresAreReportedWithoutRetry",
+    "cancellationAndUnexpectedExceptionsPropagate"
+  ],
+  "cn.levanll.stoveside.ui.TemplateDocumentWriterTest": [
+    "boundedExactBytesAndOneOpenClose",
+    "invalidInputNeverOpensAndNullOrDeniedFails",
+    "writeFlushCloseFailuresAreUnconfirmedWithoutRetry",
+    "cancellationAfterOpenStillClosesWithoutWriting"
+  ],
+  "cn.levanll.stoveside.ui.TemplateExportOwnerTest": [
+    "invalidAndEmptyNoPickerAndNoWrite",
+    "readySnapshotImmutableExplicitAndSingleWrite",
+    "canceledCaptureAndLateCallbackCannotAffectNewRequest",
+    "staleVisibleButtonCannotChooseCancelOrPrepareReplacement",
+    "synchronousRegisterCallbackRejectedBeforeLaunch",
+    "synchronousLaunchCallbackConsumedOnceEvenIfLaunchThenThrows",
+    "registerAndLaunchExceptionsNoResurrection",
+    "nullAndMalformedUriNoWrite",
+    "disposeDuringRegisterAndRecreatedOwnerRejectOldCallback",
+    "chosenWriteSurvivesTabExitButDisposalCancelsAndSuppressesResult"
+  ],
+  "cn.levanll.stoveside.ui.TemplateImportOwnerTest": [
+    "explicitChoicePreviewThenSeparateExactConfirmOnce",
+    "zeroAddCannotConfirmAndCancellationReleasesPreview",
+    "canceledRejectedAndInvalidUriNeverRead",
+    "synchronousRegisterResultRejectedAndStaleHandleUnregistered",
+    "synchronousLaunchResultAcceptedExactlyOnceEvenIfLaunchThrows",
+    "registerAndLaunchFailureNeverStartRead",
+    "oldCallbacksViewsAndCompletionsCannotAffectNewRequest",
+    "stopAppendWaitsForExactWorkerCompletionAndSuppressesCommittedResult",
+    "reentrantCancelDuringReadingOrConfirmingPublicationStartsNoWorker",
+    "reentrantStoppingCompletionAndNewJobNeverCancelsNewJob",
+    "workerStartFailureBeforeAttachEndsAfterAttachWaitsAndDisposeRevokes"
+  ],
+  "cn.levanll.stoveside.ui.screen.RecipeDraftEligibilityTest": [
+    "emptyWhitespaceAndInvalidDurationDoNotEnableSave",
+    "titleNoteAndPositiveDurationAreIndependentlySufficient"
+  ],
+  "cn.levanll.stoveside.ui.screen.StepReaderSelectionTest": [
+    "openingAndClosingSameStep",
+    "switchingStepsReplacesSelectionAndCanReturnToFirst",
+    "allThreeIdentityFieldsAreSignificant"
+  ],
+  "cn.levanll.stoveside.ui.RecipeDraftOwnerTest": [
+    "survivingRowRemainsTargetAndDeletedIdenticalRowNeverRevives",
+    "sameFieldReentryAndEqualValueAbaRefuseOldReceipt",
+    "unrelatedFieldReentryPreservesLatestAffectedReceipt",
+    "minuteWarningAndValidEqualEventsAreReceiptedAndKeepDuration",
+    "nestedMinuteEventCannotAttachOldWarning",
+    "preattachmentDisposalCannotClearSuccessorOpening",
+    "nestedAddCannotRewindTemporaryOrderOrAttachOldScroll",
+    "pasteSameSourceReparseAndReopenRejectStalePreview",
+    "nestedEqualPastePublicationCannotResurrectOuterNameOrSheet",
+    "saveReservationReentryDisposalRefusesDispatchAndDoesNotClearNewOwner",
+    "saveSnapshotDispatchOnceAndTerminalFailureRetainsExactRows",
+    "dispatchedDetachedResultAndReentrantTerminalCannotAffectLaterOpening",
+    "identityExhaustionDoesNotWrapOrPartiallyApplyAndCanRetire",
+    "freshValidMinuteReceiptCannotAttachAfterNestedWarning",
+    "reopenedIdenticalManualRowAndOldCloseAreNotCurrent",
+    "sameOwnerFailureTerminalReentryInvalidatesOldTerminalReceipt",
+    "reserveCapacityIncludesTerminalAndSnapshotsAreDefensive",
+    "productionSaveRunnerPrelaunchDisposalDoesNotLaunchOrPersist",
+    "productionSaveRunnerDispatchOnceAndDetachedCompletionStillRefreshes",
+    "productionSaveRunnerOrdinarySuccessInvokesExactlyOneCompletion",
+    "productionSaveRunnerSuppressesLateCompletionAfterTerminalPublication",
+    "productionSaveRunnerConstraintNoticePersistsThroughEditUntilNextSave",
+    "discardKeepDismissAndConfirmOnlyConsumeExactLiveRequest",
+    "discardConsumptionPublicationCannotCloseNewConfirmationOrNewOwner",
+    "controllerReplacementWithEqualNumericIdsRejectsOldLifetimeAndRow",
+    "publishedPastePreviewHasFrozenStepsAndExactSnapshotIdentity",
+    "discardReservesCompletionCapacityAndDoesNotTrapAtExhaustion",
+    "appendedRowsRemainAtEndAndReachableByCurrentOrderWithoutIndexTargets"
+  ]
+}
