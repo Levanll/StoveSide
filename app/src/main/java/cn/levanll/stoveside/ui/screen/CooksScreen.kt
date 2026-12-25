@@ -286,6 +286,9 @@ private fun CookCard(vm: StoveViewModel, cook: CookView, onCookActionMessage: (S
                     )
                 }
             }
+            if (cook.cook.status == "done") {
+                CookCompletionRecordLine(cook)
+            }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             cook.steps.forEach { sv ->
                 StepRow(vm, cook, sv, onCookActionMessage)
@@ -298,6 +301,30 @@ private fun CookCard(vm: StoveViewModel, cook: CookView, onCookActionMessage: (S
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CookCompletionRecordLine(cook: CookView) {
+    val steps = cook.steps.map { it.step }
+    val zone = try { java.util.TimeZone.getDefault() } catch (_: RuntimeException) { null }
+    val record = cookCompletionRecordTime(cook.cook, steps, zone)
+    val text = cookCompletionRecordText(record, I18n::t) ?: return
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Text(
+            text.label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        text.timestamp?.let { timestamp ->
+            Text(
+                timestamp,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
