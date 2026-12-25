@@ -920,9 +920,14 @@ class DraftRowIdentityUiTest {
 
     private inline fun stage(phase: Phase, block: () -> Unit) {
         locator = Locator.ADMISSION
+        Log.i("ROW_STAGE_DIAG","ENTER_${phase.name}")
         try { block() }
-        catch (failure: Throwable) { throw AssertionError("PHASE_${phase.name}_LOCATOR_${locator.name}") }
+        catch (failure: Throwable) {
+            Log.i("ROW_STAGE_DIAG","FAIL_${phase.name}_LOCATOR_${locator.name}")
+            throw AssertionError("PHASE_${phase.name}_LOCATOR_${locator.name}")
+        }
         Log.i(tag,phase.name)
+        Log.i("ROW_STAGE_DIAG","PASS_${phase.name}")
     }
 
     @Test fun actualDraftRowsNormalEn() = runBlocking<Unit> { exercise(true) }
@@ -1023,7 +1028,10 @@ class DraftRowIdentityUiTest {
                 recipesEmpty()
             }
         } finally {
-            try { scenario?.close() }
+            try {
+                scenario?.close()
+                Log.i("ROW_STAGE_DIAG","SCENARIO_CLOSE_OK")
+            }
             finally {
                 activeScenario = null
                 activityIdentity = null
@@ -1040,6 +1048,7 @@ class DraftRowIdentityUiTest {
                     restore.flags = oldFlags
                     automation.serviceInfo = restore
                     check(automation.serviceInfo.flags == oldFlags)
+                    Log.i("ROW_STAGE_DIAG","FLAGS_RESTORED")
                 }
             }
         }
