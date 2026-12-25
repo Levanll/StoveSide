@@ -53,6 +53,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -80,7 +82,7 @@ private const val RECIPE_EDITOR_HEADER_ITEMS = 3
 internal fun hasMeaningfulRecipeStep(steps: List<Step>): Boolean =
     steps.any { it.title.isNotBlank() || it.note.isNotBlank() || it.durationSec > 0 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun RecipeEditorScreen(
     vm: StoveViewModel,
@@ -144,7 +146,7 @@ fun RecipeEditorScreen(
                 TextButton(onClick = {
                     confirmingDiscard = false
                     closeEditor()
-                }) {
+                }, modifier = Modifier.testTag("next-paste-height-discard").semantics { testTagsAsResourceId = true }) {
                     Text(I18n.t("放弃草稿", "Discard draft"))
                 }
             },
@@ -155,9 +157,9 @@ fun RecipeEditorScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text(I18n.t("新建食谱", "New recipe")) },
+                    title = { Text(I18n.t("新建食谱", "New recipe"), modifier = Modifier.testTag("next-paste-height-editor-title")) },
                     navigationIcon = {
-                        IconButton(onClick = ::requestClose, enabled = !saving) {
+                        IconButton(onClick = ::requestClose, enabled = !saving, modifier = Modifier.testTag("next-paste-height-back")) {
                             Icon(Icons.Outlined.ArrowBack, I18n.t("返回", "Back"))
                         }
                     },
@@ -210,7 +212,7 @@ fun RecipeEditorScreen(
         },
     ) { pad ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(pad).imePadding(),
+            Modifier.fillMaxSize().padding(pad).imePadding().testTag("next-paste-height-editor-list"),
             state = stepListState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -222,7 +224,7 @@ fun RecipeEditorScreen(
                     enabled = !saving,
                     label = { Text(I18n.t("菜名", "Dish name")) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                    modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus().testTag("next-paste-height-dish"),
                 )
             }
             item {
@@ -236,7 +238,7 @@ fun RecipeEditorScreen(
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(enabled = !saving, onClick = { if (canEditNow()) pasteSession = RecipePasteSession() }) {
+                    OutlinedButton(enabled = !saving, onClick = { if (canEditNow()) pasteSession = RecipePasteSession() }, modifier = Modifier.testTag("next-paste-height-open")) {
                         Text(I18n.t("粘贴菜谱自动拆分", "Paste & auto-split"))
                     }
                     OutlinedButton(enabled = !saving, onClick = {
@@ -250,7 +252,7 @@ fun RecipeEditorScreen(
                         vm.addDraftStep(Step(recipeId = 0, orderNo = manualOrderNo.toInt(), title = "", durationSec = 0))
                         nextManualOrderNo = manualOrderNo - 1L
                         pendingManualStepIndex = newIndex
-                    }) {
+                    }, modifier = Modifier.testTag("next-paste-height-add")) {
                         Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(I18n.t("加一步", "Add step"))
@@ -331,7 +333,7 @@ fun RecipeEditorScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun PasteSheet(
     paste: String,
@@ -344,7 +346,7 @@ private fun PasteSheet(
     // One scroll container lets the user reach the preview even when the
     // input or a compact sheet leaves no room for a nested list.
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("next-paste-height-sheet").semantics { testTagsAsResourceId = true },
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
     ) {
         item {
@@ -360,7 +362,7 @@ private fun PasteSheet(
                 onValueChange = onPasteChange,
                 label = { Text(I18n.t("菜谱原文", "Recipe text")) },
                 modifier = Modifier.padding(top = 8.dp).fillMaxWidth()
-                    .heightIn(min = 160.dp, max = 260.dp),
+                    .heightIn(min = 160.dp, max = 260.dp).testTag("next-paste-height-input"),
             )
         }
         item {
@@ -368,11 +370,11 @@ private fun PasteSheet(
                 modifier = Modifier.padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(onClick = onPreview, enabled = paste.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp)) {
+                Button(onClick = onPreview, enabled = paste.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp).testTag("next-paste-height-preview")) {
                     Text(I18n.t("解析预览", "Preview"))
                 }
                 if (preview != null) {
-                    Button(onClick = onUse, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Button(onClick = onUse, modifier = Modifier.heightIn(min = 48.dp).testTag("next-paste-height-apply")) {
                         val count = preview.steps.size
                         val steps = if (count == 1) "step" else "steps"
                         Text(
@@ -397,6 +399,7 @@ private fun PasteSheet(
                 Text(
                     "${i + 1}. ${step.title}  ·  $duration  ${step.note}",
                     style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("next-paste-height-preview-step-${i + 1}"),
                 )
             }
         }
@@ -461,7 +464,7 @@ private fun StepEditorCard(
                 },
                 label = { Text(I18n.t("这一步做什么", "What to do")) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus().testTag("next-paste-height-step-title-$displayOrdinal"),
             )
             Spacer(Modifier.height(6.dp))
             StepDetailFields {
@@ -499,7 +502,7 @@ private fun StepEditorCard(
                         }
                     } else null,
                     singleLine = true,
-                    modifier = Modifier.scrollIntoViewOnFocus(),
+                    modifier = Modifier.scrollIntoViewOnFocus().testTag("next-paste-height-step-min-$displayOrdinal"),
                 )
                 OutlinedTextField(
                     enabled = enabled,
@@ -511,7 +514,7 @@ private fun StepEditorCard(
                     },
                     label = { Text(I18n.t("备注", "Note")) },
                     singleLine = true,
-                    modifier = Modifier.scrollIntoViewOnFocus(),
+                    modifier = Modifier.scrollIntoViewOnFocus().testTag("next-paste-height-step-note-$displayOrdinal"),
                 )
             }
         }
