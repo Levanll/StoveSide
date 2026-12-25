@@ -1,0 +1,1156 @@
+name: StoveSide Next paste action height NORMAL EN width diagnosis only
+on:
+  push:
+    branches: [qa/stove-next-paste-height-width-diagnostic-runtime-v2-20261225]
+permissions:
+  contents: read
+concurrency:
+  group: stove-next-paste-height-width-diagnostic-runtime-v2
+  cancel-in-progress: false
+jobs:
+  paste-height-width-diagnostic-runtime:
+    if: github.repository == 'Levanll/StoveSide' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Check out exact Next-only QA source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: fixture
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Verify source and minimal Next-only instrumentation overlay
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_EVENT_NAME" == push ]]
+          [[ "$GITHUB_REF" == refs/heads/qa/stove-next-paste-height-width-diagnostic-runtime-v2-20261225 ]]
+          parent=eded3e88a77f33d90096cf04d508d0cec257643a
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git cat-file -p HEAD | sed -n 's/^parent //p')" == "$parent" ]]
+          [[ "$(git rev-parse "$parent^{tree}")" == 4d8c65621dd6eca0f9acff93249eb2604efcc88a ]]
+          diff -u <(printf '%s\n' .github/workflows/qa-stove-next-paste-height-width-diagnostic-runtime.yml app/build.gradle.kts app/src/androidTest/java/cn/levanll/stoveside/ui/CookingAwakeConfigurationProbeTest.kt app/src/androidTest/java/cn/levanll/stoveside/ui/PasteActionHeightUiTest.kt app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeEditorScreen.kt app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt qa/paste_height_markers.py qa/test_paste_height_markers.py) <(git diff --name-only "$parent" HEAD | sort)
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt)" == 5116e1c80c0c081c24e14ad0ff43035549eb078d ]]
+          [[ "$(git rev-parse "$parent:app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt")" == 66075b5bc72e83674cc171e3ed9c78bbe6659493 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt)" == d544f4324988fc4958444796a4b7200039a4f5d9 ]]
+          [[ "$(git rev-parse "$parent:app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt")" == 0065fa068012a1ec7cfcbdd2cca52ec6449eb00e ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeEditorScreen.kt)" == 9f7239f2887f622b1de80a463b225c5eb049a5d6 ]]
+          [[ "$(git rev-parse "$parent:app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeEditorScreen.kt")" == 9050935d024cbc09ee9f4896f302f482055aedce ]]
+          [[ "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/ui/PasteActionHeightUiTest.kt)" == 27f4b0612973cae17b347ee77a2aa5e80b2584bb ]]
+          ! git cat-file -e "$parent:app/src/androidTest/java/cn/levanll/stoveside/ui/PasteActionHeightUiTest.kt" 2>/dev/null
+          [[ "$(git hash-object qa/paste_height_markers.py)" == 0fdac9d17633301fc6141f064d8f9441ed8a339e ]]
+          ! git cat-file -e "$parent:qa/paste_height_markers.py" 2>/dev/null
+          [[ "$(git hash-object qa/test_paste_height_markers.py)" == 59240795b2da9b9940789b64e4d41bcd75204297 ]]
+          ! git cat-file -e "$parent:qa/test_paste_height_markers.py" 2>/dev/null
+          [[ "$(git hash-object app/build.gradle.kts)" == 910ca36abf92f32720ac922f5d4556ed4909d062 ]]
+          [[ "$(git rev-parse "$parent:app/build.gradle.kts")" == 0537eb0f255603a85a93bc72dde68766bb1b7298 ]]
+          [[ "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/ui/CookingAwakeConfigurationProbeTest.kt)" == cf3bd5ee232b69361d00e6030ac6e6f9b8db693e ]]
+          ! git cat-file -e "$parent:app/src/androidTest/java/cn/levanll/stoveside/ui/CookingAwakeConfigurationProbeTest.kt" 2>/dev/null
+          [[ "$(git hash-object app/src/main/AndroidManifest.xml)" == 6ba544e65037f61f27effa628be273416b74a2e8 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/MainActivity.kt)" == 5ba20e5492134f390a0875974485a17e1dd0736f ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/StoveApp.kt)" == f3ca8e748dc4fadc8e6d213276cb99b6c1d5c73a ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/StoveDatabase.kt)" == b171e968b0e1eaf2b3abc59c7d48050b3884cf88 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/StoveRepository.kt)" == f02f636625ea053cc2576ed011d85024ce21895b ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/dao/StoveDao.kt)" == ea805c3e02012af3b865a5fd0ee40fcda82fff3c ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/entity/Entities.kt)" == 31981b46d8ff1d0e0da46c7faaa17546909d6cbb ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/domain/RecipeParser.kt)" == 9142fd43d42221dd3fe67bba60a8e1982d8f3935 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/domain/RecipePasteSession.kt)" == 05954e086036ffcee52da92d2a4c62aac4d42c8d ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/i18n/I18n.kt)" == 8f50794a11a5a99cc9a5bd100124b7fb6b2e99dc ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt)" == ed31501ecfca7448fc5b3e17e11a59d29533a635 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeActionLabels.kt)" == 6f391797a7c3d1a382925da45a38d92d1ffbe2d1 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeStepsDialog.kt)" == c0df7e6c150245736e19a50800348bcec7fdb41a ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/theme/Theme.kt)" == 0e571f83f2e2a2c34b086c3ec4023b0b4bd95afb ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/RecipeParserTest.kt)" == c97c9687b15d937a91fb1d34b83436a459d328c5 ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/RecipePasteSessionTest.kt)" == 138eba7a3a361fb45892a0add60de2a04315370d ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/UntimedRecipeTextTest.kt)" == e4a0ac7133104eca3083d4bbf99b570051de7bdb ]]
+          [[ "$(git hash-object build.gradle.kts)" == 38bac25b37d856269a894f5fdb2fdd0c31356d64 ]]
+          [[ "$(git hash-object settings.gradle.kts)" == 7a8d00f9039a1f0a4b9b783e0fa439db4e39aadd ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/ui/screen/RecipeDraftEligibilityTest.kt)" == 5da65a823b4e14b6bf6b87d99fd41cbd795363cf ]]
+          [[ "$(git status --porcelain)" == "" ]]
+          test ! -e keystore/keystore.properties
+          test ! -e keystore/release.jks
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          base = subprocess.check_output(["git","show","eded3e88a77f33d90096cf04d508d0cec257643a:app/build.gradle.kts"]).decode("utf-8")
+          assert base.count('        targetSdk = 34\n') == 1
+          assert base.count('    androidTestImplementation(composeBom)\n') == 1
+          assert 'applicationId = "cn.levanll.stoveside.next"' in base
+          expected = base.replace('        targetSdk = 34\n', '        targetSdk = 34\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n').replace(
+              '    androidTestImplementation(composeBom)\n',
+              '    androidTestImplementation(composeBom)\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n    androidTestImplementation("androidx.compose.ui:ui-test-junit4")\n'
+          )
+          assert base.count('    debugImplementation("androidx.compose.ui:ui-tooling")\n') == 1
+          expected = expected.replace('    debugImplementation("androidx.compose.ui:ui-tooling")\n', '    debugImplementation("androidx.compose.ui:ui-tooling")\n    debugImplementation("androidx.compose.ui:ui-test-manifest")\n')
+          assert expected == Path("app/build.gradle.kts").read_text()
+          print("NEXT_PASTE_HEIGHT_MINIMAL_OVERLAY=verified")
+          PY
+      - name: Verify strict synthetic action checks and instrumentation parser tests (no device)
+        shell: bash
+        working-directory: fixture/qa
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import io, sys, unittest
+          from test_paste_height_markers import PasteHeightMarkerParserTest
+          expected = ["test_four_independent_successes","test_exact_prefix_phase","test_cleanup_order_and_no_false_acceptance","test_failure_prefix_and_no_case_after","test_order_pid_raw_and_missing_events","test_pointer_exact_vector","test_pointer_optional_size_checks","test_cli_exact_fixed_output_and_invalid_bytes","test_count_zero_one_many_at_exact_failed_stage","test_count_malformed_contradictory_stage_role_lane_fail_closed","test_count_cli_fixed_without_raw_observations","test_width_exact_relation_diagnostic_not_feature_pass","test_width_unknown_and_read_error_are_not_reconstruction_claim","test_width_invalid_relation_raw_and_inconsistent_bounds_fail_closed","test_width_requires_exact_lane_stage_primary_pid_and_no_competing_detail","test_width_no_repro_stops_without_case_or_primary","test_width_cli_fixed_evidence_requires_cleanup_and_never_acceptance","test_instrumentation_exact_positive_for_all_three_methods","test_instrumentation_malformed_reserved_prefix_never_hidden_in_success","test_instrumentation_exact_stack_never_accepted_with_success_codes","test_instrumentation_status_result_order_and_singleton_identity_fail_closed","test_instrumentation_contradictory_failure_skip_and_ok_summaries_fail_closed","test_instrumentation_cli_fixed_output_invalid_utf8_no_raw_stack"]
+          actual = unittest.defaultTestLoader.getTestCaseNames(PasteHeightMarkerParserTest)
+          assert len(actual) == len(expected) == 23 and set(actual) == set(expected)
+          suite = unittest.TestSuite(PasteHeightMarkerParserTest(name) for name in expected)
+          result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+          if not result.wasSuccessful() or result.testsRun != 23 or result.skipped or result.expectedFailures or result.unexpectedSuccesses:
+              sys.exit("QA_PASTE_HEIGHT_PARSER_SYNTHETIC_FAILED")
+          for name in expected:
+              print("QA_PASTE_HEIGHT_PARSER_SYNTHETIC_PASS=" + name)
+          print("QA_PASTE_HEIGHT_PARSER_SYNTHETIC_ACCEPTANCE=23:0:0:0")
+          PY
+      - name: Build Next debug app and instrumentation APKs
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -x "$sdk_root/build-tools/34.0.0/aapt"
+          test -x "$sdk_root/build-tools/34.0.0/apksigner"
+          test -x "$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          [[ ! -e app/build/test-results/testDebugUnitTest && ! -L app/build/test-results/testDebugUnitTest ]]
+          [[ ! -e app/build/tmp/kotlin-classes/debugAndroidTest && ! -L app/build/tmp/kotlin-classes/debugAndroidTest ]]
+          timeout 17m gradle --no-daemon --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify exact named retained parser/session/editor JVM results
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          suites = {"cn.levanll.stoveside.RecipeParserTest":["parses chinese minutes","parses english units","chinese numerals","unparseable text is kept as a note","absurd duration dropped","version comparison","half hour with counter","english single h unit","whole complete quantities and exact fractional units are accepted","invalid complete amounts stay untimed and preserve all text","first complete time wins and invalid first amount is not skipped","untimed rejected long lines retain Unicode code points and notes","public timer conversion rejects nonfinite overflow and inexact seconds"],"cn.levanll.stoveside.RecipePasteSessionTest":["freshPreviewMatchesExactSourceAndKeepsParsedMetadata","replacingOrClearingTextInvalidatesOldUseEvenWhenEditedBack","reopeningOrReparsingTheSameTextDoesNotAcceptOldCallback"],"cn.levanll.stoveside.UntimedRecipeTextTest":["longUntimedStepKeepsTheRestOfItsInstructionsInNotes","pastePreviewKeepsASupplementaryCharacterWholeAtTheTitleBoundary","shortUntimedTextKeepsItsOriginalTitleAndEmptyNote","exactTitleBoundaryDoesNotIntroduceASeparateNote","timedStepKeepsExistingTitleDurationAndNote"],"cn.levanll.stoveside.ui.screen.RecipeDraftEligibilityTest":["emptyWhitespaceAndInvalidDurationDoNotEnableSave","titleNoteAndPositiveDurationAreIndependentlySufficient"]}
+          directory = Path("app/build/test-results/testDebugUnitTest")
+          assert directory.is_dir() and not directory.is_symlink()
+          total = 0
+          for cls, expected in suites.items():
+              target = directory / ("TEST-" + cls + ".xml")
+              assert target.is_file() and not target.is_symlink()
+              assert list(directory.rglob(target.name)) == [target]
+              assert 0 < target.stat().st_size <= 1024*1024
+              raw = target.read_bytes()
+              assert b"<!DOCTYPE" not in raw.upper() and b"<!ENTITY" not in raw.upper()
+              suite = ET.fromstring(raw)
+              assert suite.tag == "testsuite" and suite.get("name") == cls
+              n = len(expected)
+              assert suite.get("tests") == str(n) and suite.get("failures") == "0"
+              assert suite.get("errors") == "0" and suite.get("skipped") == "0"
+              cases = suite.findall("testcase")
+              assert len(cases) == n and all(case.get("classname") == cls for case in cases)
+              names = [case.get("name") for case in cases]
+              assert len(set(names)) == n and set(names) == set(expected)
+              for case in cases:
+                  assert all(case.find(tag) is None for tag in ("failure","error","skipped"))
+              for name in expected:
+                  print("QA_PASTE_HEIGHT_JVM_PASS=" + cls + "#" + name)
+              total += n
+          assert total == 23
+          print("QA_PASTE_HEIGHT_JVM_NAMED_ACCEPTANCE=23:0:0:0")
+          PY
+      - name: Verify both paste action height declarations and exact configuration probe declaration (not run)
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          class_dir=app/build/tmp/kotlin-classes/debugAndroidTest
+          class_file="$class_dir/cn/levanll/stoveside/ui/PasteActionHeightUiTest.class"
+          test -d "$class_dir" && test ! -L "$class_dir"
+          test -f "$class_file" && test ! -L "$class_file"
+          [[ "$(find "$class_dir" -type f -name PasteActionHeightUiTest.class)" == "$class_file" ]]
+          dir="$(mktemp -d "$RUNNER_TEMP/stove-paste-height-javap.XXXXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          timeout 30s javap -classpath "$class_dir" -public -v cn.levanll.stoveside.ui.PasteActionHeightUiTest > "$dir/class.txt"
+          probe_file="$class_dir/cn/levanll/stoveside/ui/CookingAwakeConfigurationProbeTest.class"
+          test -f "$probe_file" && test ! -L "$probe_file"
+          [[ "$(find "$class_dir" -type f -name CookingAwakeConfigurationProbeTest.class)" == "$probe_file" ]]
+          timeout 30s javap -classpath "$class_dir" -public -v cn.levanll.stoveside.ui.CookingAwakeConfigurationProbeTest > "$dir/probe.txt"
+          python3 - "$dir/class.txt" "$dir/probe.txt" <<'PY'
+          import re, sys
+          from pathlib import Path
+          def verify(file, cls, methods):
+              target=Path(file)
+              assert target.is_file() and not target.is_symlink() and 0<target.stat().st_size<=8*1024*1024
+              text=target.read_text(encoding="utf-8")
+              assert re.search(r"(?m)^public final class "+re.escape(cls)+r"\b",text)
+              for name in methods:
+                  hits=list(re.finditer(r"(?m)^  public final void "+re.escape(name)+r"\(\);$",text))
+                  assert len(hits)==1
+                  tail=text[hits[0].end():]
+                  end=re.search(r"(?m)^(?:  (?:public|private|protected) |})",tail)
+                  assert end is not None
+                  body=tail[:end.start()]
+                  assert re.search(r"(?m)^    descriptor: \(\)V$",body)
+                  assert re.search(r"(?m)^    RuntimeVisibleAnnotations:$",body)
+                  assert len(re.findall(r"(?m)^        org\.junit\.Test\s*$",body))==1
+                  print("QA_PASTE_HEIGHT_INSTRUMENTED_COMPILED_NOT_RUN="+cls+"#"+name)
+          verify(sys.argv[1],"cn.levanll.stoveside.ui.PasteActionHeightUiTest",[
+              "englishPasteActionHeightInActualEditor",
+              "chinesePasteActionHeightInActualEditor",
+          ])
+          verify(sys.argv[2],"cn.levanll.stoveside.ui.CookingAwakeConfigurationProbeTest",["readActualConfiguration"])
+          print("QA_PASTE_HEIGHT_INSTRUMENTED_DECLARATIONS=3")
+          PY
+      - name: Verify exact debug app and test APK identities (before runtime)
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          tools="$sdk_root/build-tools/34.0.0"
+          analyzer="$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          dir="$(mktemp -d "$RUNNER_TEMP/stove-paste-height-runtime.XXXXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          app="$GITHUB_WORKSPACE/fixture/app/build/outputs/apk/debug/app-debug.apk"
+          test_apk="$GITHUB_WORKSPACE/fixture/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          manifest="$RUNNER_TEMP/stove-paste-height-apk.sha256"
+          [[ ! -e "$manifest" && ! -L "$manifest" ]]
+          for role in app test; do
+            file="$app"
+            [[ "$role" != test ]] || file="$test_apk"
+            [[ -f "$file" && ! -L "$file" && -s "$file" ]]
+            [[ "$(realpath -e -- "$file")" == "$file" ]]
+            before="$(sha256sum -- "$file")"
+            timeout 30s "$tools/aapt" dump badging "$file" > "$dir/$role.badging"
+            timeout 30s "$analyzer" manifest print "$file" > "$dir/$role.xml"
+            timeout 30s "$tools/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$file" > "$dir/$role.signer"
+            after="$(sha256sum -- "$file")"
+            [[ "$before" == "$after" ]]
+            printf '%s\n' "$after" >> "$dir/inspected.sha256"
+            printf 'QA_INSPECTED_DEBUG_APK_SHA256=%s:%s\n' "$role" "${after:0:64}"
+          done
+          python3 - "$dir" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          A='{http://schemas.android.com/apk/res/android}'
+          pkg="cn.levanll.stoveside.next.debug"
+          def read(role, ext):
+              path=root/(role+"."+ext)
+              assert 0 < path.stat().st_size <= 1024*1024
+              return path.read_text(encoding="utf-8")
+          def manifest(role):
+              raw=read(role,"xml")
+              assert "<!DOCTYPE" not in raw.upper() and "<!ENTITY" not in raw.upper()
+              m=ET.fromstring(raw)
+              assert m.tag=="manifest"
+              return m
+          def signer(role):
+              lines=read(role,"signer").splitlines()
+              assert "Verifies" in lines
+              assert [x for x in lines if x.startswith("Number of signers:")]==["Number of signers: 1"]
+              dns=[x.split(": ",1)[1] for x in lines if re.match(r"Signer #[0-9]+ certificate DN:",x)]
+              assert len(dns)==1 and "CN=Android Debug" in re.split(r",\s*",dns[0])
+              digests=[x.split(": ",1)[1] for x in lines if re.match(r"Signer #[0-9]+ certificate SHA-256 digest:",x)]
+              assert len(digests)==1 and re.fullmatch(r"[0-9a-f]{64}",digests[0])
+              return digests[0]
+          for role, expected in [("app",pkg),("test",pkg+".test")]:
+              badging=read(role,"badging").splitlines()
+              packages=[x for x in badging if x.startswith("package:")]
+              assert len(packages)==1 and packages[0].startswith("package: name='"+expected+"' ")
+              assert [x for x in badging if x.startswith("sdkVersion:")]==["sdkVersion:'24'"]
+              assert [x for x in badging if x.startswith("targetSdkVersion:")]==["targetSdkVersion:'34'"]
+              manifest_xml=manifest(role)
+              assert manifest_xml.get("package")==expected
+              sdk=manifest_xml.findall("uses-sdk")
+              assert len(sdk)==1 and sdk[0].get(A+"minSdkVersion")=="24" and sdk[0].get(A+"targetSdkVersion")=="34"
+              if role=="app":
+                  assert "versionCode='8' versionName='1.0.7'" in packages[0]
+                  assert "application-debuggable" in badging
+                  assert "application-label:'灶暖 Next'" in badging
+                  assert "application-label-en:'StoveSide Next'" in badging
+                  apps=manifest_xml.findall("application")
+                  assert len(apps)==1
+                  a=apps[0]
+                  assert a.get(A+"name")=="cn.levanll.stoveside.StoveApp" and a.get(A+"debuggable")=="true"
+                  launch=[x for x in a.findall("activity") if x.get(A+"name")=="cn.levanll.stoveside.MainActivity"]
+                  assert len(launch)==1 and launch[0].get(A+"exported")=="true"
+                  host=[x for x in a.findall("activity") if x.get(A+"name")=="androidx.activity.ComponentActivity"]
+                  assert len(host)==1
+                  print("QA_DEBUG_ISOLATED_COMPONENT_ACTIVITY=present")
+                  providers=[x for x in a.findall("provider") if x.get(A+"name")=="androidx.core.content.FileProvider"]
+                  assert len(providers)==1 and providers[0].get(A+"authorities")==pkg+".fileprovider"
+                  assert providers[0].get(A+"exported")=="false"
+              else:
+                  ins=manifest_xml.findall("instrumentation")
+                  assert len(ins)==1 and ins[0].get(A+"name")=="androidx.test.runner.AndroidJUnitRunner" and ins[0].get(A+"targetPackage")==pkg
+              print("QA_DEBUG_APK="+expected)
+          cert=signer("app")
+          assert signer("test")==cert
+          print("QA_DEBUG_SIGNER_SHA256="+cert)
+          PY
+          # Bind the inspected APK pair and its manifest to this runner only. No artifact upload.
+          (umask 077; set -o noclobber; cat "$dir/inspected.sha256" > "$manifest")
+          [[ -f "$manifest" && ! -L "$manifest" && "$(stat -c '%a:%u' -- "$manifest")" == "600:$(id -u)" ]]
+          sha256sum --check --strict --status "$manifest"
+          manifest_line="$(sha256sum -- "$manifest")"
+          manifest_sha="${manifest_line:0:64}"
+          [[ "$manifest_sha" =~ ^[0-9a-f]{64}$ ]]
+          printf 'QA_APK_PAIR_MANIFEST_SHA256=%s\n' "$manifest_sha" >> "$GITHUB_ENV"
+          echo QA_APK_PAIR_DIGEST_MANIFEST=verified
+          echo NEXT_PASTE_HEIGHT_WIDTH_DIAGNOSTIC_RUNTIME_BUILD_ACCEPTANCE=passed
+      - name: Install official Android emulator and API 34 SDK system image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          sdkmanager=""
+          for d in "$sdk_root/cmdline-tools/latest/bin" "$sdk_root/cmdline-tools/12.0/bin" "$sdk_root/tools/bin"; do
+            if [[ -x "$d/sdkmanager" && -x "$d/avdmanager" ]]; then sdkmanager="$d/sdkmanager"; break; fi
+          done
+          if [[ -z "$sdkmanager" ]]; then echo ANDROID_CMDLINE_TOOLS_MISSING; exit 1; fi
+          dirname -- "$sdkmanager" >> "$GITHUB_PATH"
+          timeout 8m "$sdkmanager" --sdk_root="$sdk_root" --install emulator platform-tools 'system-images;android-34;google_apis;x86_64' </dev/null
+      - name: Run exact NORMAL EN width diagnosis only and restore one fresh profile
+        shell: bash
+        env:
+          QA_PROFILE: NORMAL
+          QA_LOCALE: EN
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ "$QA_PROFILE" == NORMAL && "$QA_LOCALE" == EN ]]
+          ui_method=englishPasteActionHeightInActualEditor
+          echo "QA_PASTE_HEIGHT_LANE=$QA_LOCALE:$QA_PROFILE"
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          adb="$sdk_root/platform-tools/adb"
+          emulator="$sdk_root/emulator/emulator"
+          [[ -c /dev/kvm && -x "$adb" && -x "$emulator" ]]
+          command -v setfacl >/dev/null
+          command -v getfacl >/dev/null
+          runner_user="$(id -un)"
+          [[ "$(id -u)" != 0 ]]
+          scratch="$(mktemp -d "$RUNNER_TEMP/stove-next-paste-height.XXXXXXXX")"
+          acl="$scratch/kvm-acl"
+          acl_readback="$scratch/kvm-restored"
+          getfacl --absolute-names /dev/kvm > "$acl"
+          restore_acl() {
+            local result=0
+            if ! timeout 15s sudo -n setfacl --restore="$acl" >/dev/null 2>&1; then
+              echo QA_PASTE_HEIGHT_CLEANUP_FAIL=kvm_acl_restore
+              result=1
+            fi
+            if ! timeout 10s getfacl --absolute-names /dev/kvm > "$acl_readback" ||
+               ! cmp -s -- "$acl" "$acl_readback"; then
+              echo QA_PASTE_HEIGHT_CLEANUP_FAIL=kvm_acl_readback
+              result=1
+            fi
+            if ! rm -f -- "$acl" "$acl_readback"; then
+              echo QA_PASTE_HEIGHT_CLEANUP_FAIL=kvm_acl_temp_cleanup
+              result=1
+            fi
+            if (( result == 0 )); then
+              echo QA_KVM_ACL_RESTORED=passed
+              echo QA_KVM_RESTORE=passed
+            else echo QA_KVM_RESTORE_FAILED; fi
+            return "$result"
+          }
+          early_cleanup() {
+            local rc=$?
+            trap - EXIT
+            if ! restore_acl; then rc=1; fi
+            exit "$rc"
+          }
+          trap early_cleanup EXIT
+          sudo -n setfacl -m "u:$runner_user:rw" /dev/kvm
+          [[ -r /dev/kvm && -w /dev/kvm ]]
+          timeout 30s "$emulator" -accel-check
+          echo EMULATOR_ACCEL_CHECK=passed
+          export ANDROID_USER_HOME="$scratch/user"
+          export ANDROID_AVD_HOME="$scratch/avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          proc=""
+          owner_start=""
+          booted=0
+          name="github_next_paste_height_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}_${QA_PROFILE}_${QA_LOCALE}"
+          serial=emulator-5582
+          process_guard() {
+            PYTHONDONTWRITEBYTECODE=1 timeout 40s python3 - "$1" "$proc" "$owner_start" "$$" "$sdk_root" "$name" <<'PIDGUARD'
+          import os, pathlib, select, signal, sys
+          op, pid_s, expected, owner_s, sdk, avd = sys.argv[1:]
+          pid, owner = int(pid_s), int(owner_s)
+          proc = pathlib.Path("/proc") / str(pid)
+          def require(ok, stage):
+              if not ok:
+                  raise SystemExit("QA_OWNED_PROCESS_FAIL=" + stage)
+          def identity():
+              require(proc.stat().st_uid == os.getuid(), "uid")
+              fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+              require(len(fields) > 19 and int(fields[1]) == owner, "parent")
+              require(fields[0] not in ("Z", "X", "x"), "not_live")
+              return fields[19]
+          try:
+              if op == "capture":
+                  require(not expected, "unexpected_start")
+                  print(identity())
+              else:
+                  require(op in ("check", "stop") and expected.isascii() and expected.isdigit(), "arguments")
+                  require(identity() == expected, "start_identity")
+                  fd = os.pidfd_open(pid)
+                  try:
+                      require(identity() == expected, "pidfd_identity")
+                      exe = (proc / "exe").resolve(strict=True)
+                      sdk_emulator = (pathlib.Path(sdk) / "emulator").resolve(strict=True)
+                      require(exe.is_relative_to(sdk_emulator) and exe.name in
+                              ("emulator", "qemu-system-x86_64", "qemu-system-x86_64-headless"), "executable")
+                      argv = (proc / "cmdline").read_bytes().split(b"\0")
+                      require(argv[-1:] == [b""], "cmdline")
+                      for flag, value in ((b"-avd", avd.encode("ascii")), (b"-port", b"5582")):
+                          require(argv.count(flag) == 1 and argv.index(flag) + 1 < len(argv)
+                                  and argv[argv.index(flag) + 1] == value, "avd_args")
+                      poll = select.poll()
+                      poll.register(fd, select.POLLIN)
+                      require(not poll.poll(0), "already_exited")
+                      if op == "stop":
+                          # PIDFD binds this single process identity; no PID reuse race,
+                          # broad kill, forced kill, retry, or unrelated device action.
+                          signal.pidfd_send_signal(fd, signal.SIGTERM)
+                          require(bool(poll.poll(30000)), "stop_timeout")
+                          print("QA_OWNED_PROCESS_EXIT=pidfd:passed")
+                  finally:
+                      os.close(fd)
+          except (OSError, ValueError, IndexError):
+              raise SystemExit("QA_OWNED_PROCESS_FAIL=identity_or_signal")
+          PIDGUARD
+          }
+          exact_serial_name() {
+            local listed current
+            listed="$(timeout 10s "$adb" devices | tr -d '\r')" || return 1
+            [[ "$(grep -Ec "^$serial[[:space:]]" <<< "$listed")" == 1 ]] || return 1
+            current="$(timeout 8s "$adb" -s "$serial" emu avd name | tr -d '\r' | sed -n '1p')" || return 1
+            [[ "$current" == "$name" ]]
+          }
+          owned_device() {
+            process_guard check && exact_serial_name &&
+              [[ "$(timeout 8s "$adb" -s "$serial" shell am get-current-user | tr -d '\r')" == 0 ]]
+          }
+          stop_owned() {
+            local listed state deadline
+            [[ -n "$owner_start" ]] || { echo QA_PASTE_HEIGHT_CLEANUP_FAIL=missing_pid_identity; return 1; }
+            process_guard check || { echo QA_PASTE_HEIGHT_CLEANUP_FAIL=owned_process_identity; return 1; }
+            listed="$(timeout 10s "$adb" devices | tr -d '\r')" ||
+              { echo QA_PASTE_HEIGHT_CLEANUP_FAIL=device_list; return 1; }
+            if (( booted )) || grep -Eq "^$serial[[:space:]]" <<< "$listed"; then
+              exact_serial_name || { echo QA_PASTE_HEIGHT_CLEANUP_FAIL=owned_serial_name; return 1; }
+            fi
+            process_guard stop || { echo QA_PASTE_HEIGHT_CLEANUP_FAIL=owned_stop; return 1; }
+            if wait "$proc"; then state=0; else state=$?; fi
+            [[ "$state" == 0 || "$state" == 143 ]] ||
+              { echo QA_PASTE_HEIGHT_CLEANUP_FAIL=owned_exit_status; return 1; }
+            echo "QA_OWNED_CHILD_REAP=$state"
+            deadline=$((SECONDS + 12))
+            while :; do
+              listed="$(timeout 5s "$adb" devices | tr -d '\r')" ||
+                { echo QA_PASTE_HEIGHT_CLEANUP_FAIL=poststop_devices; return 1; }
+              if ! grep -Eq "^$serial[[:space:]]" <<< "$listed"; then
+                echo QA_OWNED_AVD_STOP_AND_SERIAL_ABSENT=passed
+                return 0
+              fi
+              if (( SECONDS >= deadline )); then
+                echo QA_PASTE_HEIGHT_CLEANUP_FAIL=owned_serial_persisted
+                return 1
+              fi
+              sleep 1
+            done
+          }
+          function verify_own_emulator() {
+            local live_devices live_avd current_user
+            [[ -n "$proc" && -n "$owner_start" ]] && owned_device || return 1
+            live_devices="$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" || return 1
+            [[ "$live_devices" == "$serial"$'\t'device ]] || return 1
+            exact_serial_name || return 1
+            live_avd="$(timeout 8s "$adb" -s "$serial" emu avd name | tr -d '\r')" || return 1
+            [[ "$live_avd" == "$name" || "$live_avd" == "$name"$'\nOK' ]] || return 1
+            current_user="$(timeout 12s "$adb" -s "$serial" shell am get-current-user | tr -d '\r')" || return 1
+            [[ "$current_user" == 0 ]] || return 1
+            [[ "$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" == 34 ]] || return 1
+            [[ "$(timeout 8s "$adb" -s "$serial" shell getprop ro.hardware | tr -d '\r')" == ranchu ]] || return 1
+            [[ "$(timeout 8s "$adb" -s "$serial" shell getprop ro.product.model | tr -d '\r')" == sdk_gphone64_x86_64 ]] || return 1
+            [[ "$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.fingerprint | tr -d '\r')" == google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys ]] || return 1
+          }
+
+          configuration_dirty=0
+          restore_attempted=0
+          baseline_accepted=0
+          effective_accepted=0
+          semantic_accepted=0
+          latest_accepted=""
+          verification_pending=0
+          diagnostic_verified=0
+          diagnostic_digest=""
+          cleanup() {
+            local rc=$? restore_rc=0 acl_rc=0 proc_rc=0
+            trap - EXIT
+            set +e
+            if [[ "$verification_pending" == 1 && "$restore_attempted" == 0 ]]; then
+              restore_configuration || restore_rc=$?
+              if [[ "$restore_rc" != 0 ]]; then echo QA_RESTORE_FAILED; fi
+            fi
+            if [[ -z "$proc" ]]; then
+              echo QA_OWN_EMULATOR_STOPPED=not_started
+            elif stop_owned; then
+              echo QA_OWN_EMULATOR_STOPPED=passed
+            else
+              echo QA_OWN_EMULATOR_STOPPED=failed
+              proc_rc=1
+            fi
+            restore_acl || acl_rc=$?
+            if [[ "$rc" == 0 && ( "$restore_rc" != 0 || "$acl_rc" != 0 || "$proc_rc" != 0 ) ]]; then rc=1; fi
+            if [[ "$rc" == 0 ]]; then
+              if [[ "$diagnostic_verified" == 1 && -n "$proc" && "$verification_pending" == 0 &&
+                    "$restore_attempted" == 1 && "$baseline_accepted" == 1 && "$restore_rc" == 0 &&
+                    "$acl_rc" == 0 && "$proc_rc" == 0 && "$diagnostic_digest" =~ ^[0-9a-f]{64}$ &&
+                    -f "$scratch/width.report" && ! -L "$scratch/width.report" ]]; then
+                local current_digest
+                current_digest="$(sha256sum -- "$scratch/width.report" | cut -d ' ' -f 1)"
+                if [[ "$current_digest" == "$diagnostic_digest" ]] && cat -- "$scratch/width.report"; then
+                  echo NEXT_PASTE_HEIGHT_WIDTH_DIAGNOSTIC_OUTCOME_ONLY=NORMAL:EN
+                else echo QA_WIDTH_DIAGNOSTIC_REPORT_CHANGED; fi
+              else
+                echo QA_FINAL_GATES_INCOMPLETE
+              fi
+              # The actual singleton deliberately remains failed; this job can
+              # report a diagnostic outcome but never feature acceptance.
+              rc=1
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          [[ "$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" == "" ]]
+          timeout 90s avdmanager create avd --name "$name" --package 'system-images;android-34;google_apis;x86_64' <<< no
+          "$emulator" -avd "$name" -port 5582 -accel on -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$scratch/emulator.log" 2>&1 &
+          proc=$!
+          owner_start="$(process_guard capture)"
+          [[ "$owner_start" =~ ^[0-9]+$ ]]
+          booted=0
+          deadline=$((SECONDS + 360))
+          while (( SECONDS < deadline )); do
+            if ! kill -0 "$proc" 2>/dev/null; then echo AVD_PROCESS_EXITED; exit 1; fi
+            ready="$(timeout 8s "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [[ "$ready" == 1 ]] && timeout 8s "$adb" -s "$serial" shell pm path android >/dev/null 2>&1; then
+              details="$(timeout 8s "$adb" -s "$serial" emu avd name | tr -d '\r')"
+              [[ "$(printf '%s\n' "$details" | sed -n '1p')" == "$name" ]]
+              booted=1
+              break
+            fi
+            sleep 3
+          done
+          [[ "$booted" == 1 ]]
+          [[ "$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" == "$serial"$'\t'device ]]
+          api="$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')"
+          fingerprint="$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.fingerprint | tr -d '\r')"
+          hardware="$(timeout 8s "$adb" -s "$serial" shell getprop ro.hardware | tr -d '\r')"
+          model="$(timeout 8s "$adb" -s "$serial" shell getprop ro.product.model | tr -d '\r')"
+          printf 'QA_ANDROID_API=%s\nQA_ANDROID_HARDWARE=%s\nQA_ANDROID_MODEL=%s\nQA_ANDROID_FINGERPRINT=%s\n' "$api" "$hardware" "$model" "$fingerprint"
+          [[ "$api" == 34 && "$hardware" == ranchu && "$model" == sdk_gphone64_x86_64 ]]
+          [[ "$fingerprint" == google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys ]]
+          echo ANDROID_API34_BOOT=passed
+
+          verify_own_emulator || { echo QA_OWNED_DEVICE_OR_USER_UNCONFIRMED; exit 1; }
+          echo QA_OWNED_AVD_AND_USER0=passed
+          verify_own_emulator || { echo QA_INSTALL_EMULATOR_MISMATCH; exit 1; }
+          # Fresh synthetic Next-only profile. No legacy install, real user data, permission grant or timer action.
+          [[ "$(timeout 12s "$adb" -s "$serial" shell am get-current-user | tr -d '\r')" == 0 ]]
+          for pkg in cn.levanll.stoveside cn.levanll.stoveside.debug cn.levanll.stoveside.next.debug cn.levanll.stoveside.next.debug.test cn.levanll.stoveside.next cn.levanll.stoveside.debug.test; do
+            existing="$(timeout 12s "$adb" -s "$serial" shell pm list packages -u --user 0 "$pkg" | tr -d '\r')"
+            if grep -Fxq "package:$pkg" <<< "$existing"; then echo PACKAGE_ALREADY_PRESENT; exit 1; fi
+          done
+          app_apk="$GITHUB_WORKSPACE/fixture/app/build/outputs/apk/debug/app-debug.apk"
+          test_apk="$GITHUB_WORKSPACE/fixture/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+          apk_manifest="$RUNNER_TEMP/stove-paste-height-apk.sha256"
+          verify_apk_pair() {
+            local actual_line actual_sha
+            local -a pair
+            [[ -f "$apk_manifest" && ! -L "$apk_manifest" && "$(stat -c '%a:%u' -- "$apk_manifest")" == "600:$(id -u)" ]] || return 1
+            [[ "${QA_APK_PAIR_MANIFEST_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || return 1
+            actual_line="$(sha256sum -- "$apk_manifest")" || return 1
+            actual_sha="${actual_line:0:64}"
+            [[ "$actual_sha" == "$QA_APK_PAIR_MANIFEST_SHA256" ]] || return 1
+            mapfile -t pair < "$apk_manifest" || return 1
+            [[ "${#pair[@]}" == 2 ]] || return 1
+            [[ "${pair[0]:0:64}" =~ ^[0-9a-f]{64}$ && "${pair[0]:64}" == "  $app_apk" ]] || return 1
+            [[ "${pair[1]:0:64}" =~ ^[0-9a-f]{64}$ && "${pair[1]:64}" == "  $test_apk" ]] || return 1
+            [[ -f "$app_apk" && ! -L "$app_apk" && -s "$app_apk" && -f "$test_apk" && ! -L "$test_apk" && -s "$test_apk" ]] || return 1
+            [[ "$(realpath -e -- "$app_apk")" == "$app_apk" && "$(realpath -e -- "$test_apk")" == "$test_apk" ]] || return 1
+            sha256sum --check --strict --status "$apk_manifest"
+          }
+          install_exact() {
+            local role="$1" file output
+            local -a flags
+            case "$role" in
+              app) file="$app_apk"; flags=(--user 0) ;;
+              test) file="$test_apk"; flags=(-t --user 0) ;;
+              *) return 1 ;;
+            esac
+            verify_own_emulator || { echo QA_OWNED_INSTALL_DEVICE_UNCONFIRMED; return 1; }
+            verify_apk_pair || { echo QA_APK_PAIR_BEFORE_INSTALL_FAILED; return 1; }
+            echo "QA_APK_PAIR_BEFORE_INSTALL=$role:passed"
+            verify_own_emulator || { echo QA_OWNED_INSTALL_DEVICE_UNCONFIRMED; return 1; }
+            # -t is only permitted for the exact inspected instrumentation APK.
+            output="$(timeout 60s "$adb" -s "$serial" install "${flags[@]}" "$file" | tr -d '\r')" || return 1
+            [[ "$(grep -Fxc Success <<< "$output")" == 1 ]]
+          }
+          install_exact app
+          install_exact test
+          verify_own_emulator
+          timeout 20s "$adb" -s "$serial" shell input keyevent KEYCODE_WAKEUP
+          verify_own_emulator
+          timeout 20s "$adb" -s "$serial" shell wm dismiss-keyguard
+          target="$(timeout 12s "$adb" -s "$serial" shell pm list instrumentation cn.levanll.stoveside.next.debug | tr -d '\r')"
+          [[ "$target" == "instrumentation:cn.levanll.stoveside.next.debug.test/androidx.test.runner.AndroidJUnitRunner (target=cn.levanll.stoveside.next.debug)" ]]
+
+          function verify_virgin_db() {
+            verify_own_emulator || return 1
+            timeout 15s "$adb" -s "$serial" shell "run-as cn.levanll.stoveside.next.debug sh -c 'test ! -e databases/stoveside.db && test ! -e databases/stoveside.db-wal && test ! -e databases/stoveside.db-shm && test ! -e databases/stoveside.db-journal'" >/dev/null 2>&1
+          }
+          # No raw setting values or logcat are emitted. Read and verify only
+          # fixed fixture tag deltas and exact reviewed configuration fields.
+          function run_method() {
+            local test_class="$1" method="$2" label="$3" phase="$4"
+            local log="$scratch/$label.instrument" parse_rc=0 limit=2m
+            local -a args codes
+            verify_own_emulator || return 1
+            if [[ "$phase" == UI ]]; then
+              [[ "$test_class" == cn.levanll.stoveside.ui.PasteActionHeightUiTest && "$method" == "$ui_method" && "$label" == UI ]] || return 1
+              limit=8m
+              args=(-e class "$test_class#$method" -e paste_height_disposable true -e paste_height_synthetic true -e paste_height_profile "$QA_PROFILE" -e paste_height_locale "$QA_LOCALE" -e paste_height_width_diagnostic true)
+            else
+              [[ "$test_class" == cn.levanll.stoveside.ui.CookingAwakeConfigurationProbeTest &&
+                 "$method" == readActualConfiguration ]] || return 1
+              args=(-e class "$test_class#$method" -e cook_awake_disposable true -e cook_awake_synthetic true -e cook_awake_profile "$QA_PROFILE" -e cook_awake_config_phase "$phase")
+            fi
+            verify_apk_pair || { echo QA_APK_PAIR_BEFORE_METHOD_FAILED; return 1; }
+            echo "QA_APK_PAIR_BEFORE_METHOD=$label:passed"
+            verify_own_emulator || return 1
+            echo "NEXT_PASTE_HEIGHT_METHOD_START=$label:$method"
+            if timeout "$limit" "$adb" -s "$serial" shell am instrument --user 0 -w -r \
+              "${args[@]}" cn.levanll.stoveside.next.debug.test/androidx.test.runner.AndroidJUnitRunner \
+              2>&1 | head -c 1048577 > "$log"; then
+              codes=("${PIPESTATUS[@]}")
+            else
+              codes=("${PIPESTATUS[@]}")
+            fi
+            [[ "${#codes[@]}" == 2 ]] || return 1
+            printf 'NEXT_PASTE_HEIGHT_METHOD_EXIT=%s:%s:%s\n' "$label" "${codes[0]}" "${codes[1]}"
+            [[ "$(wc -c < "$log")" -le 1048576 ]] || { echo QA_INSTRUMENTATION_LOG_LIMIT; return 1; }
+            # Never emit raw instrumentation output, which may include editable text
+            # or arbitrary failure messages. Emit bounded fixed diagnostics only.
+            if [[ "$phase" == UI ]]; then
+              [[ "${codes[0]}" == 0 && "${codes[1]}" == 0 ]] || return 1
+              python3 -I -B "$GITHUB_WORKSPACE/fixture/qa/paste_height_markers.py" --instrumentation "$log" "$test_class" "$method" > "$scratch/UI.instrumentation.fixed" || parse_rc=$?
+              [[ "$parse_rc" == 1 ]] || return 1
+              python3 -I -B - "$GITHUB_WORKSPACE/fixture/qa/paste_height_markers.py" "$log" "$scratch/UI.instrumentation.fixed" "$test_class" "$method" <<'PY' || return 1
+          import importlib.util, re, sys
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location("exact_markers",sys.argv[1])
+          mod=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          raw, fixed, cls, method = sys.argv[2:]
+          def require(ok):
+              if not ok: raise ValueError("WIDTH_DIAGNOSTIC_FAILED_SINGLETON_UNCONFIRMED")
+          def verify(lines):
+              require(lines is not None)
+              report=mod.instrumentation_report(lines,cls,method)
+              require(report["error"]=="QA_INSTRUMENTATION_STACK_PRESENT" and report["status_codes"]==("1","-2") and not report["excess"] and report["failure_kind"]=="ILLEGAL_STATE" and report["fixture_line"]=="1001")
+              stack_message="java.lang.IllegalStateException: Fixed paste action height checkpoint failed"
+              exact_frame="at cn.levanll.stoveside.ui.PasteActionHeightUiTest.runActual(PasteActionHeightUiTest.kt:1001)"
+              display=method+"("+cls+")"
+              keys={"class","test","current","numtests","id","stream"}
+              def strip_empty_end(items):
+                  items=list(items)
+                  while items and items[-1]=="": items.pop()
+                  return items
+              def trace(items):
+                  items=strip_empty_end(items)
+                  require(len(items)>=2 and items[0]==stack_message)
+                  count=0
+                  for line in items[1:]:
+                      if ("PasteActionHeightUiTest.kt:1001" in line or "PasteActionHeightUiTest.runActual(" in line):
+                          require(re.fullmatch(r"[ \t]+"+re.escape(exact_frame),line) is not None)
+                          count+=1
+                      else:
+                          require(re.fullmatch(r"[ \t]+at [^\s()]+\([^\r\n()]+\)",line) is not None or
+                                  re.fullmatch(r"[ \t]*\.\.\. [1-9][0-9]* (?:more|trimmed)",line) is not None)
+                  require(count==1)
+                  return items
+              def validate_bundle(bundle,code):
+                  require(set(bundle)==(keys if code=="1" else keys|{"stack"}))
+                  for k,v in (("class",cls),("test",method),("current","1"),("numtests","1"),("id","AndroidJUnitRunner")):
+                      require(bundle[k]==[v])
+                  if code=="1":
+                      require(strip_empty_end(bundle["stream"])==["",cls+":"])
+                  else:
+                      # AndroidX InstrumentationResultPrinter.reportFailure
+                      # puts the same trace in stack and pretty-print stream.
+                      # Only the former binds the -2 receipt; repeated stream
+                      # frames are accepted solely as exact trace equality.
+                      stack=trace(bundle["stack"])
+                      require(strip_empty_end(bundle["stream"])==["","Error in "+display+":"]+stack)
+              def validate_result(items):
+                  body=strip_empty_end(items)
+                  while body and body[0]=="": body.pop(0)
+                  require(len(body)>=7 and re.fullmatch(r"Time: [0-9]{1,7}(?:\.[0-9]{1,7})?",body[0]) is not None)
+                  body=body[1:]
+                  while body and body[0]=="": body.pop(0)
+                  require(body[:2]==["There was 1 failure:","1)"+display])
+                  require(len(body)>=6 and body[-2]=="FAILURES!!!" and re.fullmatch(r"Tests run: 1,\s+Failures: 1",body[-1]) is not None)
+                  # TextListener may repeat an independently formatted trace
+                  # here, but it never establishes the -2 stack identity.
+                  trace(body[2:-2])
+              statuses=[]
+              bundle={}
+              active=None
+              result=None
+              final=False
+              for line in lines:
+                  if final:
+                      require(not line.strip())
+                      continue
+                  if line.lstrip().upper().startswith("INSTRUMENTATION") or "INSTRUMENTATION_" in line.upper():
+                      m=re.fullmatch(r"INSTRUMENTATION_STATUS: ([A-Za-z_][A-Za-z0-9_]*)=(.*)",line)
+                      if m:
+                          key,value=m.groups()
+                          require(result is None and key in keys|{"stack"} and key not in bundle)
+                          if key=="stack":
+                              require(statuses==["1"] and value==stack_message)
+                          if key=="stream":
+                              require(value=="")
+                          bundle[key]=[value]
+                          active=key
+                      elif re.fullmatch(r"INSTRUMENTATION_STATUS_CODE: (1|-2)",line):
+                          code=line.split(": ",1)[1]
+                          require(result is None and len(statuses)<2 and code==("1" if not statuses else "-2"))
+                          validate_bundle(bundle,code)
+                          statuses.append(code)
+                          bundle={}
+                          active=None
+                      elif line=="INSTRUMENTATION_RESULT: stream=":
+                          require(result is None and not bundle and statuses==["1","-2"])
+                          result=[""]
+                          active=None
+                      elif line=="INSTRUMENTATION_CODE: -1":
+                          require(result is not None and not bundle and statuses==["1","-2"])
+                          validate_result(result)
+                          final=True
+                      else: require(False)
+                  elif result is not None:
+                      result.append(line)
+                  elif active in {"stack","stream"}:
+                      # Multiline continuation only for active known text key.
+                      bundle[active].append(line)
+                  else:
+                      require(not line.strip())
+              require(final and statuses==["1","-2"] and not bundle)
+          def synthetic():
+              frame="\tat cn.levanll.stoveside.ui.PasteActionHeightUiTest.runActual(PasteActionHeightUiTest.kt:1001)"
+              message="java.lang.IllegalStateException: Fixed paste action height checkpoint failed"
+              display=method+"("+cls+")"
+              def block(code):
+                  lines=["INSTRUMENTATION_STATUS: class="+cls,"INSTRUMENTATION_STATUS: current=1",
+                         "INSTRUMENTATION_STATUS: id=AndroidJUnitRunner","INSTRUMENTATION_STATUS: numtests=1"]
+                  if code=="-2":
+                      lines+=["INSTRUMENTATION_STATUS: stack="+message,frame,
+                              "INSTRUMENTATION_STATUS: stream=","Error in "+display+":",message,frame]
+                  else:
+                      lines+=["INSTRUMENTATION_STATUS: stream=",cls+":"]
+                  return lines+["INSTRUMENTATION_STATUS: test="+method,"INSTRUMENTATION_STATUS_CODE: "+code]
+              valid=block("1")+block("-2")+["INSTRUMENTATION_RESULT: stream=","","Time: 1.234","",
+                  "There was 1 failure:","1)"+display,message,frame,"","FAILURES!!!","Tests run: 1,  Failures: 1","INSTRUMENTATION_CODE: -1",""]
+              verify(valid)
+              stack_index=valid.index(frame)
+              result_index=valid.index("INSTRUMENTATION_RESULT: stream=")
+              failure_index=valid.index("FAILURES!!!")
+              variants=[valid[:-2],valid+["INSTRUMENTATION_STATUS_CODE: -2"],
+                        [x.replace("current=1","current=2") for x in valid],
+                        [x.replace("Tests run: 1,  Failures: 1","Tests run: 2,  Failures: 1") for x in valid],
+                        [x.replace("STATUS_CODE: -2","STATUS_CODE:-2") for x in valid],
+                        [x.replace("Fixed paste action height checkpoint failed","other") for x in valid],
+                        valid[:-2]+["OK (1 test)"]+valid[-2:],
+                        [x.replace("There was 1 failure:","There were 2 failures:") for x in valid],
+                        valid[:stack_index]+[" (PasteActionHeightUiTest.kt:1001)"]+valid[stack_index+1:],
+                        valid[:stack_index]+[" at wrong.Owner.runActual(PasteActionHeightUiTest.kt:1001)"]+valid[stack_index+1:],
+                        valid[:stack_index]+[frame.replace(".runActual(",".other(")]+valid[stack_index+1:],
+                        valid[:stack_index]+[frame.replace(":1001",":999")]+valid[stack_index+1:],
+                        valid[:stack_index]+[frame,frame]+valid[stack_index+1:],
+                        [frame]+valid[:stack_index]+valid[stack_index+1:],
+                        valid[:stack_index]+valid[stack_index+1:],
+                        valid[:3]+["INSTRUMENTATION_STATUS: bogus=1"]+valid[3:],
+                        valid[:result_index]+["INSTRUMENTATION_RESULT: stream=FAILURE"]+valid[result_index+1:],
+                        valid[:failure_index]+["FAILURES!!! "]+valid[failure_index:],
+                        valid[:failure_index]+["failures!!!"]+valid[failure_index:],
+                        valid[:failure_index]+[frame]+valid[failure_index:],
+                        valid[:result_index]+["INSTRUMENTATION_RESULT: stream="]+valid[result_index:]]
+              for variant in variants:
+                  try: verify(variant)
+                  except ValueError: continue
+                  raise ValueError("WIDTH_DIAGNOSTIC_FAILED_SINGLETON_SYNTHETIC_INVALID")
+          try:
+              synthetic()
+              verify(mod.read_instrumentation(raw))
+              require(Path(fixed).read_text(encoding="ascii").splitlines()==[
+                  "QA_INSTRUMENTATION_STATUS_CODES=1,-2","QA_INSTRUMENTATION_FAILURE_KIND=ILLEGAL_STATE",
+                  "QA_INSTRUMENTATION_FIXTURE_LINE=1001","QA_INSTRUMENTATION_STACK_PRESENT"])
+          except Exception:
+              sys.exit("QA_WIDTH_DIAGNOSTIC_FAILED_SINGLETON_UNCONFIRMED")
+          print("QA_WIDTH_DIAGNOSTIC_EXPECTED_FAILED_SINGLETON=1,-2:-1")
+          PY
+              return 42
+            fi
+            python3 -I -B "$GITHUB_WORKSPACE/fixture/qa/paste_height_markers.py" --instrumentation "$log" "$test_class" "$method" || parse_rc=$?
+            [[ "${codes[0]}" == 0 && "${codes[1]}" == 0 && "$parse_rc" == 0 ]] || return 1
+            echo "NEXT_PASTE_HEIGHT_METHOD_PASS=$label:$method"
+          }
+
+          function capture_tag() {
+            local tag="$1" dest="$2"
+            local -a codes
+            verify_own_emulator || return 1
+            [[ "$tag" == NEXT_COOK_AWAKE_CONFIG ]] || return 1
+            if timeout 20s "$adb" -s "$serial" logcat -b main -d -v brief -s "$tag:I" '*:S' \
+              2>&1 | head -c 16385 > "$dest"; then
+              codes=("${PIPESTATUS[@]}")
+            else
+              codes=("${PIPESTATUS[@]}")
+            fi
+            [[ "${#codes[@]}" == 2 && "${codes[0]}" == 0 && "${codes[1]}" == 0 ]] || return 1
+            [[ "$(wc -c < "$dest")" -le 16384 ]] || return 1
+          }
+
+          function run_probe() {
+            local phase="$1" expected_raw="$2" history_ok=1 method_rc=0
+            local before="$scratch/$phase.before" after="$scratch/$phase.after"
+            [[ ! -e "$scratch/$phase.attempted" ]] || return 1
+            : > "$scratch/$phase.attempted"
+            verify_own_emulator || return 1
+            case "$phase" in
+              BASELINE) [[ "$baseline_accepted" == 0 && -z "$latest_accepted" ]] || return 1 ;;
+              EFFECTIVE) [[ "$QA_PROFILE" == COMPACT && "$baseline_accepted" == 1 && "$effective_accepted" == 0 ]] || return 1 ;;
+              RESTORE_SEMANTIC) [[ "$QA_PROFILE" == COMPACT && "$baseline_accepted" == 1 && "$semantic_accepted" == 0 ]] || return 1 ;;
+              FINAL) [[ "$baseline_accepted" == 1 ]] || return 1 ;;
+              *) return 1 ;;
+            esac
+            capture_tag NEXT_COOK_AWAKE_CONFIG "$before" || return 1
+            if ! python3 - "$before" "$latest_accepted" "$phase" <<'PY'
+          import sys
+          from pathlib import Path
+          before, expected, phase = sys.argv[1:]
+          def read(path):
+              try:
+                  lines = Path(path).read_text(encoding="utf-8").splitlines()
+              except (OSError, UnicodeError):
+                  sys.exit("QA_CONFIG_HISTORY_UNREADABLE")
+              if lines and lines[0] == "--------- beginning of main":
+                  lines = lines[1:]
+              return lines
+          current = read(before)
+          prior = [] if not expected else read(expected)
+          if expected and not prior:
+              sys.exit("QA_CONFIG_HISTORY_EXPECTED_EMPTY")
+          if current != prior:
+              if len(current) >= len(prior) and current[:len(prior)] == prior:
+                  sys.exit("QA_CONFIG_HISTORY_UNACCEPTED_LINES")
+              sys.exit("QA_CONFIG_HISTORY_PREFIX_MISMATCH")
+          print("QA_CONFIG_HISTORY_EXACT=" + phase)
+          PY
+            then
+              if [[ "$phase" == BASELINE || "$phase" == EFFECTIVE ]]; then return 1; fi
+              history_ok=0
+              echo "QA_CONFIG_DIAGNOSTIC_ONLY=$phase"
+            fi
+            run_method cn.levanll.stoveside.ui.CookingAwakeConfigurationProbeTest readActualConfiguration "$phase" "$phase" || method_rc=1
+            capture_tag NEXT_COOK_AWAKE_CONFIG "$after" || return 1
+            python3 - "$before" "$after" "$phase" "$expected_raw" "$scratch/baseline.json" "$history_ok" "$method_rc" <<'PY' || return 1
+          import json, re, sys
+          from pathlib import Path
+          before, after, phase, raw, baseline, history_ok, method_rc = sys.argv[1:]
+          def read(path):
+              try:
+                  lines = Path(path).read_text(encoding="utf-8").splitlines()
+              except (OSError, UnicodeError):
+                  sys.exit("QA_CONFIG_EVIDENCE_UNREADABLE")
+              if lines and lines[0] == "--------- beginning of main":
+                  lines = lines[1:]
+              return lines
+          previous, current = read(before), read(after)
+          if current[:len(previous)] != previous:
+              sys.exit("QA_CONFIG_HISTORY_CHANGED")
+          delta = current[len(previous):]
+          fields = ["WIDTH_DP", "DENSITY_DPI", "ORIENTATION", "FONT_SCALE",
+                    "RAW_FONT_CLASS", "FONT_SCALE_BITS"]
+          if len(delta) != len(fields):
+              sys.exit("QA_CONFIG_MARKER_COUNT")
+          values, pids = {}, set()
+          for field, line in zip(fields, delta):
+              match = re.fullmatch(r"I/NEXT_COOK_AWAKE_CONFIG\(\s*([1-9][0-9]*)\): (BASELINE|EFFECTIVE|RESTORE_SEMANTIC|FINAL) ([A-Z_]+)=([A-Z0-9_.]+)", line)
+              if not match or match.group(2) != phase or match.group(3) != field:
+                  sys.exit("QA_CONFIG_MARKER_FORMAT")
+              pids.add(match.group(1))
+              values[field] = match.group(4)
+          if len(pids) != 1:
+              sys.exit("QA_CONFIG_PID_MISMATCH")
+          if not re.fullmatch(r"[1-9][0-9]{0,3}", values["WIDTH_DP"]) or not 1 <= int(values["WIDTH_DP"]) <= 2000:
+              sys.exit("QA_CONFIG_INVALID_WIDTH")
+          if not re.fullmatch(r"[1-9][0-9]{0,3}", values["DENSITY_DPI"]) or not 1 <= int(values["DENSITY_DPI"]) <= 1000:
+              sys.exit("QA_CONFIG_INVALID_DENSITY")
+          if values["ORIENTATION"] != "PORTRAIT":
+              sys.exit("QA_CONFIG_INVALID_ORIENTATION")
+          raw_classes = {"ABSENT","ONE_INTEGER","ONE_DECIMAL","TWO_INTEGER","TWO_DECIMAL","UNRECOGNIZED"}
+          if values["RAW_FONT_CLASS"] not in raw_classes:
+              sys.exit("QA_CONFIG_UNKNOWN_RAW_CLASS")
+          # Typed bounded diagnostic even on method/expected mismatch; never raw arbitrary value.
+          font_kind = {"1.0":"ONE","2.0":"TWO"}.get(values["FONT_SCALE"], "OTHER")
+          bits_kind = {"1065353216":"ONE","1073741824":"TWO"}.get(values["FONT_SCALE_BITS"], "OTHER")
+          print("QA_CONFIG_DIAGNOSTIC=" + phase + ":" + values["WIDTH_DP"] + ":" +
+                values["DENSITY_DPI"] + ":PORTRAIT:" + font_kind + ":" +
+                values["RAW_FONT_CLASS"] + ":" + bits_kind)
+          if history_ok != "1" or method_rc != "0":
+              sys.exit("QA_CONFIG_DIAGNOSTIC_ONLY_NOT_ACCEPTED")
+          mapping = {"null":("ABSENT","1.0","1065353216"),
+                     "1":("ONE_INTEGER","1.0","1065353216"),
+                     "1.0":("ONE_DECIMAL","1.0","1065353216"),
+                     "2.0":("TWO_DECIMAL","2.0","1073741824")}
+          if raw not in mapping or (values["RAW_FONT_CLASS"], values["FONT_SCALE"], values["FONT_SCALE_BITS"]) != mapping[raw]:
+              sys.exit("QA_CONFIG_RAW_ACTUAL_MISMATCH")
+          if phase == "BASELINE":
+              if values["WIDTH_DP"] != "320" or values["DENSITY_DPI"] != "160" or values["FONT_SCALE"] != "1.0":
+                  sys.exit("QA_CONFIG_NORMAL_MISMATCH")
+              target = Path(baseline)
+              if target.exists():
+                  sys.exit("QA_CONFIG_DUPLICATE_BASELINE")
+              target.write_text(json.dumps(values), encoding="utf-8")
+          elif phase == "EFFECTIVE":
+              if values != {"WIDTH_DP":"320","DENSITY_DPI":"320","ORIENTATION":"PORTRAIT","FONT_SCALE":"2.0",
+                            "RAW_FONT_CLASS":"TWO_DECIMAL","FONT_SCALE_BITS":"1073741824"}:
+                  sys.exit("QA_CONFIG_COMPACT_MISMATCH")
+          elif phase == "RESTORE_SEMANTIC":
+              if values != {"WIDTH_DP":"320","DENSITY_DPI":"160","ORIENTATION":"PORTRAIT","FONT_SCALE":"1.0",
+                            "RAW_FONT_CLASS":"ONE_DECIMAL","FONT_SCALE_BITS":"1065353216"}:
+                  sys.exit("QA_CONFIG_SEMANTIC_RESTORE_MISMATCH")
+          elif phase == "FINAL":
+              if json.loads(Path(baseline).read_text(encoding="utf-8")) != values:
+                  sys.exit("QA_CONFIG_FINAL_MISMATCH")
+          else:
+              sys.exit("QA_CONFIG_UNKNOWN_PHASE")
+          for field in fields:
+              print("NEXT_COOK_AWAKE_CONFIG_OBSERVED=" + phase + ":" + field + ":" + values[field])
+          print("NEXT_COOK_AWAKE_CONFIG_ACCEPTANCE=" + phase)
+          PY
+            [[ ! -e "$scratch/$phase.accepted" ]] || return 1
+            cp -- "$after" "$scratch/$phase.accepted" || return 1
+            latest_accepted="$scratch/$phase.accepted"
+            case "$phase" in
+              BASELINE) baseline_accepted=1 ;;
+              EFFECTIVE) effective_accepted=1 ;;
+              RESTORE_SEMANTIC) semantic_accepted=1 ;;
+            esac
+          }
+
+          # Capture original physical WM and exact canonical raw setting before mutation.
+          verify_own_emulator
+          original_size="$(timeout 12s "$adb" -s "$serial" shell wm size | tr -d '\r')"
+          original_density="$(timeout 12s "$adb" -s "$serial" shell wm density | tr -d '\r')"
+          original_font="$(timeout 12s "$adb" -s "$serial" shell settings --user 0 get system font_scale | tr -d '\r')"
+          [[ "$original_size" =~ ^Physical\ size:\ [1-9][0-9]*x[1-9][0-9]*$ ]]
+          [[ "$original_density" =~ ^Physical\ density:\ [1-9][0-9]*$ ]]
+          case "$original_font" in null|1|1.0) ;; *) echo QA_UNSUPPORTED_RAW_FONT; exit 1 ;; esac
+
+          # Read only the three exact known settings; never print arbitrary raw text.
+          function raw_matches() {
+            local expected_size="$1" expected_density="$2" expected_font="$3" phase="$4"
+            local size="" density="" font="" rc=0
+            verify_own_emulator || return 1
+            if size="$(timeout 12s "$adb" -s "$serial" shell wm size | tr -d '\r')" && [[ "$size" == "$expected_size" ]]; then
+              echo "QA_RAW_MATCH=$phase:SIZE:PASS"
+            else echo "QA_RAW_MATCH=$phase:SIZE:FAIL"; rc=1; fi
+            if density="$(timeout 12s "$adb" -s "$serial" shell wm density | tr -d '\r')" && [[ "$density" == "$expected_density" ]]; then
+              echo "QA_RAW_MATCH=$phase:DENSITY:PASS"
+            else echo "QA_RAW_MATCH=$phase:DENSITY:FAIL"; rc=1; fi
+            if font="$(timeout 12s "$adb" -s "$serial" shell settings --user 0 get system font_scale | tr -d '\r')" && [[ "$font" == "$expected_font" ]]; then
+              echo "QA_RAW_MATCH=$phase:FONT:PASS"
+            else echo "QA_RAW_MATCH=$phase:FONT:FAIL"; rc=1; fi
+            return "$rc"
+          }
+          function restore_configuration() {
+            local restore_rc=0 semantic_ok=0 stable_ok=1
+            restore_attempted=1
+            if ! verify_own_emulator; then
+              echo QA_RESTORE_EMULATOR_MISMATCH
+              return 1
+            fi
+            if [[ "$QA_PROFILE" == COMPACT && "$configuration_dirty" == 1 ]]; then
+              # Restore geometry and semantic original scale once each. Do not
+              # delete an originally absent setting while actual scale is two.
+              if verify_own_emulator && timeout 15s "$adb" -s "$serial" shell wm size reset >/dev/null 2>&1; then
+                echo QA_RESTORE_SIZE_COMMAND=passed
+              else echo QA_RESTORE_SIZE_COMMAND=failed; restore_rc=1; fi
+              if verify_own_emulator && timeout 15s "$adb" -s "$serial" shell wm density reset >/dev/null 2>&1; then
+                echo QA_RESTORE_DENSITY_COMMAND=passed
+              else echo QA_RESTORE_DENSITY_COMMAND=failed; restore_rc=1; fi
+              if verify_own_emulator && timeout 15s "$adb" -s "$serial" shell settings --user 0 put system font_scale 1.0 >/dev/null 2>&1; then
+                echo QA_RESTORE_SEMANTIC_COMMAND=passed
+              else echo QA_RESTORE_SEMANTIC_COMMAND=failed; restore_rc=1; stable_ok=0; fi
+              if run_probe RESTORE_SEMANTIC 1.0; then semantic_ok=1; else restore_rc=1; fi
+              # Bounded read-only stabilization; no repeated mutation or instrumentation.
+              for sample in 1 2 3; do
+                if ! verify_own_emulator || ! raw_matches "$original_size" "$original_density" 1.0 "SEMANTIC_$sample"; then
+                  stable_ok=0
+                fi
+                if [[ "$sample" != 3 ]]; then sleep 1; fi
+              done
+              if [[ "$semantic_ok" == 1 && "$stable_ok" == 1 ]]; then
+                echo QA_RESTORE_SEMANTIC_STABLE=passed
+                # Actual scale is now observed one and raw canonical one. AOSP
+                # observer returns early for same effective value. Restore raw
+                # absence/exact one spelling once; no second write for 1.0.
+                case "$original_font" in
+                  null)
+                    if verify_own_emulator && timeout 15s "$adb" -s "$serial" shell settings --user 0 delete system font_scale >/dev/null 2>&1; then
+                      echo QA_RESTORE_ORIGINAL_RAW_COMMAND=deleted
+                    else echo QA_RESTORE_ORIGINAL_RAW_COMMAND=failed; restore_rc=1; fi ;;
+                  1)
+                    if verify_own_emulator && timeout 15s "$adb" -s "$serial" shell settings --user 0 put system font_scale 1 >/dev/null 2>&1; then
+                      echo QA_RESTORE_ORIGINAL_RAW_COMMAND=one_integer
+                    else echo QA_RESTORE_ORIGINAL_RAW_COMMAND=failed; restore_rc=1; fi ;;
+                  1.0) echo QA_RESTORE_ORIGINAL_RAW_COMMAND=no_second_write ;;
+                  *) restore_rc=1 ;;
+                esac
+              else
+                echo QA_RESTORE_SEMANTIC_STABLE=failed
+                echo QA_RESTORE_ORIGINAL_RAW_COMMAND=withheld
+                restore_rc=1
+              fi
+            elif [[ "$QA_PROFILE" == NORMAL ]]; then
+              echo QA_NORMAL_NO_CONFIGURATION_MUTATION=passed
+            else
+              echo QA_COMPACT_NO_MUTATION_BEFORE_FAILURE
+            fi
+            if verify_own_emulator; then
+              raw_matches "$original_size" "$original_density" "$original_font" FINAL_BEFORE || restore_rc=1
+              # Independently run final actual probe once, even when raw restore failed.
+              if run_probe FINAL "$original_font"; then
+                echo QA_FINAL_ACTUAL=passed
+              else echo QA_FINAL_ACTUAL=failed; restore_rc=1; fi
+              for sample in 1 2 3; do
+                if ! verify_own_emulator || ! raw_matches "$original_size" "$original_density" "$original_font" "FINAL_$sample"; then restore_rc=1; fi
+                if [[ "$sample" != 3 ]]; then sleep 1; fi
+              done
+            else
+              echo QA_FINAL_EMULATOR_MISMATCH
+              restore_rc=1
+            fi
+            if [[ "$restore_rc" == 0 ]]; then
+              echo "NEXT_PASTE_HEIGHT_CONFIGURATION_RESTORE_ACCEPTANCE=$QA_LOCALE:$QA_PROFILE"
+              configuration_dirty=0
+              verification_pending=0
+            fi
+            return "$restore_rc"
+          }
+
+          verify_virgin_db
+          echo QA_VIRGIN_DB_BEFORE_BASELINE=passed
+          run_probe BASELINE "$original_font"
+          verification_pending=1
+          verify_own_emulator
+          raw_matches "$original_size" "$original_density" "$original_font" BASELINE
+          if [[ "$QA_PROFILE" == COMPACT ]]; then
+            # Mark dirty before any mutation and independently recheck own device.
+            configuration_dirty=1
+            verify_own_emulator
+            timeout 15s "$adb" -s "$serial" shell wm size 640x1280 >/dev/null 2>&1
+            verify_own_emulator
+            timeout 15s "$adb" -s "$serial" shell wm density 320 >/dev/null 2>&1
+            verify_own_emulator
+            timeout 15s "$adb" -s "$serial" shell settings --user 0 put system font_scale 2.0 >/dev/null 2>&1
+            raw_matches "$original_size"$'\nOverride size: 640x1280' "$original_density"$'\nOverride density: 320' 2.0 EFFECTIVE_BEFORE
+            run_probe EFFECTIVE 2.0
+            verify_own_emulator
+            raw_matches "$original_size"$'\nOverride size: 640x1280' "$original_density"$'\nOverride density: 320' 2.0 EFFECTIVE_AFTER
+          fi
+          # One exact singleton method on each virgin AVD. Combined tags preserve PID and interleaving.
+          function capture_ui_tags() {
+            local dest="$1"
+            local -a codes
+            verify_own_emulator || return 1
+            if timeout 25s "$adb" -s "$serial" logcat -b main -d -v brief -s \
+              NEXT_PASTE_HEIGHT:I NEXT_PASTE_HEIGHT_FAIL:I NEXT_PASTE_HEIGHT_CLEANUP_FAIL:I NEXT_PASTE_HEIGHT_POINTER_FAIL:I NEXT_PASTE_HEIGHT_COUNT_FAIL:I NEXT_PASTE_HEIGHT_WIDTH_DIAG:I '*:S' \
+              2>&1 | head -c 65537 > "$dest"; then
+              codes=("${PIPESTATUS[@]}")
+            else
+              codes=("${PIPESTATUS[@]}")
+            fi
+            [[ "${#codes[@]}" == 2 && "${codes[0]}" == 0 && "${codes[1]}" == 0 ]] || return 1
+            [[ "$(wc -c < "$dest")" -le 65536 ]] || return 1
+          }
+          verify_virgin_db
+          echo QA_VIRGIN_DB_BEFORE_SELECTED_METHOD=passed
+          capture_ui_tags "$scratch/ui.before"
+          python3 - "$scratch/ui.before" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          try:
+              raw = p.read_bytes()
+          except OSError:
+              sys.exit("QA_UI_HISTORY_UNREADABLE")
+          if raw not in (b"", b"--------- beginning of main\n"):
+              sys.exit("QA_UI_TAG_HISTORY_NOT_EMPTY")
+          print("QA_UI_TAG_HISTORY_EMPTY=passed")
+          PY
+          [[ ! -e "$scratch/UI.attempted" && ! -L "$scratch/UI.attempted" ]]
+          : > "$scratch/UI.attempted"
+          method_rc=0
+          run_method cn.levanll.stoveside.ui.PasteActionHeightUiTest "$ui_method" UI UI || method_rc=$?
+          capture_ui_tags "$scratch/ui.after"
+          [[ "$method_rc" == 42 ]]
+          ui_rc=0
+          python3 -I -B "$GITHUB_WORKSPACE/fixture/qa/paste_height_markers.py" --width-diagnostic "$scratch/ui.before" "$scratch/ui.after" NORMAL EN 1 > "$scratch/width.report" || ui_rc=$?
+          [[ "$ui_rc" == 1 ]]
+          python3 -I -B - "$GITHUB_WORKSPACE/fixture/qa/paste_height_markers.py" "$scratch/ui.before" "$scratch/ui.after" "$scratch/width.report" <<'PY'
+          import importlib.util,sys
+          from pathlib import Path
+          try:
+              spec=importlib.util.spec_from_file_location("exact_markers",sys.argv[1])
+              mod=importlib.util.module_from_spec(spec)
+              spec.loader.exec_module(mod)
+              r=mod.evaluate(mod.read(sys.argv[2]),mod.read(sys.argv[3]),"NORMAL","EN",False,width_diagnostic=True)
+              if (r["accepted"] or r["case_marker_count"]!=0 or r["cleanup_marker_count"]!=3 or
+                  r["cleanup_failures"] or r["pointer"] is not None or r["count_detail"] is not None or
+                  r["width_detail"] is None or r["width_interpretation"] not in
+                  {"SEMANTIC_RECONSTRUCTION_CONSISTENT","UNRESOLVED","NO_REPRO"}):
+                  raise ValueError()
+              if r["width_interpretation"]=="NO_REPRO":
+                  if r["primary"] is not None or r["width_detail"]!=mod.WIDTH_NO_REPRO: raise ValueError()
+              elif r["primary"]!=mod.WIDTH_PRIMARY: raise ValueError()
+              expected=["QA_PASTE_HEIGHT_WIDTH_DIAGNOSTIC="+r["width_detail"],
+                        "QA_PASTE_HEIGHT_WIDTH_INTERPRETATION="+r["width_interpretation"]]
+              if r["primary"] is not None: expected.append("QA_PASTE_HEIGHT_PRIMARY_FAILURE="+r["primary"])
+              expected += ["QA_PASTE_HEIGHT_FAILURE_PREFIX_COUNT=0:3","QA_PASTE_HEIGHT_METHOD_NOT_ACCEPTED"]
+              report=Path(sys.argv[4])
+              if not report.is_file() or report.is_symlink() or not 0<report.stat().st_size<=4096: raise ValueError()
+              if report.read_bytes() != ("\n".join(expected)+"\n").encode("ascii"): raise ValueError()
+          except Exception:
+              sys.exit("QA_WIDTH_DIAGNOSTIC_EVIDENCE_INCOMPLETE")
+          print("QA_WIDTH_DIAGNOSTIC_PRIVATE_REPORT_VERIFIED=passed")
+          PY
+          diagnostic_digest="$(sha256sum -- "$scratch/width.report" | cut -d ' ' -f 1)"
+          [[ "$diagnostic_digest" =~ ^[0-9a-f]{64}$ ]]
+          diagnostic_verified=1
+          restore_configuration
