@@ -112,6 +112,17 @@ private suspend fun templateResult(result: TemplateCaptureResult): CapturedExpor
     )
 }
 
+// Keep cancellation as the primary outcome even if terminal cleanup throws.
+// The explicit Nothing type also preserves the result type of expression catches.
+private inline fun rethrowExportCancellation(cancel: CancellationException, cleanup: () -> Unit): Nothing {
+    try {
+        cleanup()
+    } catch (_: Throwable) {
+        throw cancel
+    }
+    throw cancel
+}
+
 private class OwnedLauncher(val launcher: TemplatePickerLauncher) {
     var unregisterIssued = false
 }
@@ -302,7 +313,7 @@ private class CoordinatedExportOwner<U : Any>(
                 }
                 }
             } catch (cancel: CancellationException) {
-                try { terminate(a, ExportPhase.Unconfirmed) } finally { throw cancel }
+                rethrowExportCancellation(cancel) { terminate(a, ExportPhase.Unconfirmed) }
             } catch (_: RuntimeException) {
                 terminate(a, ExportPhase.Unconfirmed)
                 return@held
@@ -314,7 +325,7 @@ private class CoordinatedExportOwner<U : Any>(
             }
             val ticket = try { access.attachWorker(a.lease) }
             catch (cancel: CancellationException) {
-                try { job.cancel(); terminate(a, ExportPhase.Unconfirmed) } finally { throw cancel }
+                rethrowExportCancellation(cancel) { job.cancel(); terminate(a, ExportPhase.Unconfirmed) }
             } catch (_: RuntimeException) {
                 job.cancel()
                 terminate(a, ExportPhase.Unconfirmed)
@@ -406,7 +417,7 @@ private class CoordinatedExportOwner<U : Any>(
                 val stamp = SimpleDateFormat(pattern, Locale.US).format(Date(now()))
                 if (kind == DocumentTransferKind.FullCopy) "stoveside-$stamp.json" else "stoveside-next-recipes-templates-$stamp.json"
             } catch (cancel: CancellationException) {
-                try { terminate(a, ExportPhase.Unconfirmed) } finally { throw cancel }
+                rethrowExportCancellation(cancel) { terminate(a, ExportPhase.Unconfirmed) }
             } catch (_: RuntimeException) {
                 terminate(a, ExportPhase.Unconfirmed)
                 return@held
@@ -423,7 +434,7 @@ private class CoordinatedExportOwner<U : Any>(
             val handle = try {
                 OwnedLauncher(register(key, "application/json") { uri -> documentResult(a, uri) })
             } catch (cancel: CancellationException) {
-                try { terminate(a, ExportPhase.Unconfirmed) } finally { throw cancel }
+                rethrowExportCancellation(cancel) { terminate(a, ExportPhase.Unconfirmed) }
             } catch (_: RuntimeException) {
                 terminate(a, ExportPhase.Unconfirmed)
                 return@held
@@ -474,7 +485,7 @@ private class CoordinatedExportOwner<U : Any>(
             val valid = try {
                 validUri(uri)
             } catch (cancel: CancellationException) {
-                try { terminate(a, ExportPhase.Unconfirmed) } finally { throw cancel }
+                rethrowExportCancellation(cancel) { terminate(a, ExportPhase.Unconfirmed) }
             } catch (_: RuntimeException) {
                 terminate(a, ExportPhase.Unconfirmed)
                 return@held
