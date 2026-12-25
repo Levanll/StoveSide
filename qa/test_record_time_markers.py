@@ -1,0 +1,316 @@
+"""Synthetic fixed marker and instrumentation parser tests; no device."""
+import contextlib
+import io
+import tempfile
+import unittest
+from pathlib import Path
+from record_time_markers import (
+    CASES,CLEANUP,FINAL,TAG,FAIL,CLEANFAIL,Rejected,evaluate,main,
+    INST_METHODS,instrumentation_report,instrumentation_main,
+)
+
+def line(tag,payload,pid=42):
+    return f"I/{tag}( {pid}): {payload}"
+def positive(payload):
+    return line(TAG,payload)
+def success():
+    return [positive(x) for x in CASES+tuple(x[0] for x in CLEANUP)+(FINAL,)]
+def cleanup():
+    return [positive(x[0]) for x in CLEANUP]
+def primary(stage,gate="STATE",role="NONE",count="NONE",profile="NORMAL",locale="EN"):
+    return line(FAIL,f"V1|{profile}|{locale}|{stage}|{gate}|{role}|{count}")
+class RecordTimeMarkerParserTest(unittest.TestCase):
+    def good(self,events,passed=False,profile="NORMAL",locale="EN"):
+        return evaluate([],events,profile,locale,passed)
+    def bad(self,events,passed=False,profile="NORMAL",locale="EN",before=None):
+        with self.assertRaises(Rejected):
+            evaluate([] if before is None else before,events,profile,locale,passed)
+
+    def test_all_four_exact_successes(self):
+        for profile in ("NORMAL","COMPACT"):
+            for locale in ("EN","ZH"):
+                self.assertEqual(self.good(success(),True,profile,locale),
+                    {"accepted":True,"primary":None,"cleanup_failures":(),
+                     "case_marker_count":9,"cleanup_marker_count":3})
+        self.bad(success(),False)
+        self.bad(success()[:-1],True)
+        self.assertFalse(self.good(success()[:-1])["accepted"])
+
+    def test_stage_prefix_and_lane_are_exact(self):
+        for i,stage in enumerate(("SETUP","HOST","PENDING","INCOHERENT","UNAVAILABLE","LATER","EARLIER","END","DATABASE")):
+            prefix=[positive(x) for x in CASES[:i]]
+            e=prefix+[primary(stage)]+cleanup()
+            self.assertEqual(self.good(e)["case_marker_count"],i)
+            self.bad(e,True)
+            self.bad(prefix+[primary("CLEANUP")])
+            self.bad(prefix+[primary(stage,profile="COMPACT")])
+            self.bad(prefix+[primary(stage,locale="ZH")])
+        self.bad([positive(CASES[0]),primary("SETUP")])
+
+    def test_cardinality_only_for_exact_count_target(self):
+        prefix=[positive(x) for x in CASES[:2]]
+        for count in ("ZERO","ONE","MANY"):
+            e=prefix+[primary("PENDING","COUNT","META",count)]+cleanup()
+            self.assertEqual(self.good(e)["primary"],"V1|NORMAL|EN|PENDING|COUNT|META|"+count)
+        for e in (primary("PENDING","GEOMETRY","META","ZERO"),primary("PENDING","COUNT","NONE","MANY"),
+                  primary("PENDING","COUNT","TITLE","ONE"), primary("PENDING","COUNT","RAW","ZERO"),
+                  primary("PENDING","COUNT","META","2"),primary("PENDING","DATABASE","NONE","NONE")):
+            self.bad(prefix+[e])
+        self.bad([primary("SETUP","COUNT","CARD","MANY")])
+        self.assertFalse(self.good(prefix+[primary("PENDING","COUNT","TITLE","NONE")])["accepted"])
+
+    def test_cleanup_and_failure_no_later_case_or_false_final(self):
+        prefix=[positive(x) for x in CASES]
+        e=prefix+[line(CLEANFAIL,"LANGUAGE"),positive("HOST_CLOSED"),line(CLEANFAIL,"DATABASE_OR_SERVICE")]
+        self.assertEqual(self.good(e)["cleanup_failures"],("LANGUAGE","DATABASE_OR_SERVICE"))
+        self.bad(e+[positive(FINAL)])
+        self.bad(e,True)
+        self.bad(prefix+[positive("HOST_CLOSED")])
+        self.bad(prefix+[line(CLEANFAIL,"LANGUAGE"),line(CLEANFAIL,"LANGUAGE")])
+        failure=primary("SETUP","ZONE")
+        self.assertFalse(self.good([failure]+cleanup())["accepted"])
+        self.bad([failure,positive(CASES[0])])
+        self.bad([failure,failure])
+        self.bad([positive("LANG_RESTORED")])
+
+    def test_pid_order_history_duplicates_raw_and_unknown_fail_closed(self):
+        e=success()
+        for bad in (e[1:],e[:-1],e+[positive(FINAL)], [e[0]]+e,
+                    [e[0],line(TAG,CASES[1],43)], [line(TAG,CASES[0],0)],
+                    [line(TAG,CASES[0],2147483648)], [line(TAG,"PRIVATE TEXT")],
+                    [line("OTHER",CASES[0])],[line(TAG,CASES[0]+"|RAW")]):
+            self.bad(bad,True)
+        self.bad(e,True,before=[e[0]])
+        self.assertFalse(self.good([])["accepted"])
+
+    def test_cli_fixed_exact_output_and_file_bounds(self):
+        with tempfile.TemporaryDirectory() as td:
+            before,after=Path(td)/"before",Path(td)/"after"
+            before.write_text("--------- beginning of main\n",encoding="ascii")
+            after.write_text("\n".join(success())+"\n",encoding="ascii")
+            args=[str(before),str(after),"COMPACT","ZH","0"]
+            out=io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main(args),0)
+            self.assertEqual(out.getvalue().splitlines(),
+                ["NEXT_RECORD_TIME_ACTUAL_MARKER=ZH:COMPACT:"+x for x in CASES+tuple(z[0] for z in CLEANUP)+(FINAL,)]+
+                ["NEXT_RECORD_TIME_UI_ACCEPTANCE=ZH:COMPACT"])
+            args[-1]="1"
+            after.write_text(primary("SETUP","ZONE",profile="COMPACT",locale="ZH")+"\n",encoding="ascii")
+            out=io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main(args),1)
+            self.assertEqual(out.getvalue().splitlines(),
+                ["QA_RECORD_TIME_PRIMARY_FAILURE=V1|COMPACT|ZH|SETUP|ZONE|NONE|NONE",
+                 "QA_RECORD_TIME_FAILURE_PREFIX_COUNT=0:0","QA_RECORD_TIME_METHOD_NOT_ACCEPTED"])
+            for raw in (b"PRIVATE \xff\n",b"A\r\n",b"A",b"A"*65537):
+                after.write_bytes(raw)
+                out=io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(main(args),1)
+                self.assertEqual(out.getvalue(),"QA_RECORD_TIME_MARKER_INVALID\n")
+
+    def instrument_lines(self, cls, method):
+        # Canonical Android raw stream: two singleton bundles, multiline result
+        # stream, one exact JUnit summary, one final Activity.RESULT_OK code.
+        def bundle(code):
+            return [
+                "INSTRUMENTATION_STATUS: class=" + cls,
+                "INSTRUMENTATION_STATUS: current=1",
+                "INSTRUMENTATION_STATUS: id=AndroidJUnitRunner",
+                "INSTRUMENTATION_STATUS: numtests=1",
+                "INSTRUMENTATION_STATUS: stream=" + ("" if code=="1" else "."),
+            ] + ([cls + ":"] if code=="1" else []) + [
+                "INSTRUMENTATION_STATUS: test=" + method,
+                "INSTRUMENTATION_STATUS_CODE: " + code,
+            ]
+        return bundle("1") + bundle("0") + [
+            "INSTRUMENTATION_RESULT: stream=", "", "Time: 1.234", "",
+            "OK (1 test)", "", "INSTRUMENTATION_CODE: -1", "",
+        ]
+
+    def test_instrumentation_exact_positive_for_all_three_methods(self):
+        for cls, methods in INST_METHODS.items():
+            for method in methods:
+                r = instrumentation_report(self.instrument_lines(cls, method), cls, method)
+                self.assertIsNone(r["error"])
+                self.assertEqual(r["status_codes"], ("1", "0"))
+                self.assertFalse(r["excess"])
+                self.assertEqual(r["failure_kind"], "NONE")
+                self.assertIsNone(r["fixture_line"])
+
+    def test_instrumentation_malformed_reserved_prefix_never_hidden_in_success(self):
+        cls = "cn.levanll.stoveside.ui.CookCompletionRecordUiTest"
+        method = "englishCompletedRecordTimeInActualCookingList"
+        valid = self.instrument_lines(cls, method)
+        for malformed in (
+            "INSTRUMENTATION_STATUS_CODE:-2",
+            "INSTRUMENTATION_STATUS_CODE:  -2",
+            "INSTRUMENTATION_STATUS_CODE : -2",
+            " INSTRUMENTATION_STATUS_CODE: -2",
+            "INSTRUMENTATION_STATUS:stack=private synthetic label",
+            "INSTRUMENTATION_STATUS : stack=private synthetic label",
+            "INSTRUMENTATION_RESULT:shortMsg=private synthetic label",
+            "INSTRUMENTATION_CODE:-2",
+            "INSTRUMENTATION_CODE : -2",
+            "INSTRUMENTATION_CODE: -1 ",
+            "INSTRUMENTATION_STATUS_CODE",
+            "INSTRUMENTATION_STATUS_EXTRA: anything",
+            "INSTRUMENTATION-CODE: -2",
+            "instrumentation_status_code: -2",
+            "\u200bINSTRUMENTATION_STATUS_CODE: -2",
+            "INSTRUMENTATION_STATUS: key without equals",
+        ):
+            # Inject into the first status bundle; all genuine nominal pass
+            # markers remain present, so a parser that ignores this line fails.
+            r = instrumentation_report(valid[:3] + [malformed] + valid[3:], cls, method)
+            self.assertIsNotNone(r["error"], malformed)
+        self.assertEqual(instrumentation_report(valid[:3] +
+            ["INSTRUMENTATION_STATUS_CODE:-2"] + valid[3:], cls, method)["status_codes"],
+            ("OTHER", "1", "0"))
+
+    def test_instrumentation_exact_stack_never_accepted_with_success_codes(self):
+        cls = "cn.levanll.stoveside.ui.CookCompletionRecordUiTest"
+        method = "chineseCompletedRecordTimeInActualCookingList"
+        valid = self.instrument_lines(cls, method)
+        bad = valid[:3] + ["INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: PRIVATE",
+            "    at foo(CookCompletionRecordUiTest.kt:321)"] + valid[3:]
+        r = instrumentation_report(bad, cls, method)
+        self.assertEqual(r["error"], "QA_INSTRUMENTATION_STACK_PRESENT")
+        self.assertEqual(r["failure_kind"], "ASSERTION")
+        self.assertEqual(r["fixture_line"], "321")
+        self.assertEqual(r["status_codes"], ("1", "0"))
+        self.assertIsNotNone(instrumentation_report(valid[:3] +
+            ["INSTRUMENTATION_STATUS: STACK="] + valid[3:], cls, method)["error"])
+        self.assertIsNotNone(instrumentation_report(valid[:16] +
+            ["INSTRUMENTATION_RESULT: stack=private"] + valid[16:], cls, method)["error"])
+
+    def test_instrumentation_status_result_order_and_singleton_identity_fail_closed(self):
+        cls = "cn.levanll.stoveside.ui.CookingAwakeConfigurationProbeTest"
+        method = "readActualConfiguration"
+        valid = self.instrument_lines(cls, method)
+        self.assertIsNotNone(instrumentation_report(valid, cls, "other")["error"])
+        for bad in (
+            valid[:7] + ["INSTRUMENTATION_STATUS_CODE: -2"] + valid[7:],
+            valid[:7] + ["INSTRUMENTATION_STATUS_CODE: 0"] + valid[8:],
+            valid[:7] + ["INSTRUMENTATION_STATUS_CODE: 2"] + valid[8:],
+            valid[:1] + [valid[0]] + valid[1:],
+            valid[:1] + ["INSTRUMENTATION_RESULT: stream="] + valid[1:],
+            valid[:16] + [valid[0]] + valid[16:],
+            valid[:16] + ["INSTRUMENTATION_RESULT: shortMsg=abort"] + valid[16:],
+            valid[:16] + ["INSTRUMENTATION_RESULT: longMsg=abort"] + valid[16:],
+            valid[:16] + ["INSTRUMENTATION_RESULT: stream="] + valid[16:],
+            valid[:-2] + ["INSTRUMENTATION_CODE: 0", ""],
+            valid + ["INSTRUMENTATION_STATUS_CODE: -2"],
+            valid + ["INSTRUMENTATION_CODE: -1"],
+            valid[:-2],
+        ):
+            self.assertIsNotNone(instrumentation_report(bad, cls, method)["error"])
+        wrong_identity = [x.replace("current=1", "current=2") for x in valid]
+        self.assertIsNotNone(instrumentation_report(wrong_identity, cls, method)["error"])
+
+    def test_instrumentation_contradictory_failure_skip_and_ok_summaries_fail_closed(self):
+        cls = "cn.levanll.stoveside.ui.CookCompletionRecordUiTest"
+        method = "englishCompletedRecordTimeInActualCookingList"
+        valid = self.instrument_lines(cls, method)
+        for bad in (
+            "OK (0 tests)", "OK (2 tests)", "OK (1 test)", "OK (1 test) ",
+            "Tests run: 1, Failures: 1", "FAILURES!!!", "There was 1 failure:",
+            "There were 2 errors:", "Test run failed", "Skipped 1 test", "Ignored 1 test",
+            "INSTRUMENTATION_RESULT: stream=OK (0 tests)",
+            "INSTRUMENTATION_RESULT: stream=FAILURE",
+            "INSTRUMENTATION_STATUS: stream=ERROR",
+        ):
+            r = instrumentation_report(valid[:-2] + [bad] + valid[-2:], cls, method)
+            self.assertIsNotNone(r["error"], bad)
+        early_summary = valid[:3] + ["OK (1 test)"] + valid[3:]
+        self.assertIsNotNone(instrumentation_report(early_summary, cls, method)["error"])
+
+    def test_instrumentation_unknown_case_aliased_status_result_keys_refuse(self):
+        cls="cn.levanll.stoveside.ui.CookCompletionRecordUiTest"
+        method="englishCompletedRecordTimeInActualCookingList"
+        valid=self.instrument_lines(cls,method)
+        result=valid.index("INSTRUMENTATION_RESULT: stream=")
+        for injected in ("INSTRUMENTATION_STATUS: failures=1","INSTRUMENTATION_STATUS: bogus=1",
+                         "INSTRUMENTATION_STATUS: ID=AndroidJUnitRunner","INSTRUMENTATION_STATUS: Stream=",
+                         "INSTRUMENTATION_STATUS: CLASS="+cls):
+            self.assertIsNotNone(instrumentation_report(valid[:3]+[injected]+valid[3:],cls,method)["error"])
+        for injected in ("INSTRUMENTATION_RESULT: failures=1","INSTRUMENTATION_RESULT: bogus=1",
+                         "INSTRUMENTATION_RESULT: Stream=","INSTRUMENTATION_RESULT: stream=FAILURE",
+                         "INSTRUMENTATION_RESULT: stream=anything"):
+            self.assertIsNotNone(instrumentation_report(valid[:result]+[injected]+valid[result:],cls,method)["error"])
+        for k,v in (("id=AndroidJUnitRunner","id=OTHER"),("numtests=1","numtests=2"),
+                    ("current=1","current=2")):
+            changed=[x.replace(k,v) for x in valid]
+            self.assertIsNotNone(instrumentation_report(changed,cls,method)["error"])
+
+    def test_instrumentation_ordinary_nonstream_text_or_stack_never_passes(self):
+        cls="cn.levanll.stoveside.ui.CookCompletionRecordUiTest"
+        method="englishCompletedRecordTimeInActualCookingList"
+        valid=self.instrument_lines(cls,method)
+        result=valid.index("INSTRUMENTATION_RESULT: stream=")
+        for position in (0,3,6,8,result,result+1,len(valid)-2):
+            for injected in ("java.lang.AssertionError: PRIVATE","    at foo(CookCompletionRecordUiTest.kt:321)",
+                             "arbitrary continuation","failures!!!","FAILURES!!! ","onError: anything"):
+                r=instrumentation_report(valid[:position]+[injected]+valid[position:],cls,method)
+                self.assertIsNotNone(r["error"])
+                self.assertIsNone(r["fixture_line"])
+        # Even a plausible class continuation is only legal once while start
+        # stream key is active; cannot be replayed during pass or summary.
+        self.assertIsNotNone(instrumentation_report(valid[:6]+[cls+":"]+valid[6:],cls,method)["error"])
+
+    def test_instrumentation_exact_stream_boundary_and_time_summary(self):
+        cls="cn.levanll.stoveside.ui.CookingAwakeConfigurationProbeTest"
+        method="readActualConfiguration"
+        valid=self.instrument_lines(cls,method)
+        variants=[
+            [x for x in valid if x!=cls+":"],
+            [x.replace("INSTRUMENTATION_STATUS: stream=.","INSTRUMENTATION_STATUS: stream=arbitrary") for x in valid],
+            [x.replace("Time: 1.234","Time: PRIVATE") for x in valid],
+            [x for x in valid if x!="Time: 1.234"],
+            valid[:-2]+["Time: 1.234"]+valid[-2:],
+            valid[:-2]+[" "] + valid[-2:],
+            valid+[" "],
+        ]
+        for altered in variants:
+            self.assertIsNotNone(instrumentation_report(altered,cls,method)["error"])
+
+    def test_instrumentation_cli_fixed_output_invalid_utf8_no_raw_stack(self):
+        cls = "cn.levanll.stoveside.ui.CookCompletionRecordUiTest"
+        method = "englishCompletedRecordTimeInActualCookingList"
+        valid = self.instrument_lines(cls, method)
+        with tempfile.TemporaryDirectory() as td:
+            file = Path(td) / "instrument"
+            args = [str(file), cls, method]
+            for newline in ("\n", "\r\n"):
+                file.write_bytes(newline.join(valid).encode("utf-8"))
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(instrumentation_main(args), 0)
+                self.assertEqual(out.getvalue().splitlines(), [
+                    "QA_INSTRUMENTATION_STATUS_CODES=1,0",
+                    "QA_INSTRUMENTATION_FAILURE_KIND=NONE",
+                ])
+            bad = valid[:3] + ["INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: PRIVATE",
+                " at foo(CookCompletionRecordUiTest.kt:321)"] + valid[3:]
+            file.write_bytes("\n".join(bad).encode("utf-8"))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(instrumentation_main(args), 1)
+            self.assertEqual(out.getvalue().splitlines(), [
+                "QA_INSTRUMENTATION_STATUS_CODES=1,0",
+                "QA_INSTRUMENTATION_FAILURE_KIND=ASSERTION",
+                "QA_INSTRUMENTATION_FIXTURE_LINE=321",
+                "QA_INSTRUMENTATION_STACK_PRESENT",
+            ])
+            for raw in (b"PRIVATE \xff\n", b"A\x00\n", b"A\rB\n", b"A", b"A" * 1048577):
+                file.write_bytes(raw)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(instrumentation_main(args), 1)
+                self.assertEqual(out.getvalue(), "QA_INSTRUMENTATION_UNREADABLE\n")
+
+
+
+if __name__=="__main__":
+    unittest.main()
