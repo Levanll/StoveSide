@@ -673,4 +673,89 @@ class CoordinatedExportPrePickerUiTest {
     @Test fun actualSeededZh() = exercise(english = false, empty = false)
     @Test fun actualEmptyEn() = exercise(english = true, empty = true)
     @Test fun actualEmptyZh() = exercise(english = false, empty = true)
+
+    // Diagnostic only: original profile() remains the product UI test gate.
+    private suspend fun profileDiagnosticEmpty(db: StoveDatabase) = db.withTransaction {
+        val sql = db.openHelper.readableDatabase
+        check(tables.all { scalar(sql, "SELECT COUNT(*) FROM main.\"${it.first}\"") == 0L })
+    }
+
+    private fun profileDiagnosticWidth(value: Int): String = when {
+        value <= 0 -> "UNDEFINED_OR_INVALID"
+        value < 360 -> "BELOW_360"
+        else -> "AT_LEAST_360"
+    }
+
+    private fun profileDiagnosticFont(value: Float): String = when {
+        value == 1f -> "ONE"
+        value == 2f -> "TWO"
+        value.isFinite() && value > 0f -> "OTHER_POSITIVE"
+        else -> "INVALID"
+    }
+
+    @Test fun actualNormalProfileOnly() = runBlocking<Unit> {
+        check(args.getString("b2b_phasea_profile_diagnostic") == "true")
+        check(args.getString("b2b_phasea_profile") == "NORMAL")
+        check(Looper.myLooper() !== Looper.getMainLooper())
+        val diagnosticTag = "NEXT_B2B_PROFILE_DIAG"
+        val db = StoveDatabase.get(context)
+        // Fresh disposable empty Room: schema creation only, no seed/DML.
+        withContext(Dispatchers.IO) { profileDiagnosticEmpty(db) }
+        val before = withContext(Dispatchers.IO) { digest(db) }
+        denied()
+        noServices()
+        Log.i(diagnosticTag, "BEFORE_EMPTY_DENIED")
+        val info = automation.serviceInfo
+        val oldFlags = info.flags
+        var scenario: ActivityScenario<MainActivity>? = null
+        try {
+            info.flags = oldFlags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            automation.serviceInfo = info
+            denied()
+            val active = ActivityScenario.launch(MainActivity::class.java)
+            scenario = active
+            activeScenario = active
+            admitCreation("LAUNCH")
+            appCheckpoint()
+            var observed: List<String>? = null
+            active.onActivity { activity ->
+                check(activity.javaClass == MainActivity::class.java &&
+                    activity.lifecycle.currentState == Lifecycle.State.RESUMED &&
+                    activity.window.decorView.isAttachedToWindow && activity.window.decorView.hasWindowFocus())
+                val app = activity.applicationContext
+                check(app === context.applicationContext && app.packageName == target)
+                val actual = android.content.res.Configuration(activity.resources.configuration)
+                val application = android.content.res.Configuration(app.resources.configuration)
+                val aw = profileDiagnosticWidth(actual.screenWidthDp)
+                val af = profileDiagnosticFont(actual.fontScale)
+                val cw = profileDiagnosticWidth(application.screenWidthDp)
+                val cf = profileDiagnosticFont(application.fontScale)
+                val original = actual.screenWidthDp >= 360 && actual.fontScale == 1f
+                check(original == (aw == "AT_LEAST_360" && af == "ONE"))
+                check(observed == null)
+                observed = listOf("ACTIVITY_WIDTH_$aw", "ACTIVITY_FONT_$af",
+                    "APP_WIDTH_$cw", "APP_FONT_$cf",
+                    "ACTIVITY_ORIGINAL_PROFILE_" + if (original) "TRUE" else "FALSE")
+            }
+            appCheckpoint()
+            checkNotNull(observed).forEach { Log.i(diagnosticTag, it) }
+        } finally {
+            try { scenario?.close() }
+            finally {
+                activeScenario = null
+                try {
+                    denied()
+                    noServices()
+                    withContext(Dispatchers.IO) { profileDiagnosticEmpty(db) }
+                    assertArrayEquals(before, withContext(Dispatchers.IO) { digest(db) })
+                } finally {
+                    val restore = automation.serviceInfo
+                    restore.flags = oldFlags
+                    automation.serviceInfo = restore
+                    check(automation.serviceInfo.flags == oldFlags)
+                }
+            }
+        }
+        Log.i(diagnosticTag, "AFTER_EMPTY_DENIED")
+    }
 }
