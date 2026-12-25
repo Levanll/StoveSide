@@ -7,8 +7,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.pm.PermissionInfo
 import android.database.Cursor
 import android.os.Build
+import android.os.Looper
 import android.os.SystemClock
 import android.text.Html
 import android.util.Log
@@ -41,6 +43,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -220,8 +226,61 @@ class CoordinatedExportPrePickerUiTest {
         check(resolved.name == "com.android.permissioncontroller.permission.ui.GrantPermissionsActivity")
         check((resolved.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0)
         val info = pm.getPermissionInfo(Manifest.permission.POST_NOTIFICATIONS, 0)
-        check(info.packageName == "android" && info.group == "android.permission-group.NOTIFICATIONS")
+        check(info.packageName == "android" && info.name == Manifest.permission.POST_NOTIFICATIONS &&
+            info.protection == PermissionInfo.PROTECTION_DANGEROUS)
         return owner
+    }
+
+    /**
+     * Actual API31+ platform mapping, not PermissionInfo's manifest group.
+     * Observe the complete fixed window on the non-Main instrumentation thread;
+     * a missing, multiple, null, other, failed or undrained query cannot authorize Deny.
+     * Callback cardinality is observed only within this window, never globally.
+     */
+    private fun requireNotificationPlatformGroup() {
+        check(Looper.myLooper() !== Looper.getMainLooper())
+        val pm = context.packageManager
+        val lock = Any()
+        var open = true
+        var count = 0
+        var firstExact = false
+        var queryError = false
+        val deadline = SystemClock.elapsedRealtime() + 5_000
+        val queryWorker = Executors.newSingleThreadExecutor()
+        val direct = Executor { command -> command.run() }
+        var snapshot = Triple(0, false, false)
+        try {
+            try { queryWorker.execute {
+                try {
+                    pm.getGroupOfPlatformPermission(Manifest.permission.POST_NOTIFICATIONS, direct) { group ->
+                        synchronized(lock) {
+                            if (open && SystemClock.elapsedRealtime() < deadline) {
+                                if (count == 0) firstExact = group == "android.permission-group.NOTIFICATIONS"
+                                count = minOf(2, count + 1)
+                            }
+                        }
+                    }
+                } catch (_: RuntimeException) {
+                    synchronized(lock) {
+                        queryError = true
+                    }
+                }
+            } } catch (_: RuntimeException) {
+                synchronized(lock) {
+                    queryError = true
+                }
+            }
+            val remaining = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            CountDownLatch(1).await(remaining, TimeUnit.MILLISECONDS)
+        } finally {
+            snapshot = synchronized(lock) {
+                open = false
+                Triple(count, firstExact, queryError)
+            }
+            queryWorker.shutdownNow()
+        }
+        check(queryWorker.awaitTermination(500, TimeUnit.MILLISECONDS))
+        check(snapshot.first == 1 && snapshot.second && !snapshot.third && !synchronized(lock) { queryError })
     }
 
     private fun exactResource(owner: String, entry: String, type: String): Pair<Int, String> {
@@ -329,12 +388,18 @@ class CoordinatedExportPrePickerUiTest {
                     }
                     denied()
                     val action = permissionDeny(permissionRoot, controller)
+                    // Fresh group proof for this creation only; do not cache across recreations
+                    // or query again during the same already-denied exit animation.
+                    requireNotificationPlatformGroup()
+                    check(SystemClock.uptimeMillis() < deadline)
+                    denied()
+                    check(permissionController() == controller)
                     // Fresh active exact owner, same window, and fresh target immediately before click.
                     val fresh = checkNotNull(activeRoot())
                     check(fresh.windowId == permissionRoot.windowId && fresh.packageName?.toString() == controller)
                     val exact = permissionDeny(fresh, controller)
                     check(exact.viewIdResourceName == action.viewIdResourceName)
-                    check(!deniedOnce)
+                    check(!deniedOnce && SystemClock.uptimeMillis() < deadline)
                     deniedOnce = true
                     deniedWindow = fresh.windowId
                     check(exact.performAction(AccessibilityNodeInfo.ACTION_CLICK))
