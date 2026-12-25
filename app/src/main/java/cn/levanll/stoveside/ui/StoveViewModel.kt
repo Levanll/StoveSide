@@ -14,7 +14,6 @@ import cn.levanll.stoveside.data.entity.Cook
 import cn.levanll.stoveside.data.entity.CookStep
 import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.data.entity.Step
-import cn.levanll.stoveside.domain.RecipeParser
 import cn.levanll.stoveside.domain.planStepExtension
 import cn.levanll.stoveside.domain.extensionTarget
 import cn.levanll.stoveside.i18n.I18n
@@ -28,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 internal enum class CatalogActionResult { Completed, ProtectedByCook, Missing, Changed, StorageUnconfirmed }
@@ -88,8 +88,7 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     private val _cooks = MutableStateFlow<List<CookView>>(emptyList())
     val cooks: StateFlow<List<CookView>> = _cooks.asStateFlow()
 
-    private val _draft = MutableStateFlow<List<Step>>(emptyList())
-    val draft: StateFlow<List<Step>> = _draft.asStateFlow()
+    internal val draftOwner = RecipeDraftOwner()
 
 
     private var lastSnapshot: List<CookView> = emptyList()
@@ -219,60 +218,28 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- 模板 ----------
 
-    fun addDraftStep(step: Step) { _draft.value = _draft.value + step }
-
-    fun removeDraftStep(index: Int) {
-        _draft.value = _draft.value.toMutableList().also { if (index in it.indices) it.removeAt(index) }
-    }
-
-    fun moveDraftStep(from: Int, to: Int) {
-        val list = _draft.value.toMutableList()
-        if (from !in list.indices || to !in list.indices) return
-        list.add(to, list.removeAt(from))
-        _draft.value = list
-    }
-
-    fun replaceDraft(list: List<Step>) { _draft.value = list }
-
-    internal fun updateDraftStep(index: Int, transform: (Step) -> Step) {
-        _draft.update { current ->
-            if (index !in current.indices) current
-            else current.toMutableList().apply { this[index] = transform(this[index]) }
-        }
-    }
-
-    fun clearDraft() {
-        _draft.value = emptyList()
-    }
-
-    fun applyPreview(preview: RecipeParser.ParsedRecipe) {
-        _draft.value = preview.steps.mapIndexed { i, p ->
-            Step(recipeId = 0, orderNo = i, title = p.title, durationSec = p.durationSec, note = p.note)
-        }
-    }
-
-    fun saveRecipe(
-        recipe: Recipe,
-        canApplyEditorResult: () -> Boolean = { true },
-        onNewRecipeConstraintRejected: (() -> Unit)? = null,
-        onDone: () -> Unit = {},
-    ) {
-        val steps = _draft.value
-        viewModelScope.launch {
+    internal fun saveRecipe(
+        owner: DraftOpening,
+        fallbackName: String,
+        canApplyEditorResult: () -> Boolean,
+        onDone: (Recipe) -> Unit,
+    ) = RecipeDraftSaveRunner(
+        draft = draftOwner,
+        launch = { work -> viewModelScope.launch { work() } },
+        persist = { reserved ->
             try {
-                repo.saveRecipe(recipe, steps)
+                repo.saveRecipe(reserved.recipe, reserved.steps)
+                DraftPersistResult.Completed
             } catch (e: SQLiteConstraintException) {
-                if (recipe.id != 0L || onNewRecipeConstraintRejected == null) throw e
-                if (canApplyEditorResult()) onNewRecipeConstraintRejected()
-                return@launch
+                if (reserved.recipe.id != 0L) throw e
+                DraftPersistResult.ConstraintRejected
             }
-            if (canApplyEditorResult()) {
-                _draft.value = emptyList()
-                onDone()
-            }
-            refresh()
-        }
-    }
+        },
+        refresh = { refresh() },
+    ).save(owner, fallbackName,
+        eligible = { canApplyEditorResult() && viewModelScope.isActive },
+        onDone = onDone,
+    )
 
     internal fun deleteRecipe(recipe: Recipe, onResult: (CatalogActionResult) -> Unit) {
         runCatalogAction(onResult) {
