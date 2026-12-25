@@ -108,6 +108,12 @@ object RecipeParser {
             (ordinary == null || special.range.first <= ordinary.range.first)
         val match = if (useSpecial) special else ordinary
         if (match == null) return untimedStep(body)
+        // Bare 分 can introduce a fraction (分之) or doneness (分熟), not minutes.
+        // Keep the chosen invalid first candidate untimed; do not search for another.
+        if (!useSpecial && match.groupValues[2] == "分") {
+            val continuation = body.getOrNull(match.range.last + 1)
+            if (continuation == '之' || continuation == '熟') return untimedStep(body)
+        }
         val seconds = if (useSpecial) {
             val token = match.groupValues[1].trimEnd()
             val base = if (token.isBlank()) BigDecimal.ZERO else exactAmount(token)

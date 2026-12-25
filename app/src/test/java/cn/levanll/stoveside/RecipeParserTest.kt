@@ -165,4 +165,75 @@ class RecipeParserTest {
             assertEquals(it, 0, RecipeParser.toSeconds(it, "seconds"))
         }
     }
+
+    @Test
+    fun `fraction and doneness candidates are untimed and keep exact instruction`() {
+        val lines = listOf(
+            "加入三分之一茶匙盐", "加入3分之一茶匙盐",
+            "煎至七分熟", "煎至7分熟", "煎至十分熟",
+        )
+        val recipe = RecipeParser.parse("测试菜\n" + lines.joinToString("\n"), "Fallback")
+        assertEquals("测试菜", recipe.name)
+        assertEquals(lines.size, recipe.steps.size)
+        assertEquals(lines.map { RecipeParser.ParsedStep(it, 0, "") }, recipe.steps)
+    }
+
+    @Test
+    fun `ambiguous first candidate is never skipped and long Unicode body is kept`() {
+        val prefix = "烤" + "🍲".repeat(59)
+        val longTail = "🍲".repeat(6) + "至七分熟再煮45秒"
+        val lines = listOf("加入三分之一茶匙盐后煮5分钟", "煎至七分熟再焖半小时", prefix + longTail)
+        val recipe = RecipeParser.parse("测试菜\n" + lines.joinToString("\n"), "Fallback")
+        assertEquals("测试菜", recipe.name)
+        assertEquals(
+            listOf(
+                RecipeParser.ParsedStep(lines[0], 0, ""),
+                RecipeParser.ParsedStep(lines[1], 0, ""),
+                RecipeParser.ParsedStep(prefix, 0, longTail),
+            ),
+            recipe.steps,
+        )
+        assertEquals(60, recipe.steps.last().title.codePointCount(0, recipe.steps.last().title.length))
+        assertEquals(lines.last(), recipe.steps.last().title + recipe.steps.last().note)
+    }
+
+    @Test
+    fun `ambiguous lexical match remains a step and existing line normalization is kept`() {
+        for (line in listOf("加入三分之一茶匙盐", "煎至七分熟")) {
+            val single = RecipeParser.parse(line, "Fallback")
+            assertEquals("Fallback", single.name)
+            assertEquals(listOf(RecipeParser.ParsedStep(line, 0, "")), single.steps)
+        }
+        val numbered = RecipeParser.parse("  测试菜\r\n  1. 加入三分之一茶匙盐  \r\n  - 煎至七分熟  ", "Fallback")
+        assertEquals("测试菜", numbered.name)
+        assertEquals(
+            listOf(
+                RecipeParser.ParsedStep("加入三分之一茶匙盐", 0, ""),
+                RecipeParser.ParsedStep("煎至七分熟", 0, ""),
+            ),
+            numbered.steps,
+        )
+    }
+
+    @Test
+    fun `ordinary units and earlier valid first candidates keep current parsed fields`() {
+        // Non-adjacent continuations are deliberately outside the narrow guard.
+        val cases = listOf(
+            "煮5分" to RecipeParser.ParsedStep("煮", 300, ""),
+            "煮五分" to RecipeParser.ParsedStep("煮", 300, ""),
+            "煮5分钟" to RecipeParser.ParsedStep("煮", 300, ""),
+            "煮45秒" to RecipeParser.ParsedStep("煮", 45, ""),
+            "焖半小时" to RecipeParser.ParsedStep("焖", 1800, ""),
+            "炖1小时30分钟" to RecipeParser.ParsedStep("炖", 3600, "30分钟"),
+            "煮5分钟后加入三分之一茶匙盐" to RecipeParser.ParsedStep("煮", 300, "后加入三分之一茶匙盐"),
+            "煮5分后煎至七分熟" to RecipeParser.ParsedStep("煮", 300, "后煎至七分熟"),
+            "煮5分，之后处理" to RecipeParser.ParsedStep("煮", 300, "之后处理"),
+            "煮5分 之后处理" to RecipeParser.ParsedStep("煮", 300, "之后处理"),
+        )
+        for ((line, expected) in cases) {
+            val recipe = RecipeParser.parse(line, "Fallback")
+            assertEquals(line, "Fallback", recipe.name)
+            assertEquals(line, listOf(expected), recipe.steps)
+        }
+    }
 }
