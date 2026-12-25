@@ -1,9 +1,7 @@
 package cn.levanll.stoveside.ui.screen
 
-import android.net.Uri
-import android.database.sqlite.SQLiteException
 import androidx.activity.compose.LocalActivityResultRegistryOwner
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -34,24 +32,16 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
-import cn.levanll.stoveside.data.StoveDatabase
-import cn.levanll.stoveside.data.TemplateExportCapture
-import cn.levanll.stoveside.data.TemplateCaptureResult
 import cn.levanll.stoveside.domain.TimeText
 import cn.levanll.stoveside.domain.extensionTarget
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.AlarmPrompt
-import cn.levanll.stoveside.ui.TemplateExportOwner
-import cn.levanll.stoveside.ui.TemplateExportPhase
-import cn.levanll.stoveside.ui.TemplateExportView
-import cn.levanll.stoveside.ui.TemplatePickerLauncher
-import cn.levanll.stoveside.ui.writeTemplateDocument
+import cn.levanll.stoveside.ui.CommittedRootExportEpoch
+import cn.levanll.stoveside.ui.NextDocumentTransferSession
 import cn.levanll.stoveside.ui.StoveViewModel
 import cn.levanll.stoveside.ui.StepExtensionFeedback
 import cn.levanll.stoveside.ui.StepExtensionResult
 import cn.levanll.stoveside.ui.failureMessage
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -66,62 +56,34 @@ fun AppRoot(vm: StoveViewModel) {
     val prompt by vm.alarmPrompt.collectAsState()
     val rootScope = rememberCoroutineScope()
     val snackbars = remember { SnackbarHostState() }
-    val registry = LocalActivityResultRegistryOwner.current?.activityResultRegistry
+    val registryOwner = LocalActivityResultRegistryOwner.current
+    val registry = registryOwner?.activityResultRegistry
+    val lifecycle = (registryOwner as? LifecycleOwner)?.lifecycle
     val appContext = ctx.applicationContext
-    val templateView = remember(registry, rootScope, appContext) { mutableStateOf(TemplateExportView(TemplateExportPhase.Idle)) }
-    val templateOwner = remember(registry, rootScope, appContext) {
-        lateinit var owner: TemplateExportOwner<Uri>
-        owner = TemplateExportOwner(
-            publish = { templateView.value = it },
-            initialView = templateView.value,
-            validUri = { it.scheme == "content" && !it.authority.isNullOrBlank() },
-            register = { key, callback ->
-                val activeRegistry = checkNotNull(registry)
-                val registered = activeRegistry.register(
-                    key, ActivityResultContracts.CreateDocument("application/json"),
-                ) { callback(it) }
-                object : TemplatePickerLauncher {
-                    override fun launch(name: String) = registered.launch(name)
-                    override fun unregister() = registered.unregister()
-                }
-            },
-            write = { id, uri, bytes ->
-                val job = rootScope.launch(start = CoroutineStart.LAZY) {
-                    val confirmed = writeTemplateDocument(bytes) {
-                        appContext.contentResolver.openOutputStream(uri, "w")
-                    }
-                    owner.written(id, confirmed)
-                }
-                owner.attachWriteCancellation(id) { job.cancel() }
-                job.start()
-            },
-        )
-        owner
-    }
-    DisposableEffect(templateOwner) {
-        onDispose { templateOwner.dispose() }
-    }
-    fun selectTab(next: Int) {
-        if (tab == 2 && next != 2) templateOwner.cancelUnchosen()
-        tab = next
-    }
-    fun prepareTemplates(expected: TemplateExportView) {
-        if (tab != 2 || !rootScope.isActive) return
-        val id = templateOwner.beginCapture(expected) ?: return
-        val job = rootScope.launch(start = CoroutineStart.LAZY) {
-            val capture = try {
-                TemplateExportCapture(StoveDatabase.get(appContext)).capture()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: SQLiteException) {
-                TemplateCaptureResult.StorageUnconfirmed
-            } catch (_: IllegalStateException) {
-                TemplateCaptureResult.StorageUnconfirmed
-            }
-            templateOwner.captured(id, capture)
+    val committed = remember { mutableStateOf<CommittedRootExportEpoch?>(null) }
+    val renderedEpoch = committed.value
+    val exportBinding = renderedEpoch?.binding
+    val exportBusy by NextDocumentTransferSession.busy.collectAsState()
+    DisposableEffect(registryOwner, registry, lifecycle, appContext) {
+        val epoch = CommittedRootExportEpoch(lifecycle, registry, appContext) { closed ->
+            if (committed.value === closed) committed.value = null
         }
-        templateOwner.attachCaptureCancellation(id) { job.cancel() }
-        job.start()
+        committed.value = epoch
+        epoch.activate { tab }
+        onDispose { epoch.close() }
+    }
+    fun isCurrentEpoch(): Boolean = renderedEpoch != null &&
+        renderedEpoch.canNavigate(committed.value === renderedEpoch)
+    fun isCurrentExport(): Boolean = isCurrentEpoch() &&
+        renderedEpoch?.binding === exportBinding
+    fun selectTab(next: Int) {
+        val epoch = renderedEpoch ?: return
+        val exactBinding = epoch.binding
+        epoch.navigation.select(
+            isCurrent = { epoch.canNavigate(committed.value === epoch) },
+            currentTab = { tab }, next = next, commit = { tab = it },
+            reconcile = { settings -> exactBinding?.reconcileSettings(settings) },
+        )
     }
 
     // 弹窗挂在 Scaffold 外层：不论当前在哪个 tab，到点都会弹
@@ -209,12 +171,19 @@ fun AppRoot(vm: StoveViewModel) {
             else -> SettingsScreen(
                 vm = vm,
                 modifier = Modifier.padding(pad),
-                templateView = templateView.value,
-                onPrepareTemplates = { prepareTemplates(it) },
-                onChooseTemplateDestination = { expected ->
-                    if (tab == 2 && rootScope.isActive) templateOwner.choose(expected)
+                fullView = exportBinding?.fullView,
+                templateView = exportBinding?.templateView,
+                exportAvailable = exportBinding?.available == true,
+                exportBusy = exportBusy,
+                onPrepareFull = { expected ->
+                    exportBinding?.prepareFull(isCurrentExport(), tab, expected,
+                        if (I18n.lang == I18n.Lang.EN) "en" else "zh")
                 },
-                onCancelTemplates = { expected -> if (tab == 2) templateOwner.cancelUnchosen(expected) },
+                onChooseFullDestination = { expected -> exportBinding?.chooseFull(isCurrentExport(), tab, expected) },
+                onCancelFull = { expected -> exportBinding?.cancelFull(isCurrentExport(), tab, expected) },
+                onPrepareTemplates = { expected -> exportBinding?.prepareTemplate(isCurrentExport(), tab, expected) },
+                onChooseTemplateDestination = { expected -> exportBinding?.chooseTemplate(isCurrentExport(), tab, expected) },
+                onCancelTemplates = { expected -> exportBinding?.cancelTemplate(isCurrentExport(), tab, expected) },
             )
         }
     }

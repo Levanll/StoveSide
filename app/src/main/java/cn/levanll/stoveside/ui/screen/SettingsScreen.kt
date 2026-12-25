@@ -1,10 +1,6 @@
 package cn.levanll.stoveside.ui.screen
 
 
-import android.app.Activity
-import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,62 +28,39 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import cn.levanll.stoveside.BuildConfig
 import cn.levanll.stoveside.service.AlarmPrefs
 import cn.levanll.stoveside.service.AlarmService
-import cn.levanll.stoveside.StoveApp
-import cn.levanll.stoveside.backup.BackupService
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
-import cn.levanll.stoveside.ui.TemplateExportPhase
-import cn.levanll.stoveside.ui.TemplateExportView
-import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import cn.levanll.stoveside.ui.DocumentTransferKind
+import cn.levanll.stoveside.ui.ExportPhase
+import cn.levanll.stoveside.ui.ExportView
 
 @Composable
 internal fun SettingsScreen(
     vm: StoveViewModel,
     modifier: Modifier = Modifier,
-    templateView: TemplateExportView,
-    onPrepareTemplates: (TemplateExportView) -> Unit,
-    onChooseTemplateDestination: (TemplateExportView) -> Unit,
-    onCancelTemplates: (TemplateExportView) -> Unit,
+    fullView: ExportView?,
+    templateView: ExportView?,
+    exportAvailable: Boolean,
+    exportBusy: DocumentTransferKind?,
+    onPrepareFull: (ExportView) -> Unit,
+    onChooseFullDestination: (ExportView) -> Unit,
+    onCancelFull: (ExportView) -> Unit,
+    onPrepareTemplates: (ExportView) -> Unit,
+    onChooseTemplateDestination: (ExportView) -> Unit,
+    onCancelTemplates: (ExportView) -> Unit,
 ) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val app = StoveApp.instance
-    val backup = remember {
-        BackupService(ctx, app.repository)
-    }
-    var message by remember { mutableStateOf("") }
     var lang by remember { mutableStateOf(I18n.lang) }
     var alarmMode by remember { mutableStateOf(AlarmPrefs.mode) }
-
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val r = backup.exportTo(uri)
-                message = r.fold(
-                    { I18n.t("已导出", "Exported") },
-                    { I18n.t("导出失败：${it.message}", "Export failed: ${it.message}") },
-                )
-            }
-        }
-    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -164,15 +138,16 @@ internal fun SettingsScreen(
         }
 
         item {
-            FullDataCopySection(onExport = {
-                val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                exportLauncher.launch("stoveside-$stamp.json")
-            })
+            FullDataCopySection(
+                fullView, exportAvailable, exportBusy,
+                onPrepareFull, onChooseFullDestination, onCancelFull,
+            )
         }
 
         item {
             TemplateExportSection(
-                templateView, onPrepareTemplates, onChooseTemplateDestination, onCancelTemplates,
+                templateView, exportAvailable, exportBusy,
+                onPrepareTemplates, onChooseTemplateDestination, onCancelTemplates,
             )
         }
 
@@ -197,11 +172,6 @@ internal fun SettingsScreen(
             }
         }
 
-        if (message.isNotBlank()) {
-            item {
-                Text(message, color = MaterialTheme.colorScheme.primary)
-            }
-        }
     }
 }
 
@@ -290,12 +260,11 @@ internal fun AboutDataDisclosure() {
 }
 
 @Composable
-internal fun FullDataCopySection(onExport: () -> Unit) {
+internal fun FullDataCopySection(
+    view: ExportView?, available: Boolean, busy: DocumentTransferKind?,
+    onPrepare: (ExportView) -> Unit, onChoose: (ExportView) -> Unit, onCancel: (ExportView) -> Unit,
+) {
     SectionCard(I18n.t("数据", "Data")) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onExport) { Text(I18n.t("导出数据副本", "Export data copy")) }
-        }
-        Spacer(Modifier.height(6.dp))
         Text(
             I18n.t(
                 "Next 请求 Android 关闭自动备份，并配置云备份和设备间转移的应用数据排除规则。在遵守规则的设备上，换机或重装不会自动恢复食谱、烹饪记录或设置；不同厂商的迁移行为可能不同。应用内导入或恢复暂不可用。导出文件仅是数据副本，尚未验证能否用于恢复；存储提供方可能将文件同步到云端。请保留旧版应用及其数据。",
@@ -304,15 +273,14 @@ internal fun FullDataCopySection(onExport: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        ExportControls(view, available, busy, DocumentTransferKind.FullCopy, onPrepare, onChoose, onCancel)
     }
 }
 
 @Composable
 internal fun TemplateExportSection(
-    view: TemplateExportView,
-    onPrepare: (TemplateExportView) -> Unit,
-    onChoose: (TemplateExportView) -> Unit,
-    onCancel: (TemplateExportView) -> Unit,
+    view: ExportView?, available: Boolean, busy: DocumentTransferKind?,
+    onPrepare: (ExportView) -> Unit, onChoose: (ExportView) -> Unit, onCancel: (ExportView) -> Unit,
 ) {
     SectionCard(I18n.t("食谱模板文件", "Recipe template file")) {
         Text(
@@ -323,67 +291,104 @@ internal fun TemplateExportSection(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            I18n.t(
-                "请选择位置并保持应用打开。界面重建或进程退出后不会恢复请求；已开始的写入可能仍会结束。若保存中断，请检查可能的空文件或不完整文件。",
-                "Choose a location and keep the app open. The request is not resumed after recreation or process loss; a write already started may still finish. If interrupted, check for an empty or incomplete file.",
-            ),
-            style = MaterialTheme.typography.bodySmall,
+        ExportControls(view, available, busy, DocumentTransferKind.TemplateExport, onPrepare, onChoose, onCancel)
+    }
+}
+
+@Composable
+private fun ExportControls(
+    view: ExportView?, available: Boolean, busy: DocumentTransferKind?, kind: DocumentTransferKind,
+    onPrepare: (ExportView) -> Unit, onChoose: (ExportView) -> Unit, onCancel: (ExportView) -> Unit,
+) {
+    val full = kind == DocumentTransferKind.FullCopy
+    val phase = view?.phase ?: ExportPhase.Idle
+    Spacer(Modifier.height(6.dp))
+    Text(
+        I18n.t(
+            "请选择位置并保持应用打开。界面重建或进程退出后不会恢复请求；已开始的写入可能仍会结束。若保存中断，请检查可能的空文件或不完整文件。",
+            "Choose a location and keep the app open. The request is not resumed after recreation or process loss; a write already started may still finish. If interrupted, check for an empty or incomplete file.",
+        ),
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Spacer(Modifier.height(8.dp))
+    val canAct = available && view != null
+    val ownsPhase = busy == kind
+    when (phase) {
+        ExportPhase.Ready -> {
+            OutlinedButton(enabled = canAct && ownsPhase, onClick = { view?.let(onChoose) },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(I18n.t("选择保存位置", "Choose where to save")) }
+            OutlinedButton(enabled = canAct && ownsPhase, onClick = { view?.let(onCancel) },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(I18n.t("取消", "Cancel")) }
+        }
+        ExportPhase.Capturing -> {
+            OutlinedButton(enabled = canAct && ownsPhase, onClick = { view?.let(onCancel) },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(I18n.t("取消", "Cancel")) }
+        }
+        ExportPhase.AwaitingDocument, ExportPhase.Writing -> Unit
+        else -> OutlinedButton(enabled = canAct && busy == null, onClick = { view?.let(onPrepare) },
+            modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (full) I18n.t("准备数据副本", "Prepare data copy") else I18n.t("准备模板文件", "Prepare template file"))
+        }
+    }
+    val availability = when {
+        !available -> I18n.t("当前无法进行新的导出操作。", "New export actions are unavailable right now.")
+        busy != null && (!ownsPhase || phase !in setOf(ExportPhase.Capturing, ExportPhase.Ready, ExportPhase.AwaitingDocument, ExportPhase.Writing)) ->
+            I18n.t("另一项导出正在进行或清理，请等待。", "An export is in progress or finishing cleanup. Please wait.")
+        else -> null
+    }
+    if (availability != null) Text(availability, style = MaterialTheme.typography.bodySmall)
+    val status = when (phase) {
+        ExportPhase.Idle -> null
+        ExportPhase.Capturing -> I18n.t("正在准备快照…", "Preparing snapshot…")
+        ExportPhase.Ready -> if (full) I18n.t(
+            "已准备 ${view?.recipeCount ?: 0} 份食谱及 ${view?.cookCount ?: 0} 次烹饪记录的副本；之后的编辑不会包含在此文件中。",
+            "Copy of ${view?.recipeCount ?: 0} recipes and ${view?.cookCount ?: 0} cooking sessions prepared; later edits are not included.",
+        ) else I18n.t(
+            "已准备 ${view?.recipeCount ?: 0} 份食谱的快照；之后的编辑不会包含在此文件中。",
+            "Snapshot of ${view?.recipeCount ?: 0} recipes prepared; later edits are not included.",
         )
-        Spacer(Modifier.height(8.dp))
-        when (view.phase) {
-            TemplateExportPhase.Ready -> {
-                OutlinedButton(onClick = { onChoose(view) }) { Text(I18n.t("选择保存位置", "Choose where to save")) }
-                OutlinedButton(onClick = { onCancel(view) }) { Text(I18n.t("取消", "Cancel")) }
-            }
-            TemplateExportPhase.Capturing -> {
-                OutlinedButton(onClick = { onCancel(view) }) { Text(I18n.t("取消", "Cancel")) }
-            }
-            TemplateExportPhase.AwaitingDocument, TemplateExportPhase.Writing -> Unit
-            else -> OutlinedButton(onClick = { onPrepare(view) }) {
-                Text(I18n.t("准备模板文件", "Prepare template file"))
-            }
-        }
-        val status = when (view.phase) {
-            TemplateExportPhase.Idle -> null
-            TemplateExportPhase.Capturing -> I18n.t("正在准备快照…", "Preparing snapshot…")
-            TemplateExportPhase.Ready -> I18n.t(
-                "已准备 ${view.count} 份食谱的快照；之后的编辑不会包含在此文件中。",
-                "Snapshot of ${view.count} recipes prepared; later edits are not included.",
-            )
-            TemplateExportPhase.AwaitingDocument -> I18n.t("等待选择保存位置…", "Waiting for save location…")
-            TemplateExportPhase.Writing -> I18n.t("正在写入文件…", "Writing file…")
-            TemplateExportPhase.Empty -> I18n.t("暂无已保存的食谱。", "No saved recipes yet.")
-            TemplateExportPhase.Limit -> I18n.t(
-                "食谱数量或内容超过模板文件限制，未创建文件。",
-                "Recipe count or content exceeds template limits. No file was created.",
-            )
-            TemplateExportPhase.Invalid -> I18n.t(
-                "食谱内容无法生成有效的模板文件，未创建文件。",
-                "Recipe content cannot produce a valid template file. No file was created.",
-            )
-            TemplateExportPhase.StorageUnconfirmed -> I18n.t(
-                "未能读取食谱快照，未创建文件。",
-                "Could not read the recipe snapshot. No file was created.",
-            )
-            TemplateExportPhase.Canceled -> I18n.t(
-                "已取消，未写入模板内容。",
-                "Canceled; no template bytes were written.",
-            )
-            TemplateExportPhase.Written -> I18n.t(
-                "模板文件已写入；未验证提供方同步或长期保存。",
-                "Template file written; provider sync and long-term storage have not been verified.",
-            )
-            TemplateExportPhase.Unconfirmed -> I18n.t(
-                "未能确认模板文件完整保存；所选位置可能存在空文件或不完整文件，请检查后再手动处理。",
-                "Complete saving could not be confirmed. The selected location may contain an empty or incomplete file; check it before handling it manually.",
-            )
-        }
-        if (status != null) {
-            Spacer(Modifier.height(6.dp))
-            Text(status, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.bodySmall)
-        }
+        ExportPhase.AwaitingDocument -> I18n.t("等待选择保存位置…", "Waiting for save location…")
+        ExportPhase.Writing -> I18n.t("正在写入文件…", "Writing file…")
+        ExportPhase.Empty -> I18n.t("暂无已保存的食谱。", "No saved recipes yet.")
+        ExportPhase.Limit -> if (full) I18n.t(
+            "记录数量或内容超过数据副本限制，未创建文件。",
+            "Record count or content exceeds data copy limits. No file was created.",
+        ) else I18n.t(
+            "食谱数量或内容超过模板文件限制，未创建文件。",
+            "Recipe count or content exceeds template limits. No file was created.",
+        )
+        ExportPhase.Invalid -> if (full) I18n.t(
+            "记录内容无法生成有效的数据副本，未创建文件。",
+            "Records cannot produce a valid data copy. No file was created.",
+        ) else I18n.t(
+            "食谱内容无法生成有效的模板文件，未创建文件。",
+            "Recipe content cannot produce a valid template file. No file was created.",
+        )
+        ExportPhase.StorageUnconfirmed -> if (full) I18n.t(
+            "未能读取数据快照，未创建文件。",
+            "Could not read the data snapshot. No file was created.",
+        ) else I18n.t(
+            "未能读取食谱快照，未创建文件。",
+            "Could not read the recipe snapshot. No file was created.",
+        )
+        ExportPhase.PreparationUnconfirmed -> I18n.t("未能完成文件准备，未创建文件。", "File preparation could not be completed. No file was created.")
+        ExportPhase.Canceled -> if (full) I18n.t("已取消，本次未写入副本内容。", "Canceled; this attempt wrote no copy bytes.")
+            else I18n.t("已取消，未写入模板内容。", "Canceled; no template bytes were written.")
+        ExportPhase.Written -> if (full) I18n.t(
+            "数据副本已写入；未验证提供方同步或长期保存，也未验证恢复。",
+            "Data copy written; provider sync, long-term storage and recovery have not been verified.",
+        ) else I18n.t(
+            "模板文件已写入；未验证提供方同步或长期保存。",
+            "Template file written; provider sync and long-term storage have not been verified.",
+        )
+        ExportPhase.Unconfirmed -> I18n.t(
+            "未能确认文件完整保存；所选位置可能存在空文件或不完整文件，请检查后再手动处理。",
+            "Complete saving could not be confirmed. The selected location may contain an empty or incomplete file; check it before handling it manually.",
+        )
+    }
+    if (status != null) {
+        Spacer(Modifier.height(6.dp))
+        Text(status, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodySmall)
     }
 }
