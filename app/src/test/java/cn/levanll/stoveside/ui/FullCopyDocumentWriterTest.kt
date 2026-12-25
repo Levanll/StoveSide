@@ -71,9 +71,23 @@ class FullCopyDocumentWriterTest {
         }
     }
 
+    // Coroutines 1.7.3 reflective stack recovery cannot copy an exception
+    // with additional instance fields. This witnesses exact throw identity
+    // independently of the ordinary recoverable CancellationException.
+    private class NonCopyableTestCancellation(val witness: Any = Any()) :
+        CancellationException("synthetic")
+
     @Test fun wrappedAndSuppressedCancellationOutranksPrimaryIo() = runBlocking {
-        for(wrapped in listOf(false,true)) {
-            val cancellation=CancellationException("synthetic")
+        suspend fun exercise(wrapped: Boolean, sameIo: Boolean, nonCopyable: Boolean) {
+            val branch = when {
+                sameIo && nonCopyable -> "SAME_IO_NONCOPYABLE"
+                sameIo -> "SAME_IO_ORDINARY"
+                nonCopyable -> "CROSS_IO_NONCOPYABLE"
+                else -> "CROSS_IO_ORDINARY"
+            } + if (wrapped) "_WRAPPED" else "_SUPPRESSED"
+            assertTrue("$branch caller active before write", currentCoroutineContext().isActive)
+            val cancellation = if (nonCopyable) NonCopyableTestCancellation()
+                else CancellationException("synthetic")
             var opens=0
             var closes=0
             val primary=if(wrapped)IOException("synthetic",cancellation) else IOException("synthetic primary")
@@ -86,11 +100,38 @@ class FullCopyDocumentWriterTest {
                         override fun close() { closes++; if(!wrapped) throw cancellation }
                     }
                 }
-                fail("cancellation lost")
-            } catch(caught: CancellationException) { assertSame(cancellation,caught) }
-            assertEquals(1,opens)
-            assertEquals(1,closes)
-            if(!wrapped) assertSame(cancellation,primary.suppressed.single())
+                fail("$branch cancellation must not return normally")
+            } catch(caught: CancellationException) {
+                if (nonCopyable) {
+                    assertSame("$branch exact noncopyable cancellation", cancellation, caught)
+                } else if (caught !== cancellation) {
+                    // Same-context withContext can recover too. Permit only the
+                    // exact upstream same-type copy of our original exception.
+                    assertEquals("$branch recovery class", cancellation.javaClass, caught.javaClass)
+                    assertEquals("$branch recovery message", cancellation.message, caught.message)
+                    assertSame("$branch recovery direct cause", cancellation, caught.cause)
+                    assertTrue("$branch recovery boundary", caught.stackTrace.any {
+                        it.className == "_COROUTINE._BOUNDARY" && it.methodName == "_" &&
+                            it.fileName == "CoroutineDebugging.kt"
+                    })
+                }
+            }
+            assertTrue("$branch caller active after cancellation", currentCoroutineContext().isActive)
+            assertEquals("$branch exact open", 1, opens)
+            assertEquals("$branch exact physical close", 1, closes)
+            if(wrapped) {
+                assertSame("$branch original wrapped cause", cancellation, primary.cause)
+                assertTrue("$branch no suppressed exception", primary.suppressed.isEmpty())
+            } else {
+                assertEquals("$branch exact suppressed count", 1, primary.suppressed.size)
+                assertSame("$branch original suppressed cancellation", cancellation, primary.suppressed.single())
+            }
+        }
+        for(wrapped in listOf(false,true)) {
+            for(nonCopyable in listOf(false,true)) {
+                withContext(Dispatchers.IO) { exercise(wrapped, sameIo = true, nonCopyable = nonCopyable) }
+                exercise(wrapped, sameIo = false, nonCopyable = nonCopyable)
+            }
         }
     }
 
