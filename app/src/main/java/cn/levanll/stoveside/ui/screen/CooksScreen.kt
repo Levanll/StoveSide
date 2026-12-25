@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
@@ -93,7 +94,7 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, onCookActionMes
     var quickStartError by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().testTag("next-record-time-list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -240,6 +241,7 @@ private fun CookCard(vm: StoveViewModel, cook: CookView, onCookActionMessage: (S
         mutableStateOf<StepReaderKey?>(null)
     }
     Card(
+        modifier = Modifier.testTag("next-record-time-card-${cook.cook.id}"),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
@@ -249,6 +251,7 @@ private fun CookCard(vm: StoveViewModel, cook: CookView, onCookActionMessage: (S
                 Column(Modifier.weight(1f)) {
                     Text(
                         "${cook.recipeName} ${cook.cook.label}",
+                        modifier = Modifier.testTag("next-record-time-title-${cook.cook.id}"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -257,11 +260,13 @@ private fun CookCard(vm: StoveViewModel, cook: CookView, onCookActionMessage: (S
                             "已完成 ${cook.doneCount}/${cook.totalCount} 步",
                             "${cook.doneCount}/${cook.totalCount} steps done",
                         ),
+                        modifier = Modifier.testTag("next-record-time-tally-${cook.cook.id}"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 IconButton(
+                    modifier = Modifier.testTag("next-record-time-delete-${cook.cook.id}"),
                     enabled = !deletionPending,
                     onClick = {
                         if (!deletionPending) {
@@ -311,19 +316,19 @@ private fun CookCompletionRecordLine(cook: CookView) {
     val zone = try { java.util.TimeZone.getDefault() } catch (_: RuntimeException) { null }
     val record = cookCompletionRecordTime(cook.cook, steps, zone)
     val text = cookCompletionRecordText(record, I18n::t) ?: return
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp).testTag("next-record-time-meta-${cook.cook.id}")) {
         Text(
             text.label,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("next-record-time-label-${cook.cook.id}"),
         )
         text.timestamp?.let { timestamp ->
             Text(
                 timestamp,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("next-record-time-value-${cook.cook.id}"),
             )
         }
     }
@@ -335,7 +340,7 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView, onCookActi
     val running = step.status == "running"
     val done = step.status == "done" || step.status == "skipped"
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("next-record-time-step-${step.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -391,6 +396,7 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView, onCookActi
             ) {
                 Text(
                     step.title,
+                    modifier = Modifier.testTag("next-record-time-step-title-${step.id}"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
@@ -497,6 +503,7 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView, onCookActi
                 }
             }
             IconButton(
+                modifier = Modifier.testTag("next-record-time-start-${step.id}"),
                 enabled = !startPending && !pausePending,
                 onClick = {
                     if (!startPending && !pausePending) {
@@ -535,6 +542,7 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView, onCookActi
                 )
             }
             IconButton(
+                modifier = Modifier.testTag("next-record-time-done-${step.id}"),
                 enabled = !completionPending,
                 onClick = {
                     if (!completionPending) {
@@ -573,7 +581,7 @@ internal fun CookStepReader(step: CookStep, expanded: Boolean, onToggle: () -> U
     val expansionDescription = if (expanded) I18n.t("已展开", "Expanded") else I18n.t("已收起", "Collapsed")
     TextButton(
         onClick = onToggle,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("next-record-time-reader-${step.id}")
             .semantics { stateDescription = expansionDescription },
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
     ) {

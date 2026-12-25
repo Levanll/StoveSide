@@ -1,0 +1,276 @@
+name: StoveSide Next completed record time compile-only QA
+on:
+  push:
+    branches: [qa/stove-next-completed-record-time-compile-20261225]
+permissions:
+  contents: read
+concurrency:
+  group: stove-next-completed-record-time-compile
+  cancel-in-progress: false
+jobs:
+  completed-record-time-compile:
+    if: github.repository == 'Levanll/StoveSide' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out exact Next-only QA source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: fixture
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Verify source and minimal Next-only instrumentation overlay
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_EVENT_NAME" == push ]]
+          [[ "$GITHUB_REF" == refs/heads/qa/stove-next-completed-record-time-compile-20261225 ]]
+          parent=38ec36aee2da1241d0dee1f13c712bc8f41f4e23
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git cat-file -p HEAD | sed -n 's/^parent //p')" == "$parent" ]]
+          [[ "$(git rev-parse "$parent^{tree}")" == 65b8c978d71ff5c40dc56825a8c7e479eab248a5 ]]
+          diff -u <(printf '%s\n' .github/workflows/qa-stove-next-completed-record-time-compile.yml app/build.gradle.kts app/src/androidTest/java/cn/levanll/stoveside/ui/CookCompletionRecordUiTest.kt app/src/androidTest/java/cn/levanll/stoveside/ui/CookingAwakeConfigurationProbeTest.kt app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt app/src/main/java/cn/levanll/stoveside/ui/screen/CooksScreen.kt) <(git diff --name-only "$parent" HEAD | sort)
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/CooksScreen.kt)" == 2333a619d7c3d110c1e2758150fb74a94301821e ]]
+          [[ "$(git rev-parse "$parent:app/src/main/java/cn/levanll/stoveside/ui/screen/CooksScreen.kt")" == 524f88a8b35d2a3f2a7fc326245110349c6c9a1f ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt)" == 9515b14464d7365a1106a8ab9ee21f3ac140c09c ]]
+          [[ "$(git rev-parse "$parent:app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt")" == 66075b5bc72e83674cc171e3ed9c78bbe6659493 ]]
+          [[ "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/ui/CookCompletionRecordUiTest.kt)" == 579e788dda68c41c3465d394d37a80dc5130779c ]]
+          ! git cat-file -e "$parent:app/src/androidTest/java/cn/levanll/stoveside/ui/CookCompletionRecordUiTest.kt" 2>/dev/null
+          [[ "$(git hash-object app/build.gradle.kts)" == 910ca36abf92f32720ac922f5d4556ed4909d062 ]]
+          [[ "$(git rev-parse "$parent:app/build.gradle.kts")" == 0537eb0f255603a85a93bc72dde68766bb1b7298 ]]
+          [[ "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/ui/CookingAwakeConfigurationProbeTest.kt)" == cf3bd5ee232b69361d00e6030ac6e6f9b8db693e ]]
+          ! git cat-file -e "$parent:app/src/androidTest/java/cn/levanll/stoveside/ui/CookingAwakeConfigurationProbeTest.kt" 2>/dev/null
+          [[ "$(git hash-object app/src/main/AndroidManifest.xml)" == 6ba544e65037f61f27effa628be273416b74a2e8 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/MainActivity.kt)" == 5ba20e5492134f390a0875974485a17e1dd0736f ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/StoveApp.kt)" == f3ca8e748dc4fadc8e6d213276cb99b6c1d5c73a ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/StoveDatabase.kt)" == b171e968b0e1eaf2b3abc59c7d48050b3884cf88 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/StoveRepository.kt)" == f02f636625ea053cc2576ed011d85024ce21895b ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/dao/StoveDao.kt)" == ea805c3e02012af3b865a5fd0ee40fcda82fff3c ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/entity/Entities.kt)" == 31981b46d8ff1d0e0da46c7faaa17546909d6cbb ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/domain/TimeText.kt)" == 07b00cd57e49d37a93d065792d2bdda998113654 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/i18n/I18n.kt)" == 8f50794a11a5a99cc9a5bd100124b7fb6b2e99dc ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt)" == ed31501ecfca7448fc5b3e17e11a59d29533a635 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/CookCompletionRecordTime.kt)" == 58393a446fc079e5667b8ba9b69051755b5ce962 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/StepReaderSelection.kt)" == ab58ff16b7b2238da42fb2583a25ff55c0b98af5 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/CookDeletionResult.kt)" == 9b4be1e98dc041bec969ab58ed03dbdc279417a4 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/StepStartResult.kt)" == e078b93bd3b01f68e0e15478917e36359719576e ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/StepPauseResult.kt)" == de7e6a59a8275aee7f27b9ded603a31877f7ecaa ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/StepCompletionResult.kt)" == 41ef117b4d160f8f2cf276291304c198937497e0 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/StepExtensionResult.kt)" == e33a9f225b37ddf1f7300799f5aa6b83e5654854 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/theme/Theme.kt)" == 0e571f83f2e2a2c34b086c3ec4023b0b4bd95afb ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/ui/screen/CookCompletionRecordTimeTest.kt)" == 8c40b13a9d81895621e6bb9d93dccc0b018aaf34 ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/TimeTextTest.kt)" == b625fcbb6a1a7667b751382aebb1a53ce83b956a ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/ui/CookDeletionResultTest.kt)" == 9bae611f2b7e95c3d5eed7b4aa326c5c649b6074 ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/ui/screen/StepReaderSelectionTest.kt)" == f8c6450e7038924607237bec612d305d70479175 ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/ui/StepStartResultTest.kt)" == 63c397e951c60bcb5170928c9c693d8c9db680a0 ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/ui/StepPauseResultTest.kt)" == bb1626f9957d465a3d35f44ef020193f1eec7144 ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/ui/StepCompletionResultTest.kt)" == 0fc37afa142e2c4636c21c97df4efdeb98a00c9f ]]
+          [[ "$(git hash-object app/src/test/java/cn/levanll/stoveside/ui/StepExtensionResultTest.kt)" == 5d342e91636298dc835184fc83b04a11d153bf2b ]]
+          [[ "$(git hash-object build.gradle.kts)" == 38bac25b37d856269a894f5fdb2fdd0c31356d64 ]]
+          [[ "$(git hash-object settings.gradle.kts)" == 7a8d00f9039a1f0a4b9b783e0fa439db4e39aadd ]]
+          [[ "$(git status --porcelain)" == "" ]]
+          test ! -e keystore/keystore.properties
+          test ! -e keystore/release.jks
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          base = subprocess.check_output(["git","show","38ec36aee2da1241d0dee1f13c712bc8f41f4e23:app/build.gradle.kts"]).decode("utf-8")
+          assert base.count('        targetSdk = 34\n') == 1
+          assert base.count('    androidTestImplementation(composeBom)\n') == 1
+          assert 'applicationId = "cn.levanll.stoveside.next"' in base
+          expected = base.replace('        targetSdk = 34\n', '        targetSdk = 34\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n').replace(
+              '    androidTestImplementation(composeBom)\n',
+              '    androidTestImplementation(composeBom)\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n    androidTestImplementation("androidx.compose.ui:ui-test-junit4")\n'
+          )
+          assert base.count('    debugImplementation("androidx.compose.ui:ui-tooling")\n') == 1
+          expected = expected.replace('    debugImplementation("androidx.compose.ui:ui-tooling")\n', '    debugImplementation("androidx.compose.ui:ui-tooling")\n    debugImplementation("androidx.compose.ui:ui-test-manifest")\n')
+          assert expected == Path("app/build.gradle.kts").read_text()
+          print("NEXT_RECORD_TIME_MINIMAL_OVERLAY=verified")
+          PY
+      - name: Build Next debug app and instrumentation APKs
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -x "$sdk_root/build-tools/34.0.0/aapt"
+          test -x "$sdk_root/build-tools/34.0.0/apksigner"
+          test -x "$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          [[ ! -e app/build/test-results/testDebugUnitTest && ! -L app/build/test-results/testDebugUnitTest ]]
+          [[ ! -e app/build/tmp/kotlin-classes/debugAndroidTest && ! -L app/build/tmp/kotlin-classes/debugAndroidTest ]]
+          timeout 17m gradle --no-daemon --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify exact named completion record and retained cooking regression JVM results
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          suites = {"cn.levanll.stoveside.ui.screen.CookCompletionRecordTimeTest":["coherentDoneAndSkippedRecordUsesOnlyStoredCompletion","activeArchivedUnknownAndMalformedSessionIdentityAreNotShown","nonterminalEmptyCrossCookAndDuplicatedRowsAreNotShown","invalidMissingOrReversedTimestampsAreUnavailableNotGuessed","exactOffsetsDoNotRoundSubminuteOrExceedEighteenHours","repeatedDaylightSavingLocalTimeHasDifferentNumericOffsets","displayZoneCrossesDayAndYearWithoutChangingStoredInstant","bilingualLabelsNeverImplyPhysicalCompletionAndUnavailableDoesNotShowTime"],"cn.levanll.stoveside.TimeTextTest":["extend before due keeps original deadline plus one minute","extend exactly at due gives full minute","extend 40s overdue gives full minute not 20s","extend 60s overdue still gives full minute","extend long overdue gives full minute","repeated extend after overdue accumulates","clock never displays zero for a positive fraction of a second","clock rounds at minute and hour boundaries but not exact seconds","clock rounds Long MAX without overflow"],"cn.levanll.stoveside.ui.CookDeletionResultTest":["staleOrUnknownDeleteNeverRequestsStop","confirmedDeleteRequestsStopOnceAndReportsKnownFailure","cancellationPropagatesWithoutRetry"],"cn.levanll.stoveside.ui.screen.StepReaderSelectionTest":["openingAndClosingSameStep","switchingStepsReplacesSelectionAndCanReturnToFirst","allThreeIdentityFieldsAreSignificant"],"cn.levanll.stoveside.ui.StepStartResultTest":["onlyOneAffectedRowRequestsService","synchronousExpectedServiceFailuresAreReportedWithoutRetry","cancellationAndUnexpectedExceptionsPropagate"],"cn.levanll.stoveside.ui.StepPauseResultTest":["onlyOneAffectedRowRequestsStop","synchronousExpectedStopFailuresAreReportedWithoutRetry","cancellationAndUnexpectedExceptionsPropagate"],"cn.levanll.stoveside.ui.StepCompletionResultTest":["rejectedUnconfirmedNeverRequestServices","committedRequestOrderAndKnownFailures","cancellationPropagatesAndDoesNotContinue","nextActivationChecksClockAndDurationBounds","onlyConfirmedRequestFailuresAreEligibleForRootWarning"],"cn.levanll.stoveside.ui.StepExtensionResultTest":["rejectedUnconfirmedAndUntimedHaveNoReminderEffects","committedTimedEffectOrderAndKnownStopFailures","cancellationIsRethrownBeforeOtherEffects","feedbackTracksClickedRowAndCommittedTimerNotDifferentPrompt"]}
+          directory = Path("app/build/test-results/testDebugUnitTest")
+          assert directory.is_dir() and not directory.is_symlink()
+          total = 0
+          for cls, expected in suites.items():
+              target = directory / ("TEST-" + cls + ".xml")
+              assert target.is_file() and not target.is_symlink()
+              assert list(directory.rglob(target.name)) == [target]
+              assert 0 < target.stat().st_size <= 1024*1024
+              raw = target.read_bytes()
+              assert b"<!DOCTYPE" not in raw.upper() and b"<!ENTITY" not in raw.upper()
+              suite = ET.fromstring(raw)
+              assert suite.tag == "testsuite" and suite.get("name") == cls
+              n = len(expected)
+              assert suite.get("tests") == str(n) and suite.get("failures") == "0"
+              assert suite.get("errors") == "0" and suite.get("skipped") == "0"
+              cases = suite.findall("testcase")
+              assert len(cases) == n and all(case.get("classname") == cls for case in cases)
+              names = [case.get("name") for case in cases]
+              assert len(set(names)) == n and set(names) == set(expected)
+              for case in cases:
+                  assert all(case.find(tag) is None for tag in ("failure","error","skipped"))
+              for name in expected:
+                  print("QA_RECORD_TIME_JVM_PASS=" + cls + "#" + name)
+              total += n
+          assert total == 38
+          print("QA_RECORD_TIME_JVM_NAMED_ACCEPTANCE=38:0:0:0")
+          PY
+      - name: Verify both completed record time declarations and exact configuration probe declaration (not run)
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          class_dir=app/build/tmp/kotlin-classes/debugAndroidTest
+          class_file="$class_dir/cn/levanll/stoveside/ui/CookCompletionRecordUiTest.class"
+          test -d "$class_dir" && test ! -L "$class_dir"
+          test -f "$class_file" && test ! -L "$class_file"
+          [[ "$(find "$class_dir" -type f -name CookCompletionRecordUiTest.class)" == "$class_file" ]]
+          dir="$(mktemp -d "$RUNNER_TEMP/stove-completed-record-time-javap.XXXXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          timeout 30s javap -classpath "$class_dir" -public -v cn.levanll.stoveside.ui.CookCompletionRecordUiTest > "$dir/class.txt"
+          probe_file="$class_dir/cn/levanll/stoveside/ui/CookingAwakeConfigurationProbeTest.class"
+          test -f "$probe_file" && test ! -L "$probe_file"
+          [[ "$(find "$class_dir" -type f -name CookingAwakeConfigurationProbeTest.class)" == "$probe_file" ]]
+          timeout 30s javap -classpath "$class_dir" -public -v cn.levanll.stoveside.ui.CookingAwakeConfigurationProbeTest > "$dir/probe.txt"
+          python3 - "$dir/class.txt" "$dir/probe.txt" <<'PY'
+          import re, sys
+          from pathlib import Path
+          def verify(file, cls, methods):
+              target=Path(file)
+              assert target.is_file() and not target.is_symlink() and 0<target.stat().st_size<=8*1024*1024
+              text=target.read_text(encoding="utf-8")
+              assert re.search(r"(?m)^public final class "+re.escape(cls)+r"\b",text)
+              for name in methods:
+                  hits=list(re.finditer(r"(?m)^  public final void "+re.escape(name)+r"\(\);$",text))
+                  assert len(hits)==1
+                  tail=text[hits[0].end():]
+                  end=re.search(r"(?m)^(?:  (?:public|private|protected) |})",tail)
+                  assert end is not None
+                  body=tail[:end.start()]
+                  assert re.search(r"(?m)^    descriptor: \(\)V$",body)
+                  assert re.search(r"(?m)^    RuntimeVisibleAnnotations:$",body)
+                  assert len(re.findall(r"(?m)^        org\.junit\.Test\s*$",body))==1
+                  print("QA_RECORD_TIME_INSTRUMENTED_COMPILED_NOT_RUN="+cls+"#"+name)
+          verify(sys.argv[1],"cn.levanll.stoveside.ui.CookCompletionRecordUiTest",[
+              "englishCompletedRecordTimeInActualCookingList",
+              "chineseCompletedRecordTimeInActualCookingList",
+          ])
+          verify(sys.argv[2],"cn.levanll.stoveside.ui.CookingAwakeConfigurationProbeTest",["readActualConfiguration"])
+          print("QA_RECORD_TIME_INSTRUMENTED_DECLARATIONS=3")
+          PY
+      - name: Verify exact debug app and test APK identities (compile only)
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          tools="$sdk_root/build-tools/34.0.0"
+          analyzer="$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          dir="$(mktemp -d "$RUNNER_TEMP/stove-completed-record-time-compile.XXXXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          app=app/build/outputs/apk/debug/app-debug.apk
+          test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          for role in app test; do
+            file="$app"
+            [[ "$role" != test ]] || file="$test_apk"
+            test -s "$file"
+            timeout 30s "$tools/aapt" dump badging "$file" > "$dir/$role.badging"
+            timeout 30s "$analyzer" manifest print "$file" > "$dir/$role.xml"
+            timeout 30s "$tools/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$file" > "$dir/$role.signer"
+            sha256sum "$file"
+          done
+          python3 - "$dir" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          A='{http://schemas.android.com/apk/res/android}'
+          pkg="cn.levanll.stoveside.next.debug"
+          def read(role, ext):
+              path=root/(role+"."+ext)
+              assert 0 < path.stat().st_size <= 1024*1024
+              return path.read_text(encoding="utf-8")
+          def manifest(role):
+              raw=read(role,"xml")
+              assert "<!DOCTYPE" not in raw.upper() and "<!ENTITY" not in raw.upper()
+              m=ET.fromstring(raw)
+              assert m.tag=="manifest"
+              return m
+          def signer(role):
+              lines=read(role,"signer").splitlines()
+              assert "Verifies" in lines
+              assert [x for x in lines if x.startswith("Number of signers:")]==["Number of signers: 1"]
+              dns=[x.split(": ",1)[1] for x in lines if re.match(r"Signer #[0-9]+ certificate DN:",x)]
+              assert len(dns)==1 and "CN=Android Debug" in re.split(r",\s*",dns[0])
+              digests=[x.split(": ",1)[1] for x in lines if re.match(r"Signer #[0-9]+ certificate SHA-256 digest:",x)]
+              assert len(digests)==1 and re.fullmatch(r"[0-9a-f]{64}",digests[0])
+              return digests[0]
+          for role, expected in [("app",pkg),("test",pkg+".test")]:
+              badging=read(role,"badging").splitlines()
+              packages=[x for x in badging if x.startswith("package:")]
+              assert len(packages)==1 and packages[0].startswith("package: name='"+expected+"' ")
+              assert [x for x in badging if x.startswith("sdkVersion:")]==["sdkVersion:'24'"]
+              assert [x for x in badging if x.startswith("targetSdkVersion:")]==["targetSdkVersion:'34'"]
+              manifest_xml=manifest(role)
+              assert manifest_xml.get("package")==expected
+              sdk=manifest_xml.findall("uses-sdk")
+              assert len(sdk)==1 and sdk[0].get(A+"minSdkVersion")=="24" and sdk[0].get(A+"targetSdkVersion")=="34"
+              if role=="app":
+                  assert "versionCode='8' versionName='1.0.7'" in packages[0]
+                  assert "application-debuggable" in badging
+                  assert "application-label:'灶暖 Next'" in badging
+                  assert "application-label-en:'StoveSide Next'" in badging
+                  apps=manifest_xml.findall("application")
+                  assert len(apps)==1
+                  a=apps[0]
+                  assert a.get(A+"name")=="cn.levanll.stoveside.StoveApp" and a.get(A+"debuggable")=="true"
+                  launch=[x for x in a.findall("activity") if x.get(A+"name")=="cn.levanll.stoveside.MainActivity"]
+                  assert len(launch)==1 and launch[0].get(A+"exported")=="true"
+                  host=[x for x in a.findall("activity") if x.get(A+"name")=="androidx.activity.ComponentActivity"]
+                  assert len(host)==1
+                  print("QA_DEBUG_ISOLATED_COMPONENT_ACTIVITY=present")
+                  providers=[x for x in a.findall("provider") if x.get(A+"name")=="androidx.core.content.FileProvider"]
+                  assert len(providers)==1 and providers[0].get(A+"authorities")==pkg+".fileprovider"
+                  assert providers[0].get(A+"exported")=="false"
+              else:
+                  ins=manifest_xml.findall("instrumentation")
+                  assert len(ins)==1 and ins[0].get(A+"name")=="androidx.test.runner.AndroidJUnitRunner" and ins[0].get(A+"targetPackage")==pkg
+              print("QA_DEBUG_APK="+expected)
+          cert=signer("app")
+          assert signer("test")==cert
+          print("QA_DEBUG_SIGNER_SHA256="+cert)
+          print("NEXT_RECORD_TIME_COMPILE_ACCEPTANCE=passed")
+          PY

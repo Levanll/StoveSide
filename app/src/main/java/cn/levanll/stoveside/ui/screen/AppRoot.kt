@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -171,6 +172,7 @@ fun AppRoot(vm: StoveViewModel) {
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
+                    modifier = Modifier.testTag("next-record-time-tab"),
                     selected = tab == 0,
                     onClick = { selectTab(0) },
                     icon = { Icon(Icons.Outlined.Timer, contentDescription = null) },
