@@ -127,6 +127,13 @@ fun RecipesScreen(
     }
 
     var deletionTarget by remember { mutableStateOf<RecipeDeletionTarget?>(null) }
+    fun openNewRecipe() {
+        if (deletionTarget == null) {
+            showHiddenSaveNotice = false
+            vm.clearDraft()
+            editing = true
+        }
+    }
     var selectedRecipeId by remember { mutableStateOf<Long?>(null) }
     val selectedRecipe = selectedRecipeId?.let { id -> recipes.firstOrNull { it.id == id } }
     LaunchedEffect(selectedRecipeId, selectedRecipe?.id) {
@@ -198,22 +205,20 @@ fun RecipesScreen(
         0.dp
     }
 
+    val isLoadedEmpty = loadedCatalog != null && recipes.isEmpty()
+
     Scaffold(
         modifier = modifier,
         snackbarHost = { SnackbarHost(actionMessages) },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = {
-                    if (deletionTarget == null) {
-                        showHiddenSaveNotice = false
-                        vm.clearDraft()
-                        editing = true
-                    }
-                },
-                modifier = Modifier.onSizeChanged { newRecipeButtonHeightPx = it.height },
-                icon = { Icon(Icons.Outlined.Add, null) },
-                text = { Text(I18n.t("新建食谱", "New recipe")) },
-            )
+            if (!isLoadedEmpty) {
+                ExtendedFloatingActionButton(
+                    onClick = ::openNewRecipe,
+                    modifier = Modifier.onSizeChanged { newRecipeButtonHeightPx = it.height },
+                    icon = { Icon(Icons.Outlined.Add, null) },
+                    text = { Text(I18n.t("新建食谱", "New recipe")) },
+                )
+            }
         },
     ) { pad ->
         LazyColumn(
@@ -233,7 +238,7 @@ fun RecipesScreen(
                     Text(readStatus, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (loadedCatalog != null && recipes.isEmpty()) {
+            if (isLoadedEmpty) {
                 item {
                     Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -243,6 +248,10 @@ fun RecipesScreen(
                                 I18n.t("还没有食谱，粘贴一段菜谱试试", "No recipes yet — paste one to start"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Spacer(Modifier.height(12.dp))
+                            TextButton(onClick = ::openNewRecipe) {
+                                Text(I18n.t("新建第一份食谱", "Create first recipe"))
+                            }
                         }
                     }
                 }
