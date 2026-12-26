@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -40,7 +42,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,8 +49,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -196,151 +195,158 @@ fun RecipesScreen(
     }
 
     val duplicateNamePositions = remember(recipes) { duplicateRecipeNamePositions(recipes) }
-    var newRecipeButtonHeightPx by remember { mutableIntStateOf(0) }
-    val density = LocalDensity.current
-    // Scaffold overlays the FAB on the content. Leave room to scroll the last recipe above it.
-    val fabClearance = if (visibleRecipes.isNotEmpty() && newRecipeButtonHeightPx > 0) {
-        with(density) { newRecipeButtonHeightPx.toDp() } + 16.dp
-    } else {
-        0.dp
-    }
-
     val isLoadedEmpty = loadedCatalog != null && recipes.isEmpty()
+    val isLoadedNonEmpty = loadedCatalog != null && recipes.isNotEmpty()
 
     Scaffold(
         modifier = modifier,
         snackbarHost = { SnackbarHost(actionMessages) },
         floatingActionButton = {
-            if (!isLoadedEmpty) {
+            if (loadedCatalog == null) {
                 ExtendedFloatingActionButton(
                     onClick = ::openNewRecipe,
-                    modifier = Modifier.onSizeChanged { newRecipeButtonHeightPx = it.height },
                     icon = { Icon(Icons.Outlined.Add, null) },
                     text = { Text(I18n.t("新建食谱", "New recipe")) },
                 )
             }
         },
     ) { pad ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(pad).imePadding(),
-            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + fabClearance),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            item {
-                Text(
-                    I18n.t("食谱", "Recipes"),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            if (readStatus != null) {
+        Column(Modifier.fillMaxSize().padding(pad).imePadding()) {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 item {
-                    Text(readStatus, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            if (isLoadedEmpty) {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("📖", fontSize = 36.sp)
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                I18n.t("还没有食谱，粘贴一段菜谱试试", "No recipes yet — paste one to start"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            TextButton(onClick = ::openNewRecipe) {
-                                Text(I18n.t("新建第一份食谱", "Create first recipe"))
-                            }
-                        }
-                    }
-                }
-            }
-            if (loadedCatalog != null && recipes.isNotEmpty()) {
-                item {
-                    OutlinedTextField(
-                        value = search,
-                        onValueChange = ::changeSearch,
-                        label = { Text(I18n.t("搜索食谱名称或备注", "Search recipe names or notes")) },
-                        singleLine = true,
-                        trailingIcon = if (search.isNotEmpty()) {
-                            { TextButton(onClick = { changeSearch("") }) { Text(I18n.t("清除", "Clear")) } }
-                        } else null,
-                        modifier = Modifier.fillMaxWidth(),
+                    Text(
+                        I18n.t("食谱", "Recipes"),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
-                if (showHiddenSaveNotice && search.isNotBlank()) {
+                if (readStatus != null) {
                     item {
-                        Column {
-                            Text(
-                                I18n.t("食谱已保存，但不符合当前搜索。", "Recipe saved. It’s hidden by the current search."),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            TextButton(onClick = { changeSearch("") }) {
-                                Text(I18n.t("查看全部", "Show all"))
+                        Text(readStatus, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (isLoadedEmpty) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("📖", fontSize = 36.sp)
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    I18n.t("还没有食谱，粘贴一段菜谱试试", "No recipes yet — paste one to start"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                TextButton(onClick = ::openNewRecipe) {
+                                    Text(I18n.t("新建第一份食谱", "Create first recipe"))
+                                }
                             }
                         }
                     }
                 }
-                if (visibleRecipes.isEmpty()) {
+                if (isLoadedNonEmpty) {
                     item {
-                        Text(
-                            I18n.t("没有匹配的食谱。试试其他关键词。", "No matching recipes. Try a different search."),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        OutlinedTextField(
+                            value = search,
+                            onValueChange = ::changeSearch,
+                            label = { Text(I18n.t("搜索食谱名称或备注", "Search recipe names or notes")) },
+                            singleLine = true,
+                            trailingIcon = if (search.isNotEmpty()) {
+                                { TextButton(onClick = { changeSearch("") }) { Text(I18n.t("清除", "Clear")) } }
+                            } else null,
+                            modifier = Modifier.fillMaxWidth(),
                         )
+                    }
+                    if (showHiddenSaveNotice && search.isNotBlank()) {
+                        item {
+                            Column {
+                                Text(
+                                    I18n.t("食谱已保存，但不符合当前搜索。", "Recipe saved. It’s hidden by the current search."),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = { changeSearch("") }) {
+                                    Text(I18n.t("查看全部", "Show all"))
+                                }
+                            }
+                        }
+                    }
+                    if (visibleRecipes.isEmpty()) {
+                        item {
+                            Text(
+                                I18n.t("没有匹配的食谱。试试其他关键词。", "No matching recipes. Try a different search."),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                items(visibleRecipes, key = { it.id }) { r ->
+                    val position = duplicateNamePositions[r.id]
+                    val actionLabels = recipeActionLabels(r.name, position, I18n::t)
+                    val viewStepsLabel = recipeViewStepsLabel(r.name, position, I18n::t)
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    recipeDisplayTitle(r.name, position, I18n::t),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.semantics { heading() },
+                                )
+                                TextButton(
+                                    onClick = {
+                                        if (deletionTarget == null && selectedRecipeId == null && recipes.any { it.id == r.id }) {
+                                            selectedRecipeId = r.id
+                                        }
+                                    },
+                                    modifier = Modifier.semantics { contentDescription = viewStepsLabel },
+                                ) { Text(I18n.t("查看步骤", "View steps")) }
+                                if (r.note.isNotBlank()) {
+                                    Text(
+                                        r.note,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { if (deletionTarget == null) actRecipe { vm.startCook(r, it) } },
+                                enabled = !catalogActionPending && deletionTarget == null,
+                                modifier = Modifier.align(Alignment.Top),
+                            ) {
+                                Icon(Icons.Outlined.PlayArrow, actionLabels.cook)
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (deletionTarget == null && selectedRecipeId == null && !catalogActionPending && !editing) {
+                                        deletionTarget = RecipeDeletionTarget(r, position)
+                                    }
+                                },
+                                enabled = !catalogActionPending && deletionTarget == null,
+                                modifier = Modifier.align(Alignment.Top),
+                            ) {
+                                Icon(Icons.Outlined.Delete, actionLabels.delete, Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
             }
-            items(visibleRecipes, key = { it.id }) { r ->
-                val position = duplicateNamePositions[r.id]
-                val actionLabels = recipeActionLabels(r.name, position, I18n::t)
-                val viewStepsLabel = recipeViewStepsLabel(r.name, position, I18n::t)
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            if (isLoadedNonEmpty) {
+                // Keep create reachable at the bottom while the catalog scrolls,
+                // but in ordinary content rather than an overlay FAB slot.
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.End,
                 ) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                recipeDisplayTitle(r.name, position, I18n::t),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.semantics { heading() },
-                            )
-                            TextButton(
-                                onClick = {
-                                    if (deletionTarget == null && selectedRecipeId == null && recipes.any { it.id == r.id }) {
-                                        selectedRecipeId = r.id
-                                    }
-                                },
-                                modifier = Modifier.semantics { contentDescription = viewStepsLabel },
-                            ) { Text(I18n.t("查看步骤", "View steps")) }
-                            if (r.note.isNotBlank()) {
-                                Text(
-                                    r.note,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { if (deletionTarget == null) actRecipe { vm.startCook(r, it) } },
-                            enabled = !catalogActionPending && deletionTarget == null,
-                            modifier = Modifier.align(Alignment.Top),
-                        ) {
-                            Icon(Icons.Outlined.PlayArrow, actionLabels.cook)
-                        }
-                        IconButton(
-                            onClick = {
-                                if (deletionTarget == null && selectedRecipeId == null && !catalogActionPending && !editing) {
-                                    deletionTarget = RecipeDeletionTarget(r, position)
-                                }
-                            },
-                            enabled = !catalogActionPending && deletionTarget == null,
-                            modifier = Modifier.align(Alignment.Top),
-                        ) {
-                            Icon(Icons.Outlined.Delete, actionLabels.delete, Modifier.size(18.dp))
-                        }
+                    Button(onClick = ::openNewRecipe) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(I18n.t("新建食谱", "New recipe"))
                     }
                 }
             }
