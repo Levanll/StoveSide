@@ -20,9 +20,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.data.entity.Step
+import cn.levanll.stoveside.domain.TimeText
 import cn.levanll.stoveside.i18n.I18n
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+
+/** A null or empty list is not a loaded nonempty recipe overview. */
+internal fun recipeStepsOverview(steps: List<Step>?, translate: (String, String) -> String): String? {
+    if (steps == null || steps.isEmpty()) return null
+    val withDuration = steps.count { it.durationSec > 0 }
+    val untimed = steps.size - withDuration
+    return translate(
+        "步骤：${steps.size} · 已设时长：$withDuration · 不计时：$untimed",
+        "Steps: ${steps.size} · With duration: $withDuration · Untimed: $untimed",
+    )
+}
 
 private sealed interface RecipeStepsRead {
     data object Loading : RecipeStepsRead
@@ -45,6 +57,7 @@ internal fun RecipeStepsDialog(
         currentCoroutineContext().ensureActive()
         value = result
     }
+    val overview = recipeStepsOverview((read as? RecipeStepsRead.Loaded)?.steps, I18n::t)
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(I18n.t("食谱步骤", "Recipe steps")) },
@@ -59,6 +72,9 @@ internal fun RecipeStepsDialog(
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.semantics { heading() },
                     )
+                }
+                overview?.let { summary ->
+                    item { Text(summary, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 if (recipe.note.isNotBlank()) item { Text(recipe.note) }
                 when (val state = read) {
@@ -79,11 +95,7 @@ internal fun RecipeStepsDialog(
                                 modifier = Modifier.semantics { heading() },
                             )
                             if (step.title.isNotBlank()) Text(step.title)
-                            Text(
-                                if (step.durationSec > 0)
-                                    I18n.t("${step.durationSec} 秒", "${step.durationSec}s")
-                                else I18n.t("不计时", "No timer"),
-                            )
+                            Text(TimeText.duration(step.durationSec))
                             if (step.note.isNotBlank()) Text(step.note)
                         }
                     }
