@@ -1,0 +1,111 @@
+name: Next recipe reader compact diagnostic (isolated)
+on:
+  push:
+    branches:
+      - qa/stove-next-reader-compact-diagnostic-v1-20261227
+permissions:
+  contents: read
+jobs:
+  debug-reader-diagnostic:
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-next-reader-compact-diagnostic-v1-20261227'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact fixture
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify exact product parent and isolated fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = '8746197b1dfbcbe46f9cf3dadd12c1956551b1c4'
+          test "$(git rev-parse 'HEAD^^{tree}')" = '3881e459073de528b60b5bbc7c05a800fc25a42b'
+          test "$(git show -s --format=%P HEAD^)" = '882f60568c3169a4e933e4e9d9cef1d13960c8dd'
+          test "$(git rev-parse HEAD^:app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeStepsDialog.kt)" = '1d16cc8b08db5ef2aab7ca9eccb3bc2eaf52a8d6'
+          test "$(git rev-parse HEAD^:app/src/main/java/cn/levanll/stoveside/domain/TimeText.kt)" = '15931033786bf9d2ba90a782a67791f14a0122cb'
+          test "$(git rev-parse HEAD^:app/src/test/java/cn/levanll/stoveside/ui/screen/RecipeStepsOverviewTest.kt)" = '256cba341e1c5adda4aa2ba03a6b9b4a940f235c'
+          python3 - <<'PY'
+          import subprocess
+          def diff(left,right,extra=()):
+              return set(subprocess.check_output(["git","diff","--name-only",*extra,left,right],text=True).splitlines())
+          assert diff("HEAD^^","HEAD^")=={"app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeStepsDialog.kt",
+              "app/src/main/java/cn/levanll/stoveside/domain/TimeText.kt",
+              "app/src/test/java/cn/levanll/stoveside/ui/screen/RecipeStepsOverviewTest.kt"}
+          expected={".github/qa/recipe_reader_base.py",".github/qa/recipe-reader-compact-diagnostic.py",
+                    ".github/qa/recipe-reader-compact-diagnostic.sh",
+                    ".github/qa/reader_db_contract.py",".github/qa/test_reader_db_contract.py",
+                    ".github/workflows/qa-recipe-reader-compact-diagnostic.yml"}
+          assert diff("HEAD^","HEAD")==expected
+          assert diff("HEAD^","HEAD",("--diff-filter=A",))==expected
+          PY
+          test ! -e keystore/keystore.properties
+          test ! -e keystore/release.jks
+          python3 .github/qa/test_reader_db_contract.py
+          echo 'QA_READER_DB_CONTRACT_ORACLE=PASS'
+          echo 'QA_READER_ISOLATED_SCOPE=PASS'
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Existing offline and Kotlin/JVM gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_next_development_guard.py'
+          python3 -m unittest discover -s scripts -p 'test_*release*.py'
+          python3 -m unittest discover -s scripts -p 'test_check_upgrade_metadata.py'
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?SDK unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -d "$sdk_root/build-tools/34.0.0"
+          gradle --no-daemon --no-configuration-cache --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          path=Path("app/build/test-results/testDebugUnitTest/TEST-cn.levanll.stoveside.ui.screen.RecipeStepsOverviewTest.xml")
+          root=ET.parse(path).getroot()
+          assert root.tag=="testsuite"
+          assert all(root.get(k)==v for k,v in {"tests":"4","failures":"0","errors":"0","skipped":"0"}.items())
+          expected={"notLoadedAndEmptyDoNotPretendToHaveZeroSteps",
+              "exactStoredPositiveDurationsCountAndNonpositiveRemainUntimed",
+              "overviewIgnoresLongTitlesAndNotesAndNeverPrunesOrEditsThem",
+              "sameExactDurationFormatterUsesBilingualUnitsWithoutRounding"}
+          cases=root.findall("testcase")
+          assert len(cases)==4 and {n.get("name") for n in cases}==expected
+          assert not any(n.find(x) is not None for n in cases for x in ("failure","error","skipped"))
+          print("QA_READER_JVM_EXACT_4=PASS")
+          PY
+          echo 'QA_READER_FORMAL=PASS'
+      - name: Run actual fresh hosted API34 compact reader diagnostic
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD --
+          apk_dir=app/build/outputs/apk/debug
+          mapfile -d '' apks < <(find "$apk_dir" -maxdepth 1 -type f -name '*.apk' -print0)
+          test "${#apks[@]}" -eq 1
+          test "${apks[0]}" = "$apk_dir/app-debug.apk"
+          root="$(mktemp -d "$RUNNER_TEMP/recipe-reader-debug-XXXXXXXX")"
+          copied=false
+          cleanup() {
+            if test "$copied" = false; then
+              rm -f -- "$root/debug.apk"
+              rmdir -- "$root" || true
+            fi
+          }
+          trap cleanup EXIT
+          cp -- "${apks[0]}" "$root/debug.apk"
+          cmp -- "${apks[0]}" "$root/debug.apk"
+          copied=true
+          bash .github/qa/recipe-reader-compact-diagnostic.sh "$root" .github/qa/recipe-reader-compact-diagnostic.py
