@@ -1,0 +1,9 @@
+{
+  "profile": "stove",
+  "source_commit": "f2b4933ad26f31a3bd33da89b94d66558f951cfd",
+  "release_id": 498602767,
+  "asset_id": 947359860,
+  "signed_sha256": "1a0fb4dcbe942a32f589e6cb8d8360691cdebf416e13308cbf5714b552378f97",
+  "signed_bytes": 10267761,
+  "cert_sha256": "c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a"
+}
