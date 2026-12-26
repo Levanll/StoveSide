@@ -5,6 +5,14 @@
 
 ---
 
+## Next 首版候选 / First Next release candidate (2026-12-26)
+
+- 基线 / Baseline: `d0a053edcbc190c2a5b9caf131a6f8cb1840850c`; only merged Next code, excluding unaccepted #110–113. Candidate: `cn.levanll.stoveside.next`, v1.0.8/code 9, planned tag `next-v1.0.8`; legacy package, main, latest release and website are unchanged.
+- 首版仅手动下载安装，保留旧版及数据，不自动迁移；应用内导入、恢复与自动更新仍未启用。 / Manual install only. Keep the legacy app/data; no automatic migration, in-app import, restore or update.
+- 已合入范围 / Merged scope: transactional stale-step/note guards; more complete step title/note reading; remaining-time display and ambiguous paste-duration handling; bounded data-copy and recipe-template export components. These are not verified restoration or provider compatibility claims.
+- 构建 / Build: `gradle --no-daemon --no-configuration-cache :app:assembleRelease` in an isolated checkout. Release intentionally has no Gradle signing configuration or credential access. CI verifies the unsigned non-debug package, version and SDKs. The APK is not publishable until the separate owner-controlled signer validates the exact input and signs it outside Gradle; no key/password is copied, uploaded, logged or passed on the command line. / Gradle 只构建未签名包，不读取签名材料；后续由用户控制的独立签名流程验证并签名。
+- 发布前 / Before publication: exact reviewed source and APK hashes, package/code, stable signer and independent signed-APK installation/smoke verification; distinct Next tag and assets, keep legacy latest untouched. No release currently claimed. Legacy publication/asset-changing scripts and in-app updater remain fail-closed. The material below is historical **legacy** context, not an execution guide for Next.
+
 ## 一、项目是什么
 
 **灶暖 / StoveSide** — Android 原生烹饪计时 App。

@@ -37,7 +37,7 @@ jobs:
           gradle-version: '8.9'
           cache-disabled: true
 
-      - name: Verify Next development-only source
+      - name: Verify isolated Next source
         shell: bash
         run: |
           set -euo pipefail
@@ -60,5 +60,48 @@ jobs:
           test -f "$sdk_root/platforms/android-34/android.jar"
           test -d "$sdk_root/build-tools/34.0.0"
 
-      - name: Compile Next debug Kotlin and run available unit tests
-        run: gradle --no-daemon --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest
+      - name: Compile Next debug Kotlin, JVM tests and unsigned release
+        run: gradle --no-daemon --no-configuration-cache --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Verify unsigned Next release identity (not publishable)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          build_tools="$sdk_root/build-tools/34.0.0"
+          apk_dir="app/build/outputs/apk/release"
+          mapfile -d '' apks < <(find "$apk_dir" -maxdepth 1 -type f -name '*.apk' -print0)
+          test "${#apks[@]}" -eq 1
+          apk="$apk_dir/app-release-unsigned.apk"
+          test "${apks[0]}" = "$apk"
+          badging="$("$build_tools/aapt" dump badging "$apk")"
+          test "$(grep -c '^package:' <<< "$badging")" -eq 1
+          grep -Eq "^package: name='cn\.levanll\.stoveside\.next' versionCode='9' versionName='1\.0\.8'([[:space:]]|$)" <<< "$badging"
+          grep -Fx "sdkVersion:'24'" <<< "$badging"
+          grep -Fx "targetSdkVersion:'34'" <<< "$badging"
+          if grep -q '^application-debuggable' <<< "$badging"; then
+            exit 1
+          fi
+          python3 - "$apk" <<'PY'
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              assert archive.testzip() is None
+              assert not any(
+                  name.upper().startswith("META-INF/")
+                  and name.upper().split("/")[-1].endswith((".SF", ".RSA", ".DSA", ".EC"))
+                  for name in archive.namelist()
+              )
+              with open(sys.argv[1], "rb") as raw:
+                  assert archive.start_dir >= 16
+                  raw.seek(archive.start_dir - 16)
+                  assert raw.read(16) != b"APK Sig Block 42"
+          PY
+          if verify_output="$("$build_tools/apksigner" verify --min-sdk-version 24 "$apk" 2>&1)"; then
+            echo "Unexpected signed APK"
+            exit 1
+          fi
+          grep -F 'DOES NOT VERIFY' <<< "$verify_output"
+          sha256sum "$apk"
+          echo "NEXT_UNSIGNED_RELEASE_IDENTITY_VERIFIED"
