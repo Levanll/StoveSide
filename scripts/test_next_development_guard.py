@@ -14,6 +14,19 @@ class NextDevelopmentGuardTest(unittest.TestCase):
                         if line.strip().startswith("applicationId ")]
         self.assertEqual(declarations, ['applicationId = "cn.levanll.stoveside.next"'])
 
+    def test_first_next_release_identity_is_unsigned(self):
+        gradle = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
+        for key, value in (("versionCode", "9"), ("versionName", '"1.0.8"')):
+            declarations = [line.strip() for line in gradle.splitlines()
+                            if line.strip().startswith(key + " ")]
+            self.assertEqual(declarations, [key + " = " + value])
+        declarations = [line.strip() for line in gradle.splitlines()
+                        if line.strip().startswith("signingConfig ")]
+        self.assertEqual(declarations, ["signingConfig = null"])
+        for forbidden in ("signingConfigs", "keystoreProps", "storePassword",
+                          "keyPassword", "Properties", "nextSigningDir"):
+            self.assertNotIn(forbidden, gradle)
+
     def test_old_python_publishers_are_unconditional_no_import_stubs(self):
         for name, message in (
             ("publish.py", "Next is development-only: publishing is disabled."),
@@ -47,16 +60,19 @@ class NextDevelopmentGuardTest(unittest.TestCase):
                 (ROOT / ".github/workflows" / file).read_text(encoding="utf-8"), expected, file
             )
 
-    def test_next_ci_is_read_only_and_debug_only(self):
+    def test_next_ci_is_read_only_debug_and_unsigned_release(self):
         source = (ROOT / ".github/workflows/android-pr-checks.yml").read_text(encoding="utf-8")
         self.assertIn("  pull_request:\n    branches: [next]\n  push:\n    branches: [next]\n", source)
         self.assertIn("permissions:\n  contents: read\n", source)
         self.assertIn("github.ref == 'refs/heads/next'", source)
         self.assertIn("github.base_ref == 'next'", source)
         self.assertIn("persist-credentials: false", source)
-        self.assertIn(":app:compileDebugKotlin :app:testDebugUnitTest", source)
+        self.assertIn(":app:compileDebugKotlin :app:testDebugUnitTest :app:assembleRelease", source)
+        self.assertIn("app-release-unsigned.apk", source)
+        self.assertIn("NEXT_UNSIGNED_RELEASE_IDENTITY_VERIFIED", source)
+        self.assertIn("apksigner", source)
         for forbidden in ("workflow_dispatch:", "pull_request_target:", "contents: write",
-                          "secrets.", "assembleRelease", "upload-artifact", "gh release", "git push"):
+                          "secrets.", "upload-artifact", "gh release", "git push"):
             self.assertNotIn(forbidden, source)
 
 
