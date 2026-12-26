@@ -76,7 +76,7 @@ jobs:
           test "${apks[0]}" = "$apk"
           badging="$("$build_tools/aapt" dump badging "$apk")"
           test "$(grep -c '^package:' <<< "$badging")" -eq 1
-          grep -Eq "^package: name='cn\.levanll\.stoveside\.next' versionCode='9' versionName='1\.0\.8'([[:space:]]|$)" <<< "$badging"
+          grep -Eq "^package: name='cn\.levanll\.stoveside\.next' versionCode='10' versionName='1\.0\.9'([[:space:]]|$)" <<< "$badging"
           grep -Fx "sdkVersion:'24'" <<< "$badging"
           grep -Fx "targetSdkVersion:'34'" <<< "$badging"
           if grep -q '^application-debuggable' <<< "$badging"; then
