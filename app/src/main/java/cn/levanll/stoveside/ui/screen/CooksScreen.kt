@@ -84,6 +84,8 @@ private const val RECENT_RECIPE_LIMIT = 3
 fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, onCookActionMessage: (String) -> Unit, modifier: Modifier = Modifier) {
     val cooks by vm.cooks.collectAsState()
     val recipes by vm.recipes.collectAsState()
+    val titleIdentities = cooks.map { CookTitleIdentity(it.cook.id, it.recipeName, it.cook.label) }
+    val duplicateCookTitles = remember(titleIdentities) { duplicateCookTitlePositions(titleIdentities) }
     val hasMoreRecipes = recipes.size > RECENT_RECIPE_LIMIT
     val duplicateNamePositions = remember(recipes) { duplicateRecipeNamePositions(recipes) }
     val recentRecipes = remember(recipes) { recipes.take(RECENT_RECIPE_LIMIT) }
@@ -203,7 +205,10 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, onCookActionMes
             }
         }
 
-        items(cooks, key = { it.cook.id }) { cook -> CookCard(vm, cook, onCookActionMessage) }
+        items(cooks, key = { it.cook.id }) { cook ->
+            val identity = cookDisplayIdentity(cook.recipeName, cook.cook.label, duplicateCookTitles[cook.cook.id], I18n::t)
+            CookCard(vm, cook, identity, onCookActionMessage)
+        }
     }
 }
 
@@ -232,7 +237,7 @@ internal fun CookingSessionTally(shownCount: Int) {
 }
 
 @Composable
-private fun CookCard(vm: StoveViewModel, cook: CookView, onCookActionMessage: (String) -> Unit) {
+private fun CookCard(vm: StoveViewModel, cook: CookView, identity: CookDisplayIdentity, onCookActionMessage: (String) -> Unit) {
     val cardScope = rememberCoroutineScope()
     var deletionPending by remember(cook.cook.id, cook.cook.recipeId, cook.cook.createdAt) { mutableStateOf(false) }
     // Read-only transient UI state; independent of all step actions and timers.
@@ -248,10 +253,17 @@ private fun CookCard(vm: StoveViewModel, cook: CookView, onCookActionMessage: (S
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "${cook.recipeName} ${cook.cook.label}",
+                        identity.title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
+                    identity.collisionBadge?.let { badge ->
+                        Text(
+                            badge,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Text(
                         I18n.t(
                             "已完成 ${cook.doneCount}/${cook.totalCount} 步",
@@ -281,14 +293,14 @@ private fun CookCard(vm: StoveViewModel, cook: CookView, onCookActionMessage: (S
                 ) {
                     Icon(
                         Icons.Outlined.Delete,
-                        I18n.t("删除", "Delete"),
+                        cookDeleteDescription(identity, I18n::t),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             cook.steps.forEach { sv ->
-                StepRow(vm, cook, sv, onCookActionMessage)
+                StepRow(vm, cook, sv, identity, onCookActionMessage)
                 val readerKey = StepReaderKey(sv.step.id, sv.step.cookId, sv.step.stepId)
                 key(readerKey) {
                     CookStepReader(
@@ -303,8 +315,9 @@ private fun CookCard(vm: StoveViewModel, cook: CookView, onCookActionMessage: (S
 }
 
 @Composable
-private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView, onCookActionMessage: (String) -> Unit) {
+private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView, identity: CookDisplayIdentity, onCookActionMessage: (String) -> Unit) {
     val step = sv.step
+    val iconDescriptions = cookStepIconDescriptions(identity, step.orderNo, I18n::t)
     val running = step.status == "running"
     val done = step.status == "done" || step.status == "skipped"
     Row(
@@ -503,7 +516,7 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView, onCookActi
             ) {
                 Icon(
                     if (running) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                    if (running) I18n.t("暂停", "Pause") else I18n.t("开始", "Start"),
+                    if (running) iconDescriptions.pause else iconDescriptions.start,
                     Modifier.size(18.dp),
                 )
             }
@@ -530,7 +543,7 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView, onCookActi
                     }
                 },
             ) {
-                Icon(Icons.Outlined.Check, I18n.t("完成", "Done"), Modifier.size(18.dp))
+                Icon(Icons.Outlined.Check, iconDescriptions.done, Modifier.size(18.dp))
             }
         }
     }
