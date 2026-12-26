@@ -14,9 +14,9 @@ class NextDevelopmentGuardTest(unittest.TestCase):
                         if line.strip().startswith("applicationId ")]
         self.assertEqual(declarations, ['applicationId = "cn.levanll.stoveside.next"'])
 
-    def test_first_next_release_identity_is_unsigned(self):
+    def test_next_release_identity_is_unsigned(self):
         gradle = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
-        for key, value in (("versionCode", "9"), ("versionName", '"1.0.8"')):
+        for key, value in (("versionCode", "10"), ("versionName", '"1.0.9"')):
             declarations = [line.strip() for line in gradle.splitlines()
                             if line.strip().startswith(key + " ")]
             self.assertEqual(declarations, [key + " = " + value])

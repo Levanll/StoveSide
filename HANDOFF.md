@@ -1,17 +1,17 @@
 # HANDOFF — 项目交接
 
 > 给接手这个项目的下一个 AI 会话 / 开发者。读完这一份就能继续干活，不必翻历史对话。
-> 最后更新：2026-11-22，对应 v1.0.7（versionCode 8）。
+> Next 当前交接：2026-12-27。下方历史旧版材料最后更新：2026-11-22，对应 v1.0.7（versionCode 8）。
 
 ---
 
-## Next 首版候选 / First Next release candidate (2026-12-26)
+## Next v1.0.9 候选 / Next v1.0.9 candidate (2026-12-27)
 
-- 基线 / Baseline: `d0a053edcbc190c2a5b9caf131a6f8cb1840850c`; only merged Next code, excluding unaccepted #110–113. Candidate: `cn.levanll.stoveside.next`, v1.0.8/code 9, planned tag `next-v1.0.8`; legacy package, main, latest release and website are unchanged.
-- 首版仅手动下载安装，保留旧版及数据，不自动迁移；应用内导入、恢复与自动更新仍未启用。 / Manual install only. Keep the legacy app/data; no automatic migration, in-app import, restore or update.
-- 已合入范围 / Merged scope: transactional stale-step/note guards; more complete step title/note reading; remaining-time display and ambiguous paste-duration handling; bounded data-copy and recipe-template export components. These are not verified restoration or provider compatibility claims.
-- 构建 / Build: `gradle --no-daemon --no-configuration-cache :app:assembleRelease` in an isolated checkout. Release intentionally has no Gradle signing configuration or credential access. CI verifies the unsigned non-debug package, version and SDKs. The APK is not publishable until the separate owner-controlled signer validates the exact input and signs it outside Gradle; no key/password is copied, uploaded, logged or passed on the command line. / Gradle 只构建未签名包，不读取签名材料；后续由用户控制的独立签名流程验证并签名。
-- 发布前 / Before publication: exact reviewed source and APK hashes, package/code, stable signer and independent signed-APK installation/smoke verification; distinct Next tag and assets, keep legacy latest untouched. No release currently claimed. Legacy publication/asset-changing scripts and in-app updater remain fail-closed. The material below is historical **legacy** context, not an execution guide for Next.
+- 已发布 Next / Published Next: v1.0.8/code 9, tag `next-v1.0.8`, commit `f2b4933ad26f31a3bd33da89b94d66558f951cfd`; package `cn.levanll.stoveside.next`. Signed APK SHA-256 `1a0fb4dcbe942a32f589e6cb8d8360691cdebf416e13308cbf5714b552378f97`, signer SHA-256 `c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a`. Legacy main/package/latest/website unchanged.
+- 本次候选基线 / Candidate baseline: `c04a8caf271e15271c352c9feb31ac85d8d38fdd` (#115 merged). v1.0.9/code 10, planned distinct tag `next-v1.0.9`; same Next package, not a legacy migration. #115 adds explicit empty-catalog first-recipe action and a fixed ordinary create action for populated/filtered-empty catalogs. Hosted Android 14 synthetic debug acceptance [52011466087](https://github.com/Levanll/StoveSide/actions/runs/52011466087) passed ordinary, long-list and compact 320dp/font1.5 checks, recipe persistence, focused search and IME geometry, cancel and cleanup. No timer functionality changed or tested by this candidate.
+- 手动更新 / Manual update only: retain existing Next v1.0.8 and legacy apps/data. No uninstall, no automatic migration between packages. In-app import, restore, auto-update remain unavailable; exports are not verified restoration backups.
+- 构建 / Build: `gradle --no-daemon --no-configuration-cache :app:assembleRelease` in isolated checkout. Gradle builds deliberately unsigned non-debug APK without accessing credentials; CI verifies exact package/code/version/SDK and no signing. APK is not publishable until independent owner-controlled signer verifies exact input and signs outside Gradle; never transfer, copy, log or pass keys/passwords in command-line arguments.
+- 发布门禁 / Publication gate: verify exact reviewed source, unsigned and signed hashes, same trusted Next signer as public v1.0.8, fresh signed installation and synthetic in-place upgrade from the exact public v1.0.8 (no uninstall/clear, preserve verified recipe/note/step and settings). Distinct Next tag/assets, leave legacy latest untouched. v1.0.9 is not published or signed yet. Legacy publication/asset scripts and in-app updater remain fail-closed. The following material is historical **legacy** context, not a Next release guide.
 
 ## 一、项目是什么
 
