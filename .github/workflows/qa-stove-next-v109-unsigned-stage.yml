@@ -1,0 +1,218 @@
+name: Stove Next v1.0.9 unsigned artifact staging (isolated)
+
+on:
+  push:
+    branches: [qa/stove-next-v109-unsigned-staging-v1-20261227]
+
+permissions:
+  contents: read
+
+jobs:
+  stage-unsigned:
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-next-v109-unsigned-staging-v1-20261227'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out exact Next source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Verify isolated fixture and check out exact reviewed product
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          parent=882f60568c3169a4e933e4e9d9cef1d13960c8dd
+          tree=ff191e80ba891b1313c52cd19b72e8e2625fd326
+          test "$(git show -s --format=%P HEAD)" = "$parent"
+          test "$(git show -s --format=%T "$parent")" = "$tree"
+          diff="$(git diff-tree --no-commit-id --name-status -r HEAD)"
+          test "$diff" = $'A\t.github/workflows/qa-stove-next-v109-unsigned-stage.yml'
+          git checkout --detach "$parent"
+          test "$(git rev-parse HEAD)" = "$parent"
+          test "$(git show -s --format=%T HEAD)" = "$tree"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo "QA_UNSIGNED_STAGING_EXACT_PRODUCT=PASS"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+
+      - name: Verify isolated Next source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == 882f60568c3169a4e933e4e9d9cef1d13960c8dd ]]
+          test ! -e keystore/keystore.properties
+          test ! -e keystore/release.jks
+          python3 -m unittest discover -s scripts -p 'test_next_development_guard.py'
+
+      - name: Verify offline release guard history
+        run: python3 -m unittest discover -s scripts -p 'test_*release*.py'
+
+      - name: Verify offline Android upgrade preflight history
+        run: python3 -m unittest discover -s scripts -p 'test_check_upgrade_metadata.py'
+
+      - name: Check Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -d "$sdk_root/build-tools/34.0.0"
+
+      - name: Compile Next debug Kotlin, JVM tests and unsigned release
+        run: gradle --no-daemon --no-configuration-cache --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Verify unsigned Next release identity (not publishable)
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          build_tools="$sdk_root/build-tools/34.0.0"
+          apk_dir="app/build/outputs/apk/release"
+          mapfile -d '' apks < <(find "$apk_dir" -maxdepth 1 -type f -name '*.apk' -print0)
+          test "${#apks[@]}" -eq 1
+          apk="$apk_dir/app-release-unsigned.apk"
+          test "${apks[0]}" = "$apk"
+          badging="$("$build_tools/aapt" dump badging "$apk")"
+          test "$(grep -c '^package:' <<< "$badging")" -eq 1
+          grep -Eq "^package: name='cn\.levanll\.stoveside\.next' versionCode='10' versionName='1\.0\.9'([[:space:]]|$)" <<< "$badging"
+          grep -Fx "sdkVersion:'24'" <<< "$badging"
+          grep -Fx "targetSdkVersion:'34'" <<< "$badging"
+          if grep -q '^application-debuggable' <<< "$badging"; then
+            exit 1
+          fi
+          python3 - "$apk" <<'PY'
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              assert archive.testzip() is None
+              assert not any(
+                  name.upper().startswith("META-INF/")
+                  and name.upper().split("/")[-1].endswith((".SF", ".RSA", ".DSA", ".EC"))
+                  for name in archive.namelist()
+              )
+              with open(sys.argv[1], "rb") as raw:
+                  assert archive.start_dir >= 16
+                  raw.seek(archive.start_dir - 16)
+                  assert raw.read(16) != b"APK Sig Block 42"
+          PY
+          if verify_output="$("$build_tools/apksigner" verify --min-sdk-version 24 "$apk" 2>&1)"; then
+            echo "Unexpected signed APK"
+            exit 1
+          fi
+          grep -F 'DOES NOT VERIFY' <<< "$verify_output"
+          "$build_tools/zipalign" -c -v 4 "$apk" >/dev/null
+          sha="$(sha256sum "$apk" | cut -d ' ' -f1)"
+          bytes="$(stat -c %s "$apk")"
+          [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$bytes" =~ ^[0-9]+$ ]]
+          test "$bytes" -gt 0
+          test "$bytes" -le 134217728
+          printf 'sha=%s\nbytes=%s\n' "$sha" "$bytes" >> "$GITHUB_OUTPUT"
+          printf '%s  %s\n' "$sha" "$apk"
+          echo "NEXT_UNSIGNED_RELEASE_IDENTITY_VERIFIED"
+
+      - name: Stage exact unsigned APK plus minimal manifest
+        id: stage
+        shell: bash
+        env:
+          VERIFIED_SHA: ${{ steps.verify.outputs.sha }}
+          VERIFIED_BYTES: ${{ steps.verify.outputs.bytes }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = 882f60568c3169a4e933e4e9d9cef1d13960c8dd
+          test "$(git show -s --format=%T HEAD)" = ff191e80ba891b1313c52cd19b72e8e2625fd326
+          test -z "$(git status --porcelain --untracked-files=all)"
+          dir="$RUNNER_TEMP/stove-next-v109-unsigned-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$dir"
+          test ! -L "$dir"
+          mkdir -m 700 "$dir"
+          printf 'path=%s\n' "$dir" >> "$GITHUB_OUTPUT"
+          python3 - "$dir" <<'PY'
+          import hashlib, json, os, shutil, stat, sys
+          from pathlib import Path
+          directory=Path(sys.argv[1])
+          source=Path("app/build/outputs/apk/release/app-release-unsigned.apk")
+          assert source.is_file() and not source.is_symlink()
+          assert stat.S_ISREG(source.stat().st_mode)
+          size=source.stat().st_size
+          assert 0 < size <= 128*1024*1024
+          def digest(p):
+              with p.open("rb") as src:
+                  return hashlib.file_digest(src,"sha256").hexdigest()
+          sha=digest(source)
+          assert sha==os.environ["VERIFIED_SHA"] and str(size)==os.environ["VERIFIED_BYTES"]
+          dest=directory/"StoveSide-Next-1.0.9-unsigned.apk"
+          with source.open("rb") as src, dest.open("xb") as dst:
+              shutil.copyfileobj(src,dst,65536)
+          assert dest.stat().st_size==size and digest(dest)==sha and digest(source)==sha
+          manifest={"schema":1,"source_commit":"882f60568c3169a4e933e4e9d9cef1d13960c8dd",
+              "source_tree":"ff191e80ba891b1313c52cd19b72e8e2625fd326",
+              "qa_commit":os.environ["GITHUB_SHA"],"run_id":int(os.environ["GITHUB_RUN_ID"]),
+              "run_attempt":int(os.environ["GITHUB_RUN_ATTEMPT"]),
+              "name":dest.name,"package":"cn.levanll.stoveside.next",
+              "version_name":"1.0.9","version_code":10,"min_sdk":24,"target_sdk":34,
+              "debuggable":False,"signed":False,"zipalign_4_verified":True,
+              "apk_sha256":sha,"apk_bytes":size}
+          with (directory/"manifest.json").open("x",encoding="utf-8",newline="\n") as out:
+              json.dump(manifest,out,sort_keys=True,indent=2)
+              out.write("\n")
+          assert sorted(p.name for p in directory.iterdir())==[dest.name,"manifest.json"]
+          print("QA_UNSIGNED_STAGING_SHA256="+sha)
+          print("QA_UNSIGNED_STAGING_BYTES="+str(size))
+          print("QA_UNSIGNED_STAGING_READY=PASS")
+          PY
+
+      - name: Upload two unsigned staging files only
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stove-next-v109-unsigned-staging
+          path: |
+            ${{ steps.stage.outputs.path }}/StoveSide-Next-1.0.9-unsigned.apk
+            ${{ steps.stage.outputs.path }}/manifest.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: false
+          include-hidden-files: false
+
+      - name: Remove exact staging files
+        if: always()
+        shell: bash
+        env:
+          STAGED_PATH: ${{ steps.stage.outputs.path }}
+        run: |
+          set -euo pipefail
+          if test -z "$STAGED_PATH"; then exit 0; fi
+          expected="$RUNNER_TEMP/stove-next-v109-unsigned-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test "$STAGED_PATH" = "$expected"
+          test -d "$expected"
+          test ! -L "$expected"
+          test "$(realpath -e "$expected")" = "$expected"
+          for name in StoveSide-Next-1.0.9-unsigned.apk manifest.json; do
+            path="$expected/$name"
+            if test -e "$path" || test -L "$path"; then
+              test -f "$path"
+              test ! -L "$path"
+              rm -- "$path"
+            fi
+          done
+          rmdir -- "$expected"
+          echo "QA_UNSIGNED_STAGING_CLEANUP=PASS"
