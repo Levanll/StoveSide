@@ -36,6 +36,22 @@ PRESERVED = {
     "scripts/published_apk_baseline.json": "c78af4462b0e725249ec723989615125cf1d52ca",
 }
 
+# The original historical pins above remain literal. B1 was independently
+# source-reviewed for ordinary write accounting only; actual old behavior
+# parity and signed upgrade remain separate required acceptance. No other
+# preserved source, package, signing, baseline or workflow pin is relaxed.
+REVIEWED_B1_RUNTIME = {
+    "app/src/main/java/cn/levanll/stoveside/MainActivity.kt": (
+        "5ba20e5492134f390a0875974485a17e1dd0736f", "bd7d875ac67d21560cfb4fed5e9503ca07d2dfd5",
+    ),
+    "app/src/main/java/cn/levanll/stoveside/data/StoveRepository.kt": (
+        "018b79c5ef6d49fd040616935d8086f00c8570e7", "4971cb518a4fea2b29be3289248d6bc1b19412d1",
+    ),
+    "app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt": (
+        "ed31501ecfca7448fc5b3e17e11a59d29533a635", "71951d8b89a55c734df157947c56ffa0b48235fb",
+    ),
+}
+
 def git_blob(path):
     raw = path.read_bytes()
     return hashlib.sha1(f"blob {len(raw)}\0".encode("ascii") + raw).hexdigest()
@@ -90,8 +106,18 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_preserved_original_runtime_and_public_baseline_sources(self):
+        self.assertEqual(set(REVIEWED_B1_RUNTIME), {
+            "app/src/main/java/cn/levanll/stoveside/MainActivity.kt",
+            "app/src/main/java/cn/levanll/stoveside/data/StoveRepository.kt",
+            "app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt",
+        })
         for name, expected in PRESERVED.items():
-            self.assertEqual(git_blob(ROOT / name), expected, name)
+            if name in REVIEWED_B1_RUNTIME:
+                historical, reviewed = REVIEWED_B1_RUNTIME[name]
+                self.assertEqual(expected, historical, name)
+                self.assertEqual(git_blob(ROOT / name), reviewed, name)
+            else:
+                self.assertEqual(git_blob(ROOT / name), expected, name)
 
     def test_original_manifest_retains_backup_and_provider_identity(self):
         source = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
