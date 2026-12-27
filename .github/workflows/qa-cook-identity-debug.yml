@@ -1,0 +1,140 @@
+name: Next cooking session identity debug QA (isolated)
+on:
+  push:
+    branches:
+      - qa/stove-next-cook-identity-debug-v6-20261227
+permissions:
+  contents: read
+jobs:
+  debug-cook-identity:
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-next-cook-identity-debug-v6-20261227'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact fixture
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify exact product parent and isolated fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = '7a4b566d8d26cc1922b00a04833c2cc3ca69b4d6'
+          test "$(git rev-parse 'HEAD^^{tree}')" = '783c4205151dbe8341e182a0887da77c2728a8a1'
+          test "$(git show -s --format=%P HEAD^)" = '8746197b1dfbcbe46f9cf3dadd12c1956551b1c4'
+          test "$(git rev-parse HEAD^:app/src/main/java/cn/levanll/stoveside/ui/screen/CooksScreen.kt)" = 'a6adbe47cac6524daf0dbe945951ae9f746267ad'
+          test "$(git rev-parse HEAD^:app/src/main/java/cn/levanll/stoveside/ui/screen/CookActionLabels.kt)" = '2ebd1c0eb14b1f118fb44e7448239525050be1d4'
+          test "$(git rev-parse HEAD^:app/src/test/java/cn/levanll/stoveside/ui/screen/CookActionLabelsTest.kt)" = '3b586ffd37fcc414571dce5772bf9dda6ccee884'
+          python3 - <<'PY'
+          import subprocess
+          def diff(left,right,extra=()):
+              return set(subprocess.check_output(["git","diff","--name-only",*extra,left,right],text=True).splitlines())
+          assert diff("HEAD^^","HEAD^")=={"app/src/main/java/cn/levanll/stoveside/ui/screen/CooksScreen.kt",
+              "app/src/main/java/cn/levanll/stoveside/ui/screen/CookActionLabels.kt",
+              "app/src/test/java/cn/levanll/stoveside/ui/screen/CookActionLabelsTest.kt"}
+          expected={".github/qa/cook-identity-debug.py",".github/qa/cook-identity-debug.sh",
+                    ".github/qa/recipe_reader_base.py",".github/qa/reader_db_contract.py",".github/qa/test_reader_db_contract.py",
+                    ".github/workflows/qa-cook-identity-debug.yml"}
+          assert diff("HEAD^","HEAD")==expected
+          assert diff("HEAD^","HEAD",("--diff-filter=A",))==expected
+          PY
+          test ! -e keystore/keystore.properties
+          test ! -e keystore/release.jks
+          python3 .github/qa/test_reader_db_contract.py
+          echo 'QA_READER_DB_CONTRACT_ORACLE=PASS'
+          python3 - <<'PY'
+          import ast
+          from pathlib import Path
+          path=Path(".github/qa/cook-identity-debug.py")
+          tree=ast.parse(path.read_text(encoding="utf-8"))
+          fun=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="edge_deferral"]
+          assert len(fun)==1
+          scope={}
+          exec(compile(ast.Module(body=fun,type_ignores=[]),str(path),"exec"),scope)
+          edge=scope["edge_deferral"]
+          v=(0,100,1080,1700)
+          bottom=(36,1650,1044,1700)
+          top=(36,100,1044,150)
+          owner=(850,1660,958,1700)
+          label=(880,1670,920,1690)
+          assert edge(v,bottom,owner,label,360)=="BOTTOM"
+          assert edge(v,top,(850,100,958,140),(880,100,920,120),360)=="TOP"
+          assert edge(v,bottom,(850,1655,958,1699),label,360) is None
+          assert edge(v,(35,1650,1044,1700),owner,label,360) is None
+          assert edge(v,bottom,(850,1660,957,1700),label,360) is None
+          assert edge(v,(36,1500,1044,1700),(850,1592,958,1700),label,360) is None
+          assert edge(v,(36,100,1044,1700),owner,label,360) is None
+          assert edge(v,bottom,owner,(849,1670,920,1690),360) is None
+          assert edge(v,bottom,owner,(880,1690,920,1701),360) is None
+          assert edge(v,bottom,owner,label,540) is None
+          assert edge(v,bottom,(850,1700,958,1700),label,360) is None
+          print("QA_COOK_IDENTITY_EDGE_ORACLE_11=PASS")
+          PY
+          echo 'QA_COOK_IDENTITY_ISOLATED_SCOPE=PASS'
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Existing offline and Kotlin/JVM gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_next_development_guard.py'
+          python3 -m unittest discover -s scripts -p 'test_*release*.py'
+          python3 -m unittest discover -s scripts -p 'test_check_upgrade_metadata.py'
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?SDK unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -d "$sdk_root/build-tools/34.0.0"
+          gradle --no-daemon --no-configuration-cache --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          path=Path("app/build/test-results/testDebugUnitTest/TEST-cn.levanll.stoveside.ui.screen.CookActionLabelsTest.xml")
+          root=ET.parse(path).getroot()
+          assert root.tag=="testsuite"
+          assert all(root.get(k)==v for k,v in {"tests":"6","failures":"0","errors":"0","skipped":"0"}.items())
+          expected={"exactDisplayedTitleCollisionUsesStableIdRankNotUrgencyOrder",
+              "collisionKeyIsExactVisibleConcatenationNotRawFieldTupleOrNormalizedText",
+              "distinctTitlesRemainExactAndCollisionBadgeIsSeparateBilingualText",
+              "blankAndLiteralLongUserTextArePreservedWithoutRawIdsOrFormatting",
+              "contextualIconDescriptionsRetainActionAndVisibleSessionStepContext",
+              "malformedIdentitySetDoesNotInventPositions"}
+          cases=root.findall("testcase")
+          assert len(cases)==6 and {n.get("name") for n in cases}==expected
+          assert not any(n.find(x) is not None for n in cases for x in ("failure","error","skipped"))
+          print("QA_COOK_IDENTITY_JVM_EXACT_6=PASS")
+          PY
+          echo 'QA_COOK_IDENTITY_FORMAL=PASS'
+      - name: Run actual fresh hosted API34 cooking identity read-only checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD --
+          apk_dir=app/build/outputs/apk/debug
+          mapfile -d '' apks < <(find "$apk_dir" -maxdepth 1 -type f -name '*.apk' -print0)
+          test "${#apks[@]}" -eq 1
+          test "${apks[0]}" = "$apk_dir/app-debug.apk"
+          root="$(mktemp -d "$RUNNER_TEMP/recipe-reader-debug-XXXXXXXX")"
+          copied=false
+          cleanup() {
+            if test "$copied" = false; then
+              rm -f -- "$root/debug.apk"
+              rmdir -- "$root" || true
+            fi
+          }
+          trap cleanup EXIT
+          cp -- "${apks[0]}" "$root/debug.apk"
+          cmp -- "${apks[0]}" "$root/debug.apk"
+          copied=true
+          bash .github/qa/cook-identity-debug.sh "$root" .github/qa/cook-identity-debug.py
