@@ -3,6 +3,7 @@ package cn.levanll.stoveside.update
 import android.content.Context
 import android.content.pm.PackageInstaller
 import android.os.Build
+import android.os.SystemClock
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
@@ -229,6 +230,29 @@ internal class AndroidOriginalPackageSessionPort(context:Context): OriginalPacka
     private var ownedId:Int?=null
     private var opened=false
     private var abandoned=false
+    private var expectedBytes:Long?=null
+    private var initialWitness:SessionWitness?=null
+    private var witnessFailure:Throwable?=null
+
+    private data class SessionWitness(val id:Int,val created:Long,val pkg:String,val installer:String,
+        val uid:Int,val user:android.os.UserHandle,val size:Long,val mode:Int,val userAction:Int)
+
+    // Full public immutable witness available on API34. Older APIs retain
+    // strict immediate absence checks; do not wait on partial identity.
+    @androidx.annotation.RequiresApi(34)
+    private fun fullWitness(info:PackageInstaller.SessionInfo,id:Int,requireUnsealed:Boolean):SessionWitness {
+        val pkg=info.appPackageName
+        val owner=info.installerPackageName
+        check(info.sessionId==id && info.createdMillis>0L && pkg==app.packageName &&
+            owner==app.packageName && info.installerUid==android.os.Process.myUid() &&
+            info.user==android.os.Process.myUserHandle() && (!requireUnsealed || !info.isSealed) &&
+            info.size==expectedBytes && info.mode==PackageInstaller.SessionParams.MODE_FULL_INSTALL &&
+            info.requireUserAction==PackageInstaller.SessionParams.USER_ACTION_REQUIRED &&
+            !info.isCommitted && !info.isMultiPackage && !info.isStaged)
+        return SessionWitness(id,info.createdMillis,checkNotNull(pkg),checkNotNull(owner),
+            info.installerUid,info.user,info.size,info.mode,info.requireUserAction)
+    }
+
 
     override fun create(bytes:Long):Int {
         check(!attempted && AndroidOriginalArchiveInspector.knownOwnPackage(app) &&
@@ -246,11 +270,24 @@ internal class AndroidOriginalPackageSessionPort(context:Context): OriginalPacka
         val id=installer.createSession(params)
         check(id>0)
         ownedId=id
+        expectedBytes=bytes
+        if(Build.VERSION.SDK_INT>=34) {
+            // Keep exact allocated ID visible to the stage even if this
+            // subsequent observation throws. No open or guessed abandon when
+            // immutable initial witness could not be established.
+            try { initialWitness=fullWitness(checkNotNull(installer.getSessionInfo(id)),id,requireUnsealed=true) }
+            catch(t:Throwable) { witnessFailure=t }
+        }
         return id
     }
 
     override fun open(id:Int):OriginalPackageSessionStage.Session {
         check(ownedId==id && !opened && !abandoned)
+        if(Build.VERSION.SDK_INT>=34) {
+            witnessFailure?.let { throw it }
+            val before=checkNotNull(initialWitness)
+            check(fullWitness(checkNotNull(installer.getSessionInfo(id)),id,requireUnsealed=true)==before)
+        }
         opened=true
         val exactId=id
         val native=installer.openSession(exactId)
@@ -291,12 +328,27 @@ internal class AndroidOriginalPackageSessionPort(context:Context): OriginalPacka
 
     override fun abandon(id:Int) {
         check(ownedId==id && !abandoned)
+        if(Build.VERSION.SDK_INT>=34) {
+            witnessFailure?.let { throw it }
+            val before=checkNotNull(initialWitness)
+            val current=fullWitness(checkNotNull(installer.getSessionInfo(id)),id,requireUnsealed=true)
+            check(current==before)
+        }
         abandoned=true
         installer.abandonSession(id)
     }
 
     override fun absent(id:Int):Boolean {
         check(ownedId==id && abandoned)
-        return installer.getSessionInfo(id)==null
+        val before=if(Build.VERSION.SDK_INT>=34) checkNotNull(initialWitness) else null
+        return OriginalSessionAbsence.settle(before!=null,SystemClock::elapsedRealtime,{ Thread.sleep(it) }) {
+            val info=installer.getSessionInfo(id)
+            when {
+                info==null -> OriginalSessionAbsence.Observation.Absent
+                Build.VERSION.SDK_INT>=34 && before!=null && fullWitness(info,id,requireUnsealed=false)==before ->
+                    OriginalSessionAbsence.Observation.PresentExact
+                else -> OriginalSessionAbsence.Observation.ChangedOrUnknown
+            }
+        }
     }
 }
