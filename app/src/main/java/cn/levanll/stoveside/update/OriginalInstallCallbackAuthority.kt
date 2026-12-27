@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
@@ -148,10 +149,22 @@ internal object OriginalInstallCallbackParser {
  * string alone never authorizes launching a component. No implicit launch or
  * visibility bypass; unsupported/ambiguous/mismatching platform holds.
  */
+internal object OriginalInstallerMatchedFilter {
+    /**
+     * Android14 ResolveInfo parcel does not transport isDefault. The server
+     * MATCH_DEFAULT_ONLY query remains mandatory; independently require the
+     * actual returned matched filter's explicit default category and action.
+     * Never substitute an absent filter or infer permission from this witness.
+     */
+    internal fun accepts(filter:IntentFilter?,action:String?):Boolean =
+        filter!=null&&!action.isNullOrEmpty()&&filter.hasCategory(Intent.CATEGORY_DEFAULT)&&filter.hasAction(action)
+}
+
 internal class AndroidOriginalInstallerRecipient(context:Context) {
     private val app=context.applicationContext
     private val pm=app.packageManager
-    private val flags=PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY
+    private val flags=PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY or
+        PackageManager.GET_RESOLVED_FILTER
 
     internal class Recipient internal constructor(
         val component:ComponentName,val uid:Int,val user:UserHandle,
@@ -196,7 +209,7 @@ internal class AndroidOriginalInstallerRecipient(context:Context) {
         val found=pm.queryIntentActivities(intent,flags)
         if(found.size!=1)return null
         val only=found[0]
-        if(!only.isDefault)return null
+        if(!OriginalInstallerMatchedFilter.accepts(only.filter,intent.action))return null
         return exactActivity(only.activityInfo?:return null)
     }
 
