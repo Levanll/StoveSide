@@ -7,6 +7,7 @@ import cn.levanll.stoveside.data.dao.CompleteStepTransactionAbort
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cn.levanll.stoveside.StoveApp
+import cn.levanll.stoveside.backup.BackupRuntimeBridge.WriterTicket
 import cn.levanll.stoveside.data.StoveRepository
 import cn.levanll.stoveside.data.dao.RecipeDeleteResult
 import cn.levanll.stoveside.data.dao.RecipeStartResult
@@ -79,6 +80,7 @@ internal sealed interface RecipeCatalogReadState {
 class StoveViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo: StoveRepository = (app as StoveApp).repository
+    private val backupRuntime = (app as StoveApp).backupRuntime
 
     private val _recipes = MutableStateFlow<List<Recipe>>(emptyList())
     val recipes: StateFlow<List<Recipe>> = _recipes.asStateFlow()
@@ -190,30 +192,26 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     /** 「知道了」：停铃、记下这一轮到点，步骤状态不动——它客观上还在跑 */
     fun ackAlarm() {
         val prompt = _alarmPrompt.value ?: return
-        val step = prompt.step
-        if (step != null) step.dueAt?.let { AlarmAck.mark(step.id, it) }
-        previewing = false
-        AlarmService.stop(getApplication())
-        _alarmPrompt.value = null
-        // 同一轮里若还有别的到点步骤，立刻重算，让下一条接上
-        viewModelScope.launch { refresh() }
+        backupRuntime.safety {
+            val step = prompt.step
+            if (step != null) step.dueAt?.let { AlarmAck.mark(step.id, it) }
+            previewing = false
+            AlarmService.stop(getApplication())
+            _alarmPrompt.value = null
+            viewModelScope.launch { refresh() }
+        }
     }
 
     /** 试听：走和真实到点同一条弹窗链路，只是没有步骤可写 */
     fun tryAlarm() {
-        AlarmService.start(
-            getApplication(),
-            I18n.t("试听：到点了", "Test: timer done"),
-            I18n.t("这是一次试听，点「知道了」停止", "This is a test alarm; tap \"Got it\" to stop"),
-        )
-        previewing = true
-        viewModelScope.launch { refresh() }
-    }
-
-    private fun launchAction(block: suspend () -> Unit) {
-        viewModelScope.launch {
-            block()
-            refresh()
+        backupRuntime.safety {
+            AlarmService.start(
+                getApplication(),
+                I18n.t("试听：到点了", "Test: timer done"),
+                I18n.t("这是一次试听，点「知道了」停止", "This is a test alarm; tap \"Got it\" to stop"),
+            )
+            previewing = true
+            viewModelScope.launch { refresh() }
         }
     }
 
@@ -255,16 +253,17 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         recipe: Recipe,
         canApplyEditorResult: () -> Boolean = { true },
         onNewRecipeConstraintRejected: (() -> Unit)? = null,
+        onStorageBusy: (() -> Unit)? = null,
         onDone: () -> Unit = {},
     ) {
         val steps = _draft.value
-        viewModelScope.launch {
+        backupRuntime.launchCookWriter(viewModelScope,{ if (canApplyEditorResult()) onStorageBusy?.invoke() }) { ticket ->
             try {
-                repo.saveRecipe(recipe, steps)
+                repo.saveRecipe(recipe, steps, ticket)
             } catch (e: SQLiteConstraintException) {
                 if (recipe.id != 0L || onNewRecipeConstraintRejected == null) throw e
                 if (canApplyEditorResult()) onNewRecipeConstraintRejected()
-                return@launch
+                return@launchCookWriter
             }
             if (canApplyEditorResult()) {
                 _draft.value = emptyList()
@@ -275,8 +274,8 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun deleteRecipe(recipe: Recipe, onResult: (CatalogActionResult) -> Unit) {
-        runCatalogAction(onResult) {
-            when (repo.deleteRecipe(recipe)) {
+        runCatalogAction(onResult) { ticket ->
+            when (repo.deleteRecipe(recipe, ticket)) {
                 RecipeDeleteResult.Deleted -> CatalogActionResult.Completed
                 RecipeDeleteResult.ProtectedByCook -> CatalogActionResult.ProtectedByCook
                 RecipeDeleteResult.Missing -> CatalogActionResult.Missing
@@ -287,11 +286,11 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun runCatalogAction(
         onResult: (CatalogActionResult) -> Unit,
-        operation: suspend () -> CatalogActionResult,
+        operation: suspend (WriterTicket) -> CatalogActionResult,
     ) {
-        viewModelScope.launch {
+        backupRuntime.launchCookWriter(viewModelScope,{ onResult(CatalogActionResult.StorageUnconfirmed) }) { ticket ->
             val result = try {
-                operation()
+                operation(ticket)
             } catch (_: SQLiteException) {
                 CatalogActionResult.StorageUnconfirmed
             }
@@ -305,8 +304,8 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     internal suspend fun readRecipeSteps(recipeId: Long): List<Step> = repo.stepsOf(recipeId)
 
     internal fun startCook(recipe: Recipe, onResult: (CatalogActionResult) -> Unit) {
-        runCatalogAction(onResult) {
-            when (repo.startCook(recipe)) {
+        runCatalogAction(onResult) { ticket ->
+            when (repo.startCook(recipe, ticket)) {
                 is RecipeStartResult.Started -> CatalogActionResult.Completed
                 RecipeStartResult.Missing -> CatalogActionResult.Missing
                 RecipeStartResult.Changed -> CatalogActionResult.Changed
@@ -315,9 +314,9 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun deleteCook(cook: Cook, onResult: (CookDeletionResult) -> Unit) {
-        viewModelScope.launch {
+        backupRuntime.launchCookWriter(viewModelScope,{ onResult(CookDeletionResult.StorageUnconfirmed) }) { ticket ->
             val affected = try {
-                repo.deleteCookIfCurrent(cook)
+                repo.deleteCookIfCurrent(cook, ticket)
             } catch (_: SQLiteException) {
                 null
             }
@@ -329,10 +328,10 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 勾选完成：当前步 done，并自动点亮下一步 */
     internal fun completeStep(cook: Cook, step: CookStep, onResult: (StepCompletionResult) -> Unit) {
-        viewModelScope.launch {
+        backupRuntime.launchCookWriter(viewModelScope,{ onResult(StepCompletionResult.StorageUnconfirmed) }) { ticket ->
             val now = System.currentTimeMillis()
             val written = try {
-                repo.completeStepIfCurrent(cook, step, now)
+                repo.completeStepIfCurrent(cook, step, now, ticket)
             } catch (_: CompleteStepTransactionAbort) {
                 // The transaction method has already unwound; never catch inside it.
                 null
@@ -350,14 +349,14 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun startStep(step: CookStep, onResult: (StepStartResult) -> Unit) {
-        viewModelScope.launch {
+        backupRuntime.launchCookWriter(viewModelScope,{ onResult(StepStartResult.StorageUnconfirmed) }) { ticket ->
             val result = if (step.status != "pending") {
                 StepStartResult.ChangedOrUnsupported
             } else {
                 val now = System.currentTimeMillis()
                 val newDue = activate(step, now).dueAt
                 val affected = try {
-                    repo.startCookStepIfCurrent(step, now, newDue)
+                    repo.startCookStepIfCurrent(step, now, newDue, ticket)
                 } catch (_: SQLiteException) {
                     null
                 }
@@ -370,7 +369,7 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun pauseStep(step: CookStep, onResult: (StepPauseResult) -> Unit) {
-        viewModelScope.launch {
+        backupRuntime.launchCookWriter(viewModelScope,{ onResult(StepPauseResult.StorageUnconfirmed) }) { ticket ->
             val result = if (step.status != "running") {
                 StepPauseResult.ChangedOrUnsupported
             } else {
@@ -378,7 +377,7 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
                 val sec = ((remain + 999) / 1000).toInt()
                 val pausedDuration = if (step.durationSec > 0) maxOf(sec, 1) else 0
                 val affected = try {
-                    repo.pauseCookStepIfCurrent(step, pausedDuration)
+                    repo.pauseCookStepIfCurrent(step, pausedDuration, ticket)
                 } catch (_: SQLiteException) {
                     null
                 }
@@ -402,14 +401,14 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
      * 所以取两者较晚的一个，两种场景才对。
      */
     internal fun addOneMinute(step: CookStep, onResult: (StepExtensionOutcome) -> Unit) {
-        viewModelScope.launch {
+        backupRuntime.launchCookWriter(viewModelScope,{ onResult(StepExtensionOutcome(StepExtensionResult.StorageUnconfirmed)) }) { ticket ->
             val extension = planStepExtension(step.status, step.durationSec, step.dueAt, System.currentTimeMillis())
             if (extension == null) {
                 onResult(StepExtensionOutcome(StepExtensionResult.Unsupported))
-                return@launch
+                return@launchCookWriter
             }
             val affected = try {
-                repo.extendCookStepIfCurrent(step, extension.durationSec, extension.dueAt)
+                repo.extendCookStepIfCurrent(step, extension.durationSec, extension.dueAt, ticket)
             } catch (_: SQLiteException) {
                 null
             }
@@ -431,9 +430,9 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun updateNote(step: CookStep, note: String, onResult: (NoteSaveResult) -> Unit) {
-        viewModelScope.launch {
+        backupRuntime.launchCookWriter(viewModelScope,{ onResult(NoteSaveResult.StorageUnconfirmed) }) { ticket ->
             val result = try {
-                if (repo.updateCookStepNote(step, note) == 1) NoteSaveResult.Saved
+                if (repo.updateCookStepNote(step, note, ticket) == 1) NoteSaveResult.Saved
                 else NoteSaveResult.ChangedOrMissing
             } catch (_: SQLiteException) {
                 NoteSaveResult.StorageUnconfirmed

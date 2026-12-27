@@ -177,6 +177,10 @@ fun RecipeEditorScreen(
                                         saving = false
                                         showSaveRejected = true
                                     },
+                                    onStorageBusy = {
+                                        saving = false
+                                        showSaveRejected = true
+                                    },
                                 ) {
                                     acceptingSaveResult = false
                                     onSaved(recipe)

@@ -51,8 +51,12 @@ internal class BackupRuntimeBridge {
         return try {
             scope.launch {
                 entered.set(true)
-                body()
-                returned.set(true)
+                try {
+                    body()
+                    returned.set(true)
+                } finally {
+                    done() // revoke writer authority before completion callbacks
+                }
             }.also { job ->
                 job.invokeOnCompletion {
                     done()
