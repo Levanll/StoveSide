@@ -53,4 +53,49 @@ class TimeTextTest {
         repeat(3) { due = TimeText.extendDue(due, now) }
         assertEquals(now + 3 * 60_000L, due)
     }
+
+    @Test
+    fun `clock never displays zero for a positive fraction of a second`() {
+        val zero = "%02d:%02d".format(0, 0)
+        val one = "%02d:%02d".format(0, 1)
+        listOf(Long.MIN_VALUE, -1001L, -1L, 0L).forEach { ms ->
+            assertEquals("remaining=$ms", zero, TimeText.clock(ms))
+        }
+        // Every positive value up to one exact second displays one second.
+        for (ms in 1L..1000L) {
+            assertEquals("remaining=$ms", one, TimeText.clock(ms))
+        }
+        assertEquals("%02d:%02d".format(0, 2), TimeText.clock(1001L))
+        assertEquals("%02d:%02d".format(0, 2), TimeText.clock(2000L))
+    }
+
+    @Test
+    fun `clock rounds at minute and hour boundaries but not exact seconds`() {
+        // Form expectations in the ambient locale, independently of the
+        // conversion under test, so existing digit formatting stays covered.
+        val cases = listOf(
+            59_000L to "%02d:%02d".format(0, 59),
+            59_001L to "%02d:%02d".format(1, 0),
+            59_999L to "%02d:%02d".format(1, 0),
+            60_000L to "%02d:%02d".format(1, 0),
+            60_001L to "%02d:%02d".format(1, 1),
+            3_599_000L to "%02d:%02d".format(59, 59),
+            3_599_001L to "%d:%02d:%02d".format(1, 0, 0),
+            3_599_999L to "%d:%02d:%02d".format(1, 0, 0),
+            3_600_000L to "%d:%02d:%02d".format(1, 0, 0),
+            3_600_001L to "%d:%02d:%02d".format(1, 0, 1),
+            3_723_000L to "%d:%02d:%02d".format(1, 2, 3),
+        )
+        cases.forEach { (ms, expected) ->
+            assertEquals("remaining=$ms", expected, TimeText.clock(ms))
+        }
+    }
+
+    @Test
+    fun `clock rounds Long MAX without overflow`() {
+        assertEquals(
+            "%d:%02d:%02d".format(2_562_047_788_015L, 12, 56),
+            TimeText.clock(Long.MAX_VALUE),
+        )
+    }
 }

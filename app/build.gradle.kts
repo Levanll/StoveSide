@@ -1,22 +1,11 @@
-import java.util.Properties
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("com.google.devtools.ksp")
 }
 
-/**
- * 签名配置从 keystore/keystore.properties 读取，不写死在脚本里。
- * 该文件已在 .gitignore 中排除，且发布脚本会强制扫描敏感信息。
- */
-val keystorePropsFile = rootProject.file("keystore/keystore.properties")
-// keystore/ 在 .gitignore 里，新克隆的仓库没有这个文件。
-// 直接 inputStream() 会让 ./gradlew tasks 因 FileNotFoundException 失败，所以先判存在。
-val keystoreProps = Properties().apply {
-    if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
-}
-val hasReleaseSigning = keystorePropsFile.exists() && keystoreProps.getProperty("storeFile") != null
+// Original-package release APKs are built unsigned. Signing is a separate owner-controlled
+// operation after the unsigned package and exact build source are verified.
 
 android {
     namespace = "cn.levanll.stoveside"
@@ -26,28 +15,17 @@ android {
         applicationId = "cn.levanll.stoveside"
         minSdk = 24
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.0.7"
+        versionCode = 11
+        versionName = "1.0.10"
         resourceConfigurations += listOf("zh", "en")
-    }
-
-    signingConfigs {
-        if (hasReleaseSigning) create("release") {
-            storeFile = rootProject.file("keystore/" + keystoreProps.getProperty("storeFile"))
-            storePassword = keystoreProps.getProperty("storePassword")
-            keyAlias = keystoreProps.getProperty("keyAlias")
-            keyPassword = keystoreProps.getProperty("keyPassword")
-            enableV1Signing = true
-            enableV2Signing = true
-        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            // 没有 keystore 时产出未签名包，而不是让构建失败
-            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
+            // A deliberately unsigned release artifact; never publish it as an APK release.
+            signingConfig = null
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {

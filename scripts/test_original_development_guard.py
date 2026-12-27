@@ -1,0 +1,114 @@
+"""Original-package transition guard. Relax source pins only after separately reviewed parity changes."""
+import ast
+import hashlib
+from pathlib import Path
+import unittest
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+PRESERVED = {
+    "app/src/main/AndroidManifest.xml": "72b1adaaed35ccdb70065303ffa17a27563dd05d",
+    "app/src/main/java/cn/levanll/stoveside/MainActivity.kt": "5ba20e5492134f390a0875974485a17e1dd0736f",
+    "app/src/main/java/cn/levanll/stoveside/backup/BackupModels.kt": "d219e10909aa4f461994df75eae05ea136db473e",
+    "app/src/main/java/cn/levanll/stoveside/backup/BackupService.kt": "9a8c9930e4387b55d159ca6688b13bbe818ed645",
+    "app/src/main/java/cn/levanll/stoveside/data/StoveDatabase.kt": "b171e968b0e1eaf2b3abc59c7d48050b3884cf88",
+    "app/src/main/java/cn/levanll/stoveside/data/StoveRepository.kt": "018b79c5ef6d49fd040616935d8086f00c8570e7",
+    "app/src/main/java/cn/levanll/stoveside/data/dao/StoveDao.kt": "9b72a584237f4ab3e870529a83f61d08b1837ad4",
+    "app/src/main/java/cn/levanll/stoveside/data/entity/Entities.kt": "31981b46d8ff1d0e0da46c7faaa17546909d6cbb",
+    "app/src/main/java/cn/levanll/stoveside/i18n/I18n.kt": "8f50794a11a5a99cc9a5bd100124b7fb6b2e99dc",
+    "app/src/main/java/cn/levanll/stoveside/service/AlarmAck.kt": "429cb6e6e394ad5d5ca3f4a9a3a64de57d40d80a",
+    "app/src/main/java/cn/levanll/stoveside/service/AlarmDismissReceiver.kt": "c3c8933e056fe6b0e4c5243e8d098f2c6c6855aa",
+    "app/src/main/java/cn/levanll/stoveside/service/AlarmPrefs.kt": "20c39b2210d9e9534ab8a5e949574485a38b3f76",
+    "app/src/main/java/cn/levanll/stoveside/service/AlarmReceiver.kt": "346e4ed911d539567b0d5f5cebafe861d4997328",
+    "app/src/main/java/cn/levanll/stoveside/service/AlarmService.kt": "dad323cbc94771be8d1002133a550e862352ca21",
+    "app/src/main/java/cn/levanll/stoveside/service/Notifier.kt": "a6e33740e5a0627dc9a67e8a4f723f72797dd859",
+    "app/src/main/java/cn/levanll/stoveside/service/TimerService.kt": "899bf35ab531e4feaea1124064663fd51d8a2f9d",
+    "app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt": "ed31501ecfca7448fc5b3e17e11a59d29533a635",
+    "app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt": "b29c680c43039e14c97a6fa3d08ab38103e02b6c",
+    "app/src/main/java/cn/levanll/stoveside/ui/screen/SettingsScreen.kt": "f0c174fd1024591dabd2ea9c4c363bde8e1e1300",
+    "app/src/main/java/cn/levanll/stoveside/update/ApkInstaller.kt": "57e80cbc2ee575dfc1191336c0880a224a6b028d",
+    "app/src/main/java/cn/levanll/stoveside/update/OwnedDownload.kt": "709e070870eaf17574f010381bdb638f19e0c2a8",
+    "app/src/main/java/cn/levanll/stoveside/update/UpdateApkAsset.kt": "2b87d1379b3569630c811efe8fb87e6a3b38593e",
+    "app/src/main/java/cn/levanll/stoveside/update/UpdateArchiveCheck.kt": "f9129d55ef9138f8ed6446aa5f52d9c5108edf32",
+    "app/src/main/java/cn/levanll/stoveside/update/UpdateChecker.kt": "10dea748ec1472ac3687b6e7c03dc6170d9d0ecb",
+    "app/src/main/java/cn/levanll/stoveside/update/UpdateOffer.kt": "24da9b086c622a47efac64c81f6cc2b5be359a64",
+    "app/src/main/java/cn/levanll/stoveside/update/UpdateReleaseTag.kt": "b7eae506f07b7f61d540bfb3c7be5d9fc8165175",
+    "scripts/published_apk_baseline.json": "c78af4462b0e725249ec723989615125cf1d52ca",
+}
+
+def git_blob(path):
+    raw = path.read_bytes()
+    return hashlib.sha1(f"blob {len(raw)}\0".encode("ascii") + raw).hexdigest()
+
+
+class OriginalDevelopmentGuardTest(unittest.TestCase):
+    def test_literal_original_package_and_version(self):
+        gradle = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
+        for key, value in (
+            ("namespace", '"cn.levanll.stoveside"'),
+            ("applicationId", '"cn.levanll.stoveside"'),
+            ("versionName", '"1.0.10"'), ("versionCode", "11"),
+            ("compileSdk", "34"), ("minSdk", "24"), ("targetSdk", "34"),
+            ("applicationIdSuffix", '".debug"'),
+        ):
+            lines = [line.strip() for line in gradle.splitlines() if line.strip().startswith(key + " ")]
+            self.assertEqual(lines, [key + " = " + value])
+
+    def test_release_build_is_unsigned_and_never_reads_signing_config(self):
+        gradle = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
+        lines = [line.strip() for line in gradle.splitlines() if line.strip().startswith("signingConfig ")]
+        self.assertEqual(lines, ["signingConfig = null"])
+        for forbidden in ("signingConfigs", "keystoreProps", "storePassword", "keyPassword",
+                          "storeFile", "Properties", "nextSigningDir", "inputStream()"):
+            self.assertNotIn(forbidden, gradle)
+
+    def test_legacy_token_publishers_are_unconditional_no_import_stubs(self):
+        for name, message in (
+            ("publish.py", "Automated publication is disabled. Use the reviewed unsigned build, owner-controlled signer and verified publication process."),
+            ("normalize_release_assets.py", "Legacy release asset mutation is disabled. Use the reviewed verified publication process."),
+        ):
+            source = (ROOT / "scripts" / name).read_text(encoding="utf-8")
+            self.assertEqual(ast.dump(ast.parse(source)), ast.dump(ast.parse(f"raise SystemExit({message!r})")), name)
+
+    def test_legacy_signer_workflow_is_exact_fail_closed_stub(self):
+        expected = "name: Original automated signing and publication disabled\n\non:\n  workflow_dispatch:\n\npermissions:\n  contents: read\n\njobs:\n  disabled:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 2\n    steps:\n      - name: Reject unsupported automated publication\n        shell: bash\n        run: |\n          echo \"::error::Use the reviewed unsigned build, owner-controlled signer and verified publication process.\"\n          exit 1\n"
+        self.assertEqual((ROOT / ".github/workflows/build-release.yml").read_text(encoding="utf-8"), expected)
+
+    def test_original_ci_is_read_only_exact_unsigned_build(self):
+        source = (ROOT / ".github/workflows/android-pr-checks.yml").read_text(encoding="utf-8")
+        self.assertIn("  pull_request:\n    branches: [main]\n  push:\n    branches: [main]\n", source)
+        self.assertIn("permissions:\n  contents: read\n", source)
+        self.assertIn("github.ref == 'refs/heads/main'", source)
+        self.assertIn("github.base_ref == 'main'", source)
+        self.assertIn("persist-credentials: false", source)
+        self.assertIn(":app:compileDebugKotlin :app:testDebugUnitTest :app:assembleRelease", source)
+        self.assertIn("app-release-unsigned.apk", source)
+        self.assertIn("ORIGINAL_UNSIGNED_RELEASE_IDENTITY_VERIFIED", source)
+        self.assertIn("apksigner", source)
+        for forbidden in ("workflow_dispatch:", "pull_request_target:", "contents: write",
+                          "secrets.", "upload-artifact", "gh release", "git push"):
+            self.assertNotIn(forbidden, source)
+
+    def test_preserved_original_runtime_and_public_baseline_sources(self):
+        for name, expected in PRESERVED.items():
+            self.assertEqual(git_blob(ROOT / name), expected, name)
+
+    def test_original_manifest_retains_backup_and_provider_identity(self):
+        source = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertNotIn("<!DOCTYPE", source.upper())
+        self.assertNotIn("<!ENTITY", source.upper())
+        apps = ET.fromstring(source).findall("application")
+        self.assertEqual(len(apps), 1)
+        android = "{http://schemas.android.com/apk/res/android}"
+        app = apps[0]
+        self.assertEqual(app.get(android + "allowBackup"), "true")
+        for attr in ("fullBackupContent", "dataExtractionRules", "backupAgent"):
+            self.assertNotIn(android + attr, app.attrib)
+        providers = app.findall("provider")
+        self.assertEqual(len(providers), 1)
+        self.assertEqual(providers[0].get(android + "authorities"), "${applicationId}.fileprovider")
+        self.assertEqual(providers[0].get(android + "exported"), "false")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -10,6 +10,8 @@
 [![APK](https://img.shields.io/badge/APK-9.6%20MB-success?style=flat-square)](https://github.com/Levanll/StoveSide/releases/latest)
 [![i18n](https://img.shields.io/badge/i18n-%E4%B8%AD%E6%96%87%20%7C%20English-C96F4A?style=flat-square)](#)
 
+> **原包名 1.0.10 候选（versionCode 11），尚未发布。** 当前官方可下载版本仍以 Releases 为准。保留原 `cn.levanll.stoveside` 与其数据；只有新 APK 经原正式证书签名和覆盖安装验收并正式发布后才更新，不卸载、不清除应用数据。历史 Next 是不同包名，不会自动迁移数据。
+
 **中文** ｜ [English](README_EN.md) ｜ **[官方网站](https://levanll.github.io/StoveSide/)** ｜ [Releases](https://github.com/Levanll/StoveSide/releases)
 
 ![StoveSide 灶暖](docs/images/hero-banner-zh.png)
@@ -146,7 +148,7 @@ cooking-timer/
 | 序列化 | Gson（导出格式） |
 | 包名 | `cn.levanll.stoveside` |
 | minSdk / targetSdk | 24 / 34 |
-| 当前版本 | 1.0.7（versionCode 8） |
+| 原包名源码候选 | 1.0.10（versionCode 11，未发布） |
 
 ## 从源码构建
 
@@ -159,7 +161,7 @@ cooking-timer/
 gradle assembleRelease
 ```
 
-没有 `keystore/` 时会产出 `app-release-unsigned.apk`，构建不会失败——只有需要正式签名时才需要准备该目录（它已在 `.gitignore` 中排除）。
+构建始终产出 `app-release-unsigned.apk`，Gradle 不读取签名材料；未签名包不可安装或发布。正式签名与发布必须通过独立、受控的审核流程，旧自动发布脚本已禁用。
 
 ---
 
@@ -177,7 +179,7 @@ gradle assembleRelease
 
 ## 版本记录
 
-见 [CHANGELOG.md](CHANGELOG.md)。当前版本 1.0.7。
+见 [CHANGELOG.md](CHANGELOG.md)。候选变更见 [1.0.10 候选说明](notes/v1.0.10.md)，正式发布前仍需验收。
 
 ## 文档
 
