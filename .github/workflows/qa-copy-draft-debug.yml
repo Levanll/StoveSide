@@ -1,0 +1,146 @@
+name: Next copy step5 diagnostic only (isolated)
+on:
+  push:
+    branches:
+      - qa/stove-next-copy-step5-diagnostic-v1-20261227
+permissions:
+  contents: read
+jobs:
+  debug-copy-draft:
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-next-copy-step5-diagnostic-v1-20261227'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact fixture
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify exact product parent and isolated fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = '5e01880efc2d9d5f1c8f8d36c66fbaef3a173d4e'
+          test "$(git rev-parse 'HEAD^^{tree}')" = 'f39b0cf8c71928562a4a9659360845203264feee'
+          test "$(git show -s --format=%P HEAD^)" = '8746197b1dfbcbe46f9cf3dadd12c1956551b1c4'
+          test "$(git rev-parse HEAD^:app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt)" = 'dded4548280b79e4eb346770973e5ff86f5c7e5a'
+          test "$(git rev-parse HEAD^:app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt)" = '53dd3278b1bdb3a1a8435b9a61b2674ec37f0bca'
+          test "$(git rev-parse HEAD^:app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt)" = '7044a3f18911a177c1177d332cd3054cba795bf2'
+          test "$(git rev-parse HEAD^:app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeStepsDialog.kt)" = 'f3502c53686020ce522ca8c6d9f1f6fc9d0fa336'
+          test "$(git rev-parse HEAD^:app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeEditorScreen.kt)" = 'd308689c9689ca2c177f6ace25d3d2766125e4f0'
+          test "$(git rev-parse HEAD^:app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeCopyOwner.kt)" = 'f82cae2f76a1f7f59e1b75e21940f7d2174f4db7'
+          test "$(git rev-parse HEAD^:app/src/test/java/cn/levanll/stoveside/ui/screen/RecipeCopyOwnerTest.kt)" = 'ae377b934989ae7541141c116b56df3abde7e47f'
+          python3 - <<'PY'
+          import subprocess
+          def diff(left,right,extra=()):
+              return set(subprocess.check_output(["git","diff","--name-only",*extra,left,right],text=True).splitlines())
+          assert diff("HEAD^^","HEAD^")=={
+              "app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt",
+              "app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt",
+              "app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt",
+              "app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeStepsDialog.kt",
+              "app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeEditorScreen.kt",
+              "app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeCopyOwner.kt",
+              "app/src/test/java/cn/levanll/stoveside/ui/screen/RecipeCopyOwnerTest.kt",
+          }
+          expected={".github/qa/copy-draft-debug.py",".github/qa/recipe_reader_base.py",
+                    ".github/qa/recipe-reader-debug.sh",".github/qa/reader_db_contract.py",
+                    ".github/qa/test_reader_db_contract.py",".github/qa/copy_prefs_contract.py",
+                    ".github/qa/test_copy_prefs_contract.py",".github/workflows/qa-copy-draft-debug.yml"}
+          assert diff("HEAD^","HEAD")==expected
+          assert diff("HEAD^","HEAD",("--diff-filter=A",))==expected
+          PY
+          test ! -e keystore/keystore.properties
+          test ! -e keystore/release.jks
+          python3 .github/qa/test_reader_db_contract.py
+          echo 'QA_COPY_DRAFT_DB_CONTRACT_ORACLE=PASS'
+          python3 .github/qa/test_copy_prefs_contract.py
+          echo 'QA_COPY_DRAFT_PREFS_CONTRACT_ORACLE=PASS'
+          echo 'QA_COPY_DRAFT_ISOLATED_SCOPE=PASS'
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Existing offline and Kotlin/JVM gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_next_development_guard.py'
+          python3 -m unittest discover -s scripts -p 'test_*release*.py'
+          python3 -m unittest discover -s scripts -p 'test_check_upgrade_metadata.py'
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?SDK unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -d "$sdk_root/build-tools/34.0.0"
+          gradle --no-daemon --no-configuration-cache --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          suites={
+              "cn.levanll.stoveside.ui.screen.RecipeCopyOwnerTest":{
+                  "oneReaderAndOneExactPendingAttempt",
+                  "closeReopenSameIdRejectsOldResultWithoutConsumingReplacement",
+                  "sourceMetadataChangeOrMissingConsumesOnlyOwnAttempt",
+                  "localeOrParentVisitChangeRejectsExactOtherwiseReadyResult",
+                  "cancellationAbandonsOnlyItsOwnToken","disposedScreenHasNoFurtherAuthority"},
+              "cn.levanll.stoveside.data.RecipeCopyContractTest":{
+                  "exactDisplayedSourceBecomesOnlyIndependentDraftFields",
+                  "requestOwnsDisplayedListBeforeCallerMutation",
+                  "changedRecipeFieldsNeverCreateDraft",
+                  "changedStepFieldsAndAddedOrRemovedRowsNeverCreateDraft",
+                  "malformedDisplayedIdentitiesOrdersAndDurationRefuseRequest",
+                  "malformedStoredIdentitiesOrdersAndWideValuesRefuseResult",
+                  "preservesExactLargeSupportedSecondsAndEmptyStepList",
+                  "preservesBlankNamesWhitespaceAndUnicodeWithoutNormalization",
+                  "rejectsMalformedUtf8AndUnpairedDisplayedSurrogates",
+                  "stepCountBoundaryAcceptsExactLimitAndRefusesOneMore",
+                  "aggregateByteBoundaryIncludesRecipeAndStepFields",
+                  "rawRowBytesDoNotEscapeIntoDraft"},
+              "cn.levanll.stoveside.ui.screen.RecipeStepsOverviewTest":{
+                  "notLoadedAndEmptyDoNotPretendToHaveZeroSteps",
+                  "exactStoredPositiveDurationsCountAndNonpositiveRemainUntimed",
+                  "overviewIgnoresLongTitlesAndNotesAndNeverPrunesOrEditsThem",
+                  "sameExactDurationFormatterUsesBilingualUnitsWithoutRounding"},
+          }
+          for suite,expected in suites.items():
+              path=Path("app/build/test-results/testDebugUnitTest/TEST-"+suite+".xml")
+              root=ET.parse(path).getroot()
+              assert root.tag=="testsuite"
+              assert all(root.get(k)==v for k,v in {"tests":str(len(expected)),"failures":"0","errors":"0","skipped":"0"}.items())
+              cases=root.findall("testcase")
+              assert len(cases)==len(expected) and {n.get("name") for n in cases}==expected
+              assert not any(n.find(x) is not None for n in cases for x in ("failure","error","skipped"))
+          print("QA_COPY_DRAFT_JVM_EXACT_22=PASS")
+          PY
+          echo 'QA_COPY_DRAFT_FORMAL=PASS'
+      - name: Run one actual fresh hosted API34 step5 diagnostic only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD --
+          apk_dir=app/build/outputs/apk/debug
+          mapfile -d '' apks < <(find "$apk_dir" -maxdepth 1 -type f -name '*.apk' -print0)
+          test "${#apks[@]}" -eq 1
+          test "${apks[0]}" = "$apk_dir/app-debug.apk"
+          root="$(mktemp -d "$RUNNER_TEMP/recipe-reader-debug-XXXXXXXX")"
+          copied=false
+          cleanup() {
+            if test "$copied" = false; then
+              rm -f -- "$root/debug.apk"
+              rmdir -- "$root" || true
+            fi
+          }
+          trap cleanup EXIT
+          cp -- "${apks[0]}" "$root/debug.apk"
+          cmp -- "${apks[0]}" "$root/debug.apk"
+          copied=true
+          bash .github/qa/recipe-reader-debug.sh "$root" .github/qa/copy-draft-debug.py
