@@ -257,4 +257,99 @@ class OriginalUpdateProcessSessionTest {
             assertTrue(h.session.isQuarantined());assertNull(h.session.acquire())
         } finally { h.scope.cancel() }
     }
+    @Test fun actualCleanDrainWitnessIsReferentialOneUseAndCallbackScoped() {
+        val h=Harness();val t=requireNotNull(h.session.acquire())
+        var delivered:OriginalUpdateProcessSession.Drained?=null
+        try {
+            val handle=requireNotNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Operation,h.scope,{},{ report->
+                delivered=report
+                assertFalse(report.worker.isPhysicallyAttached())
+                assertTrue(report.worker.belongsTo(h.session))
+                val foreign=OriginalUpdateProcessSession({}, { false })
+                assertFalse(report.worker.belongsTo(foreign))
+                assertFalse(foreign.consumeCleanDrain(report,report.worker))
+                assertFalse(h.session.consumeCleanDrain(report.copy(),report.worker))
+                assertTrue(h.session.consumeCleanDrain(report,report.worker))
+                assertFalse(h.session.consumeCleanDrain(report,report.worker))
+            }))
+            h.joined(handle);h.drainOne()
+            assertFalse(h.session.consumeCleanDrain(checkNotNull(delivered),handle.worker))
+        } finally { h.scope.cancel() }
+    }
+
+    @Test fun actualCancelledAndRetainedReportsCannotMintCleanWitnessByCopy() {
+        val h=Harness();val t=requireNotNull(h.session.acquire())
+        val entered=CountDownLatch(1)
+        try {
+            val cancelled=requireNotNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Operation,h.scope,
+                {entered.countDown();awaitCancellation()},{ report->
+                    assertEquals(OriginalUpdateProcessSession.Completion.Cancelled,report.completion)
+                    assertFalse(h.session.consumeCleanDrain(report,report.worker))
+                    assertFalse(h.session.consumeCleanDrain(report.copy(completion=OriginalUpdateProcessSession.Completion.Completed,
+                        retained=false),report.worker))
+                }))
+            assertTrue(entered.await(5,TimeUnit.SECONDS));cancelled.cancel()
+            h.joined(cancelled);h.drainOne()
+            val retained=requireNotNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Operation,h.scope,
+                {it.beforePossibleResource();it.retained()},{ report->
+                    assertTrue(report.retained)
+                    assertFalse(h.session.consumeCleanDrain(report,report.worker))
+                    assertFalse(h.session.consumeCleanDrain(report.copy(retained=false),report.worker))
+                }))
+            h.joined(retained);h.drainOne()
+            h.session.retire(t)
+            val cleanup=requireNotNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Cleanup,h.scope,
+                {it.cleared()},{ report->
+                    assertTrue(report.retired);assertFalse(report.publish);assertFalse(report.retained)
+                    assertTrue(h.session.consumeCleanDrain(report,report.worker))
+                }))
+            h.joined(cleanup);h.drainOne()
+        } finally { h.scope.cancel() }
+    }
+
+    @Test fun actualFailedCompletionHasNoCleanWitness() {
+        val h=Harness();val t=requireNotNull(h.session.acquire())
+        val failingScope=CoroutineScope(SupervisorJob()+Dispatchers.Default+
+            kotlinx.coroutines.CoroutineExceptionHandler { _,_ -> })
+        try {
+            val handle=requireNotNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Operation,failingScope,
+                {throw IllegalStateException("fixture failure")},{ report->
+                    assertEquals(OriginalUpdateProcessSession.Completion.Failed,report.completion)
+                    assertFalse(h.session.consumeCleanDrain(report,report.worker))
+                    assertFalse(h.session.consumeCleanDrain(report.copy(completion=OriginalUpdateProcessSession.Completion.Completed),
+                        report.worker))
+                }))
+            h.joined(handle);h.drainOne()
+        } finally { failingScope.cancel();h.scope.cancel() }
+    }
+
+    @Test fun lateQuarantineDuringActualCleanCallbackDeniesWitness() {
+        val h=Harness();val t=requireNotNull(h.session.acquire())
+        try {
+            val handle=requireNotNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Operation,h.scope,{},{ report->
+                assertEquals(OriginalUpdateProcessSession.Completion.Completed,report.completion)
+                h.session.quarantineUnbound()
+                assertFalse(h.session.consumeCleanDrain(report,report.worker))
+            }))
+            h.joined(handle);h.drainOne()
+            assertTrue(h.session.isQuarantined())
+        } finally { h.scope.cancel() }
+    }
+
+    @Test fun reentrantActualCompletionNeverRestoresEarlierWitness() {
+        val h=Harness();val first=requireNotNull(h.session.acquire())
+        try {
+            val one=requireNotNull(h.session.launch(first,OriginalUpdateProcessSession.Kind.Operation,h.scope,{},{ old->
+                val next=requireNotNull(h.session.acquire())
+                val two=requireNotNull(h.session.launch(next,OriginalUpdateProcessSession.Kind.Operation,h.scope,{},{ fresh->
+                    assertFalse(h.session.consumeCleanDrain(old,old.worker))
+                    assertTrue(h.session.consumeCleanDrain(fresh,fresh.worker))
+                }))
+                h.joined(two);h.drainOne()
+                assertFalse(h.session.consumeCleanDrain(old,old.worker))
+            }))
+            h.joined(one);h.session.retire(first);h.drainOne()
+        } finally { h.scope.cancel() }
+    }
+
 }

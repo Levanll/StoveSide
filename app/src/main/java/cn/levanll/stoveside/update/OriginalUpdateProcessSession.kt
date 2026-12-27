@@ -32,6 +32,7 @@ internal class OriginalUpdateProcessSession(
         val kind: Kind,
         initial: Disposition,
         private val processQuarantined: AtomicBoolean,
+        private val coordinator:OriginalUpdateProcessSession,
     ) {
         private val valid = AtomicBoolean(true)
         private val disposition = AtomicReference(initial)
@@ -40,6 +41,7 @@ internal class OriginalUpdateProcessSession(
         internal fun detachJob(job:Job) { check(attachedJob.compareAndSet(job,null)) }
         /** Cleanup may run after cancellation but only before exact physical Job completion. */
         internal fun isPhysicallyAttached(): Boolean = attachedJob.get() != null
+        internal fun belongsTo(session:OriginalUpdateProcessSession):Boolean = coordinator===session
 
         /** Used only for normal effects; cleanup must not depend on a live UI. */
         fun checkpoint() {
@@ -108,6 +110,21 @@ internal class OriginalUpdateProcessSession(
     private var holder: Holder? = null
     private val quarantined = AtomicBoolean(false)
 
+    // Only this coordinator can issue a referential actual Main delivery.
+    // Drained is a report, not authority: copies/forgeries are never accepted.
+    private var cleanDelivery:Drained?=null
+
+    /** One-use within the actual independent Main completion callback only.
+     * No later replay, copied report, failed/cancelled/retained completion,
+     * or quarantined process can release a storage/physical lease. */
+    internal fun consumeCleanDrain(report:Drained,expected:Worker):Boolean {
+        requireMain()
+        if(cleanDelivery!==report || report.worker!==expected || expected.isPhysicallyAttached() ||
+            report.completion!=Completion.Completed || report.retained || quarantined.get()) return false
+        cleanDelivery=null
+        return true
+    }
+
     /** Main only. No new root on cancellation request or uncertain physical cleanup. */
     fun acquire(): Ticket? {
         requireMain()
@@ -158,7 +175,7 @@ internal class OriginalUpdateProcessSession(
             (kind == Kind.Operation && h.retired) ||
             (kind == Kind.Cleanup && !h.retained)) return null
         val worker = Worker(ticket,kind,
-            if (h.retained) Disposition.PossibleResource else Disposition.NoEffect,quarantined)
+            if (h.retained) Disposition.PossibleResource else Disposition.NoEffect,quarantined,this)
         h.worker = worker
         var job: Job? = null
         try {
@@ -218,13 +235,18 @@ internal class OriginalUpdateProcessSession(
         val report = Drained(worker,completion,h.retained,h.retired,publish)
         // Release exact old holder before callback; callback may be reentrant.
         if (h.retired && !h.retained && !uncertain) holder = null
+        // Replace any previous delivery without making it replayable after a
+        // reentrant completion. Only the exact callback's dynamic extent owns
+        // this one-use clean witness, independent of publish/retired UI state.
+        cleanDelivery=if(completion==Completion.Completed && !h.retained && !uncertain &&
+            !worker.isPhysicallyAttached())report else null
         try { callback(report) }
         catch (t: Throwable) {
             // If publication/retired cleanup routing failed with retained exact
             // authority, leave the process conservatively held.
             if (report.retained) worker.unconfirmed()
             throw t
-        }
+        } finally { if(cleanDelivery===report)cleanDelivery=null }
     }
 }
 
