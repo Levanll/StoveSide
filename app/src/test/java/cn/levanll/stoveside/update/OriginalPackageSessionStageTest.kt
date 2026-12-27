@@ -48,6 +48,12 @@ class OriginalPackageSessionStageTest {
         var names=arrayOf("base.apk")
         var readbackBytes:ByteArray?=null
         var reuseSource=false
+        var reusePreviousReader=false
+        var previousReader:InputStream?=null
+        var afterReaderOpen:(()->Unit)?=null
+        var identityChecks=0
+        var identityFailure:Throwable?=null
+        var preparedIdentityResults=ArrayDeque<OriginalPackageSessionStage.PreparedIdentity>()
         var sourceInput:InputStream?=null
         val port=object:OriginalPackageSessionStage.Port {
             override fun create(bytes:Long):Int {
@@ -70,12 +76,19 @@ class OriginalPackageSessionStageTest {
                     override fun openReader():InputStream {
                         events.add("reader-open")
                         if (reuseSource) return checkNotNull(sourceInput)
+                        if (reusePreviousReader) return checkNotNull(previousReader)
                         return object:ByteArrayInputStream(readbackBytes ?: writer.toByteArray()) {
                             override fun close() { events.add("reader-close");readerCloses++;readerCloseFailure?.let { throw it } }
-                        }
+                        }.also { previousReader=it;afterReaderOpen?.invoke() }
                     }
                     override fun close() { events.add("session-close");sessionCloses++;sessionCloseFailure?.let { throw it } }
                 }
+            }
+            override fun preparedIdentity(id:Int):OriginalPackageSessionStage.PreparedIdentity {
+                events.add("prepared-identity");identityChecks++;assertEquals(57,id)
+                identityFailure?.let { throw it }
+                return if(preparedIdentityResults.isEmpty())OriginalPackageSessionStage.PreparedIdentity.Exact
+                    else preparedIdentityResults.removeFirst()
             }
             override fun abandon(id:Int) {
                 events.add("abandon");abandons++;assertEquals(57,id);abandonFailure?.let { throw it }
@@ -229,4 +242,137 @@ class OriginalPackageSessionStageTest {
         assertEquals(1,h.creates);assertEquals(1,h.opens)
         assertEquals(OriginalPackageSessionStage.Result.Discarded(true),h.stage.discard(ready))
     }
+    @Test fun exactPreparedFreshReadbackTwiceAndNoRetryOrSourceRewrite() {
+        val h=Harness()
+        val ready=(h.stage.prepare() as OriginalPackageSessionStage.Result.Ready).prepared
+        val forged=OriginalPackageSessionStage.Prepared(ready.sessionId,ready.bytes,ready.sha256)
+        val before=h.events.toList()
+        assertNull(h.stage.recheckPrepared(forged));assertEquals(before,h.events)
+        val first=checkNotNull(h.stage.recheckPrepared(ready))
+        assertSame(ready,first.prepared);assertEquals(1,first.ordinal)
+        val second=checkNotNull(h.stage.recheckPrepared(ready))
+        assertSame(ready,second.prepared);assertEquals(2,second.ordinal);assertNotSame(first,second)
+        val after=h.events.toList()
+        assertNull(h.stage.recheckPrepared(ready));assertEquals(after,h.events)
+        assertEquals(4,h.identityChecks)
+        assertEquals(1,h.sourceCloses);assertEquals(1,h.writerCloses);assertEquals(3,h.readerCloses)
+        assertEquals(1,h.creates);assertEquals(1,h.opens);assertEquals(0,h.abandons)
+        assertEquals(OriginalPackageSessionStage.Result.Discarded(true),h.stage.discard(ready))
+    }
+
+    @Test fun stagedDigestOrNamesChangedBlocksRetirementReadbackAndNoRetry() {
+        for(names in listOf(false,true)) {
+            val h=Harness()
+            val ready=(h.stage.prepare() as OriginalPackageSessionStage.Result.Ready).prepared
+            if(names)h.names=arrayOf("base.apk","extra.apk") else h.readbackBytes=byteArrayOf(0,2,3,4)
+            assertNull(h.stage.recheckPrepared(ready))
+            h.names=arrayOf("base.apk");h.readbackBytes=null
+            val after=h.events.toList()
+            assertNull(h.stage.recheckPrepared(ready));assertEquals(after,h.events)
+            assertEquals(1,h.sourceCloses);assertEquals(1,h.writerCloses);assertEquals(0,h.abandons)
+            assertEquals(if(names)1 else 2,h.readerCloses);assertEquals(0,h.uncertain)
+            assertEquals(OriginalPackageSessionStage.Result.Discarded(true),h.stage.discard(ready))
+        }
+    }
+
+    @Test fun freshReadbackCannotReusePreviouslyClosedSourceOrReader() {
+        for(source in listOf(false,true)) {
+            val h=Harness()
+            val ready=(h.stage.prepare() as OriginalPackageSessionStage.Result.Ready).prepared
+            if(source)h.reuseSource=true else h.reusePreviousReader=true
+            assertNull(h.stage.recheckPrepared(ready))
+            assertEquals(1,h.sourceCloses);assertEquals(1,h.readerCloses)
+            assertEquals(1,h.uncertain);assertEquals(0,h.abandons)
+            assertNull(h.stage.recheckPrepared(ready))
+            assertEquals(OriginalPackageSessionStage.Result.Discarded(false),h.stage.discard(ready))
+            assertEquals(1,h.abandons);assertEquals(1,h.sessionCloses)
+        }
+    }
+
+    @Test fun changedOrThrowingPreparedHandleNoGuessedClose() {
+        for(failure in listOf<Throwable?>(null,IOException("fixture id"),CancellationException("fixture revoke"),AssertionError("fixture fatal"))) {
+            val h=Harness()
+            val ready=(h.stage.prepare() as OriginalPackageSessionStage.Result.Ready).prepared
+            if(failure==null)h.handleId=999 else h.idFailure=failure
+            try {
+                assertNull(h.stage.recheckPrepared(ready))
+                check(failure==null || failure is IOException)
+            } catch(t:Throwable) {
+                if(failure is CancellationException || failure is AssertionError)assertSame(failure,t) else throw t
+            }
+            assertEquals(1,h.uncertain);assertEquals(1,h.readerCloses);assertEquals(0,h.sessionCloses)
+            assertEquals(OriginalPackageSessionStage.Result.Discarded(false),h.stage.discard(ready))
+            assertEquals(0,h.sessionCloses);assertEquals(1,h.abandons)
+        }
+    }
+
+    @Test fun cancellationDuringFreshReadbackClosesExactStreamNoLaterRetry() {
+        val h=Harness()
+        val ready=(h.stage.prepare() as OriginalPackageSessionStage.Result.Ready).prepared
+        h.afterReaderOpen={h.live=false}
+        try { h.stage.recheckPrepared(ready);fail("revoked fresh proof returned") }
+        catch(e:CancellationException) {assertEquals("fixture stale",e.message)}
+        assertEquals(2,h.readerCloses);assertEquals(1,h.sourceCloses);assertEquals(0,h.uncertain)
+        h.live=true;h.afterReaderOpen=null
+        val after=h.events.toList()
+        assertNull(h.stage.recheckPrepared(ready));assertEquals(after,h.events)
+        assertEquals(OriginalPackageSessionStage.Result.Discarded(true),h.stage.discard(ready))
+    }
+
+    @Test fun freshReaderCloseUncertaintyStickyAndNoAdditionalReadback() {
+        val h=Harness()
+        val ready=(h.stage.prepare() as OriginalPackageSessionStage.Result.Ready).prepared
+        h.readerCloseFailure=IOException("fixture readback close")
+        assertNull(h.stage.recheckPrepared(ready))
+        assertEquals(2,h.readerCloses);assertEquals(1,h.uncertain)
+        h.readerCloseFailure=null
+        val after=h.events.toList()
+        assertNull(h.stage.recheckPrepared(ready));assertEquals(after,h.events)
+        assertEquals(OriginalPackageSessionStage.Result.Discarded(false),h.stage.discard(ready))
+    }
+
+    @Test fun freshFullIdentityBeforeAndAfterReadbackMandatoryNoGuessedClose() {
+        for(after in listOf(false,true)) {
+            val h=Harness()
+            val ready=(h.stage.prepare() as OriginalPackageSessionStage.Result.Ready).prepared
+            if(after)h.preparedIdentityResults.add(OriginalPackageSessionStage.PreparedIdentity.Exact)
+            h.preparedIdentityResults.add(OriginalPackageSessionStage.PreparedIdentity.ChangedOrUnknown)
+            assertNull(h.stage.recheckPrepared(ready))
+            assertEquals(if(after)2 else 1,h.identityChecks)
+            assertEquals(if(after)2 else 1,h.readerCloses)
+            assertEquals(1,h.uncertain)
+            val events=h.events.toList()
+            assertNull(h.stage.recheckPrepared(ready));assertEquals(events,h.events)
+            assertEquals(OriginalPackageSessionStage.Result.Discarded(false),h.stage.discard(ready))
+            assertEquals(0,h.sessionCloses);assertEquals(1,h.abandons)
+        }
+    }
+
+    @Test fun unsupportedFullIdentityRefusesBeforeReaderNoWeakRetry() {
+        val h=Harness()
+        val ready=(h.stage.prepare() as OriginalPackageSessionStage.Result.Ready).prepared
+        h.preparedIdentityResults.add(OriginalPackageSessionStage.PreparedIdentity.Unsupported)
+        assertNull(h.stage.recheckPrepared(ready))
+        assertEquals(1,h.identityChecks);assertEquals(1,h.readerCloses);assertEquals(0,h.uncertain)
+        val after=h.events.toList()
+        assertNull(h.stage.recheckPrepared(ready));assertEquals(after,h.events)
+        assertEquals(OriginalPackageSessionStage.Result.Discarded(true),h.stage.discard(ready))
+    }
+
+    @Test fun throwingFreshIdentityRetainsKnownIdAndTerminalPriority() {
+        for(failure in listOf<Throwable>(IOException("fixture identity"),CancellationException("fixture revoke"),AssertionError("fixture fatal"))) {
+            val h=Harness()
+            val ready=(h.stage.prepare() as OriginalPackageSessionStage.Result.Ready).prepared
+            h.identityFailure=failure
+            try {
+                assertNull(h.stage.recheckPrepared(ready));check(failure is IOException)
+            } catch(t:Throwable) {
+                if(failure is CancellationException || failure is AssertionError)assertSame(failure,t) else throw t
+            }
+            assertEquals(1,h.identityChecks);assertEquals(1,h.readerCloses);assertEquals(1,h.uncertain)
+            assertEquals(OriginalPackageSessionStage.Result.Discarded(false),h.stage.discard(ready))
+            assertEquals(0,h.sessionCloses);assertEquals(1,h.abandons)
+        }
+    }
+
 }

@@ -26,10 +26,14 @@ internal class OriginalPackageSessionStage(
     private val onUnconfirmed: () -> Unit,
     private val port: Port,
 ) {
+    enum class PreparedIdentity { Exact, Unsupported, ChangedOrUnknown }
+
     interface Port {
         /** If this throws, allocation identity is unknown: no enumeration/retry. */
         fun create(bytes: Long): Int
         fun open(id: Int): Session
+        /** Fresh positive native full prepared-session identity before and after readback. */
+        fun preparedIdentity(id:Int):PreparedIdentity
         fun abandon(id: Int)
         fun absent(id: Int): Boolean
     }
@@ -43,6 +47,8 @@ internal class OriginalPackageSessionStage(
     }
 
     class Prepared internal constructor(val sessionId: Int,val bytes: Long,val sha256: String)
+    /** Fresh bounded independent readback, not a commit/install permit. */
+    class FreshReadback internal constructor(internal val prepared:Prepared,internal val ordinal:Int)
     sealed interface Result {
         class Ready(val prepared: Prepared): Result
         data class Rejected(val cleanupVerified: Boolean): Result
@@ -56,6 +62,10 @@ internal class OriginalPackageSessionStage(
     private var id: Int? = null
     private var session: Session? = null
     private var prepared: Prepared? = null
+    private var sourceIdentity:InputStream?=null
+    private val readbackIdentities=ArrayList<InputStream>(3)
+    private var recheckCount=0
+    private var recheckFailed=false
 
     private fun requireSafe(ok:Boolean) {
         if (!ok) throw IOException("Original install session refused")
@@ -82,6 +92,7 @@ internal class OriginalPackageSessionStage(
                 session = opened // retain exact handle before owner callback
                 checkpoint()
                 val input = try { source() } catch (t:Throwable) { throw markUnconfirmed(t) }
+                sourceIdentity=input
                 withClose(input) {
                     checkpoint()
                     val output = try { opened.openWriter(bytes) }
@@ -101,6 +112,7 @@ internal class OriginalPackageSessionStage(
                 // the prior source (which has already had its sole close).
                 if (readback === input) throw markUnconfirmed(IOException("Original session readback reused"))
                 withClose(readback) {
+                    readbackIdentities.add(readback)
                     checkpoint()
                     copyExact(readback,null)
                 }
@@ -111,6 +123,68 @@ internal class OriginalPackageSessionStage(
                 return Result.Ready(ready)
             } catch (t:Throwable) {
                 return reject(t,true)
+            }
+        } finally { gate.set(false) }
+    }
+
+    private fun requirePreparedIdentity(current:Prepared) {
+        val observed=try { port.preparedIdentity(current.sessionId) } catch(t:Throwable) {
+            session=null
+            throw markUnconfirmed(t)
+        }
+        when(observed) {
+            PreparedIdentity.Exact->Unit
+            PreparedIdentity.Unsupported->throw IOException("Original session full identity unsupported")
+            PreparedIdentity.ChangedOrUnknown->{
+                session=null
+                throw markUnconfirmed(IOException("Original session identity changed"))
+            }
+        }
+    }
+
+    /** Exact current prepared handle, independent closed staged-byte readback.
+     * At most two deliberate fresh checks: source retirement and future final
+     * admission. Any failed attempt blocks later fresh checks; no retry.
+     * No abandonment/commit or source-file mutation here. Caller retains
+     * exact cleanup responsibility for prepared Session. */
+    internal fun recheckPrepared(current:Prepared):FreshReadback? {
+        if(!gate.compareAndSet(false,true))return null
+        try {
+            if(prepared!==current||recheckFailed||recheckCount>=2||unknown)return null
+            recheckCount++
+            try {
+                checkpoint()
+                if(id!=current.sessionId)throw markUnconfirmed(IOException("Original session identity unavailable"))
+                val opened=session?:throw markUnconfirmed(IOException("Original session handle unavailable"))
+                val observedId=try { opened.id } catch(t:Throwable) {
+                    // Previously exact handle can no longer be independently
+                    // identified. Never guess a close of an uncertain handle.
+                    session=null
+                    throw markUnconfirmed(t)
+                }
+                if(observedId!=current.sessionId) {
+                    session=null
+                    throw markUnconfirmed(IOException("Original session handle mismatch"))
+                }
+                checkpoint()
+                requirePreparedIdentity(current)
+                checkpoint()
+                exactNames(opened)
+                val input=try { opened.openReader() } catch(t:Throwable) {throw markUnconfirmed(t)}
+                if(input===sourceIdentity || readbackIdentities.any { it===input })
+                    throw markUnconfirmed(IOException("Original session readback reused"))
+                // Retain exact fresh stream identity before checkpoint. Any
+                // later failure still owes it one actual close.
+                withClose(input) { readbackIdentities.add(input);checkpoint();copyExact(input,null) }
+                exactNames(opened)
+                checkpoint()
+                requirePreparedIdentity(current)
+                checkpoint()
+                return FreshReadback(current,recheckCount)
+            } catch(t:Throwable) {
+                recheckFailed=true
+                if(t is CancellationException || t !is Exception)throw t
+                return null
             }
         } finally { gate.set(false) }
     }
@@ -173,6 +247,7 @@ internal class OriginalPackageSessionStage(
         val opened=session
         // Detach exact refs before the only cleanup attempt.
         id=null;session=null;prepared=null
+        sourceIdentity=null;readbackIdentities.clear()
         var failure=t
         if (opened != null) {
             try { opened.close() }
@@ -324,6 +399,19 @@ internal class AndroidOriginalPackageSessionPort(context:Context): OriginalPacka
             }
             throw t
         }
+    }
+
+    override fun preparedIdentity(id:Int):OriginalPackageSessionStage.PreparedIdentity {
+        check(ownedId==id && opened && !abandoned)
+        // New source-retirement/commit prerequisites require full positive
+        // immutable SessionInfo. No weaker fallback on older APIs.
+        if(Build.VERSION.SDK_INT<34)return OriginalPackageSessionStage.PreparedIdentity.Unsupported
+        witnessFailure?.let { throw it }
+        val before=initialWitness?:return OriginalPackageSessionStage.PreparedIdentity.ChangedOrUnknown
+        val info=installer.getSessionInfo(id)?:return OriginalPackageSessionStage.PreparedIdentity.ChangedOrUnknown
+        return if(fullWitness(info,id,requireUnsealed=true)==before)
+            OriginalPackageSessionStage.PreparedIdentity.Exact
+        else OriginalPackageSessionStage.PreparedIdentity.ChangedOrUnknown
     }
 
     override fun abandon(id:Int) {

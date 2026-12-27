@@ -32,9 +32,35 @@ internal class AndroidOriginalArchiveInspector(
     private var stagedInstall: PreparedInstallSession? = null
     private var stagedTarget: OriginalPackageSessionStage? = null
     private var stagedReceipt: OriginalPackageSessionStage.Prepared? = null
+    private var stagedSource:OriginalPrivateApkStage.Receipt?=null
+    private var stagedVerified:VerifiedInputs?=null
+    private var sourceRetirementAttempted=false
+    private var retiredSource:SourceRetirement?=null
+    private var retiredStageWitness:RetiredStageWitness?=null
+    private var retiredStageAttempt=RetiredStageAttempt()
 
     /** Opaque exact OS session ownership, not an install/commit permit. */
     internal class PreparedInstallSession internal constructor()
+
+    /** Source physically retired while exact prepared Session stays owned.
+     * Verified file is a historical pre-disposal witness, NOT a live file
+     * or C1 install/commit authority. Future exact assembly must bind it. */
+    internal class SourceRetirement internal constructor(
+        internal val prepared:PreparedInstallSession,
+        internal val verified:VerifiedInputs,
+        internal val stagedReadback:OriginalPackageSessionStage.FreshReadback,
+    )
+    /** Claim before any external effect, including first installed/disposition
+     * observation. A refusal/null/throw never reopens this exact attempt. */
+    internal class RetiredStageAttempt {
+        private val attempted=AtomicBoolean(false)
+        fun <T> run(block:()->T?):T? = if(attempted.compareAndSet(false,true))block() else null
+    }
+    internal class RetiredStageWitness internal constructor(
+        internal val retirement:SourceRetirement,
+        internal val stagedReadback:OriginalPackageSessionStage.FreshReadback,
+        internal val installed:OriginalInstalledEvidence,
+    )
 
     internal data class MetadataOnly(val packageName: String, val versionName: String, val versionCode: Long)
     internal data class SignedObservation(
@@ -156,6 +182,29 @@ internal class AndroidOriginalArchiveInspector(
             return SignedObservation(metadata, OriginalSignerSet.capture(digests) ?: return null, debug(application))
         }
 
+        /** Exact stage-local disposition seam used by source retirement.
+         * Caller already bound exact prepared/source identities. A typed
+         * discard result is never physical proof; always independently read
+         * exact terminal disposition even after exception/CE/fatal. */
+        internal fun discardSourceWithPhysicalProof(
+            discard:()->OriginalPrivateApkStage.Result,
+            observe:()->OriginalPrivateApkStage.PhysicalDisposition,
+            onUnknown:()->Unit,
+        ):Boolean {
+            var failure:Throwable?=null
+            try { discard() } catch(t:Throwable) { failure=t }
+            var disposition=OriginalPrivateApkStage.PhysicalDisposition.Unavailable
+            try { disposition=observe() }
+            catch(t:Throwable) { failure=failure?.let { merge(it,t) }?:t }
+            if(disposition==OriginalPrivateApkStage.PhysicalDisposition.Unavailable ||
+                disposition==OriginalPrivateApkStage.PhysicalDisposition.NoAttempt) {
+                try { onUnknown() } catch(t:Throwable) {failure=failure?.let { merge(it,t) }?:t}
+            }
+            // Unconfirmed already signalled by C2; do not duplicate notification.
+            failure?.let { throw it }
+            return disposition==OriginalPrivateApkStage.PhysicalDisposition.Cleared
+        }
+
         private fun priority(t: Throwable) = when {
             t !is Exception -> 3
             t is CancellationException -> 2
@@ -242,6 +291,12 @@ internal class AndroidOriginalArchiveInspector(
                     val prepared = PreparedInstallSession()
                     stagedTarget = target
                     stagedReceipt = ready
+                    stagedSource=receipt
+                    stagedVerified=verified
+                    sourceRetirementAttempted=false
+                    retiredSource=null
+                    retiredStageWitness=null
+                    retiredStageAttempt=RetiredStageAttempt()
                     stagedInstall = prepared
                     keep = true
                     return@safe prepared
@@ -258,6 +313,71 @@ internal class AndroidOriginalArchiveInspector(
         }
     }
 
+    /** Exact prepared+source identity only. Generic discard and generic
+     * physicalDisposition remain blocked while any Session is retained. */
+    internal fun preparedSourceDisposition(current:PreparedInstallSession,
+        source:OriginalPrivateApkStage.Receipt):OriginalPrivateApkStage.PhysicalDisposition =
+        serialized(OriginalPrivateApkStage.PhysicalDisposition.Unavailable) {
+            if(stagedInstall!==current || stagedSource!==source)OriginalPrivateApkStage.PhysicalDisposition.Unavailable
+            else stage.physicalDisposition(source)
+        }
+
+    /**
+     * Deliberate one-shot exact source retirement BEFORE any future commit.
+     * Fresh signed archive/current installed/source proof, independent exact
+     * staged bytes readback, then exact source discard and actual physical
+     * Cleared disposition. Do not release the Session or aggregate owner.
+     * No retry, permission request, commit or installer action.
+     */
+    internal fun retireSourceForPrepared(current:PreparedInstallSession,
+        source:OriginalPrivateApkStage.Receipt):SourceRetirement? = serialized<SourceRetirement?>(null) {
+        safe {
+            if(stagedInstall!==current || stagedSource!==source || sourceRetirementAttempted)return@safe null
+            val target=stagedTarget?:return@safe null
+            val ready=stagedReceipt?:return@safe null
+            val expected=stagedVerified?:return@safe null
+            sourceRetirementAttempted=true
+            checkpoint()
+            val fresh=verifyExact(source)?:return@safe null
+            if(fresh!=expected)return@safe null
+            val proof=target.recheckPrepared(ready)?:return@safe null
+            if(proof.prepared!==ready || installed()!=fresh.installed || !this.current(source))return@safe null
+            checkpoint()
+            if(!discardSourceWithPhysicalProof({stage.discard(source)},
+                    {stage.physicalDisposition(source)},onUnconfirmedCleanup))return@safe null
+            checkpoint()
+            if(installed()!=fresh.installed)return@safe null
+            val retired=SourceRetirement(current,fresh,proof)
+            retiredSource=retired
+            retired
+        }
+    }
+
+    /** Second fresh exact staged readback and installed observation after
+     * source is physically gone. Historical file evidence is not revalidated
+     * as a live path. No permission, commit, C1 reservation or handoff. */
+    internal fun recheckRetiredSource(current:SourceRetirement):RetiredStageWitness? =
+        serialized<RetiredStageWitness?>(null) {
+            safe {
+                if(retiredSource!==current || stagedInstall!==current.prepared || retiredStageWitness!=null)return@safe null
+                retiredStageAttempt.run attempt@ {
+                    val target=stagedTarget?:return@attempt null
+                    val ready=stagedReceipt?:return@attempt null
+                    val source=stagedSource?:return@attempt null
+                    if(current.stagedReadback.prepared!==ready ||
+                        stage.physicalDisposition(source)!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return@attempt null
+                    checkpoint()
+                    val before=installed()?:return@attempt null
+                    if(before!=current.verified.installed)return@attempt null
+                    val proof=target.recheckPrepared(ready)?:return@attempt null
+                    if(proof.prepared!==ready || installed()!=before ||
+                        stage.physicalDisposition(source)!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return@attempt null
+                    checkpoint()
+                    RetiredStageWitness(current,proof,before).also { retiredStageWitness=it }
+                }
+            }
+        }
+
     /** Exact session first, then caller may explicitly discard exact APK receipt. */
     internal fun discardInstallSession(current: PreparedInstallSession): OriginalPackageSessionStage.Result =
         serialized(OriginalPackageSessionStage.Result.NotAdmitted) {
@@ -268,6 +388,8 @@ internal class AndroidOriginalArchiveInspector(
                 stagedInstall = null
                 stagedTarget = null
                 stagedReceipt = null
+                stagedSource=null;stagedVerified=null;retiredSource=null;retiredStageWitness=null
+                retiredStageAttempt=RetiredStageAttempt();sourceRetirementAttempted=false
                 if (target == null || receipt == null) {
                     onUnconfirmedCleanup()
                     OriginalPackageSessionStage.Result.Discarded(false)
