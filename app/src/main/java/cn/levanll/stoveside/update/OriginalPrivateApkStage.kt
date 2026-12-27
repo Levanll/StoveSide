@@ -74,6 +74,8 @@ internal class OriginalPrivateApkStage(
     )
 
     enum class Failure { InvalidSelection, Ownership, ByteMismatch, ReadContract, Deadline, Effect }
+    /** Local exact stage ownership witness, not proof of global file absence. */
+    enum class PhysicalDisposition { NoAttempt, Retained, Cleared, Unconfirmed, Unavailable }
     sealed interface Result {
         class Ready(val receipt: Receipt) : Result
         data class Rejected(val reason: Failure, val cleanupVerified: Boolean) : Result
@@ -87,6 +89,8 @@ internal class OriginalPrivateApkStage(
     private var attempted = false
     private var lease: Lease? = null
     private var receipt: Receipt? = null
+    private var terminalReceipt: Receipt? = null
+    private var terminalCleanup: Boolean? = null
     private var identityUncertain = false
     // Bounded reference identities prevent reusing any already closed input for readback.
     private val seenInputs = Collections.newSetFromMap(IdentityHashMap<InputStream,Boolean>())
@@ -171,7 +175,12 @@ internal class OriginalPrivateApkStage(
         try {
             if (attempted) return Result.NotAdmitted
             attempted = true
-            if (!token.claimStage()) return Result.NotAdmitted
+            if (!token.claimStage()) {
+                // This exact instance acquired nothing; never claims another
+                // instance's object was cleared.
+                terminalCleanup = true
+                return Result.NotAdmitted
+            }
             var createAttempted = false
             try {
                 val budget = Budget()
@@ -244,6 +253,24 @@ internal class OriginalPrivateApkStage(
         }
     }
 
+    /** Exact known receipt, or this sole attempt before it minted any receipt.
+     * No token getter/effect and no cleanup retry; remains available after
+     * terminal CE/fatal or a failed recheck consumed the minted receipt. */
+    fun physicalDisposition(current: Receipt?): PhysicalDisposition {
+        if (!gate.compareAndSet(false,true)) return PhysicalDisposition.Unavailable
+        try {
+            if (current != null && receipt === current && lease != null)
+                return if (identityUncertain) PhysicalDisposition.Unconfirmed else PhysicalDisposition.Retained
+            if (current != null && terminalReceipt !== current) return PhysicalDisposition.Unavailable
+            if (current == null && (receipt != null || terminalReceipt != null)) return PhysicalDisposition.Unavailable
+            return when (terminalCleanup) {
+                true -> PhysicalDisposition.Cleared
+                false -> PhysicalDisposition.Unconfirmed
+                null -> if (!attempted) PhysicalDisposition.NoAttempt else PhysicalDisposition.Unavailable
+            }
+        } finally { gate.set(false) }
+    }
+
     private fun streamAndVerify(input: InputStream, output: OutputStream?, owned: Lease, budget: Budget) {
         val expected = descriptor.apk
         val digest = MessageDigest.getInstance("SHA-256")
@@ -312,8 +339,10 @@ internal class OriginalPrivateApkStage(
 
     private fun rejectAndDiscard(failure: Throwable,noKnownObject: Boolean,recheckCurrent: Boolean): Result.Rejected {
         val old = lease
+        val oldReceipt = receipt
         lease = null
         receipt = null
+        terminalReceipt = oldReceipt
         seenInputs.clear()
         var primary = failure
         var cleaned = noKnownObject
@@ -350,6 +379,9 @@ internal class OriginalPrivateApkStage(
             }
         }
         notifyUnconfirmed()
+        // Actual terminal physical evidence recorded BEFORE a terminal throw.
+        // Never rewrite unknown into clean due a later caller or repeated discard.
+        terminalCleanup = cleaned
         if (primary is CancellationException || primary !is Exception) throw primary
         return Result.Rejected((primary as? Refusal)?.reason ?: Failure.Effect,cleaned)
     }

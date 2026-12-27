@@ -546,4 +546,33 @@ class OriginalPrivateApkStageTest {
         try {terminal.stage.stage();fail("fatal notification swallowed") } catch(e:AssertionError){assertSame(fatal,e)}
         assertEquals(1,terminal.uncertain);assertEquals(1,terminal.lease.discardCalls)
     }
+    @Test fun exactPhysicalDispositionSurvivesConsumedReceiptAndTerminalCancellation() {
+        val h=Harness()
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.NoAttempt,h.stage.physicalDisposition(null))
+        val r=ready(h.stage.stage())
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Retained,h.stage.physicalDisposition(r))
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Unavailable,h.stage.physicalDisposition(null))
+        val forged=OriginalPrivateApkStage.Receipt(r.download,r.file)
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Unavailable,h.stage.physicalDisposition(forged))
+        h.lease.readbackFactory={FakeInput(bytes,beforeRead={h.current=false})}
+        try {h.stage.recheck(r);fail("expected cancellation")}catch(_:CancellationException){}
+        assertSame(OriginalPrivateApkStage.Result.NotAdmitted,h.stage.discard(r))
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Cleared,h.stage.physicalDisposition(r))
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Unavailable,h.stage.physicalDisposition(forged))
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Unavailable,h.stage.physicalDisposition(null))
+        assertEquals(1,h.lease.discardCalls)
+    }
+
+    @Test fun attemptPhysicalDispositionNeverCoercesUnconfirmedIntoClean() {
+        val h=Harness();h.lease.discardOk=false
+        h.input=FakeInput(bytes,beforeRead={h.current=false;throw CancellationException("stale")})
+        try {h.stage.stage();fail("expected cancellation")}catch(_:CancellationException){}
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Unconfirmed,h.stage.physicalDisposition(null))
+        assertSame(OriginalPrivateApkStage.Result.NotAdmitted,h.stage.stage())
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Unconfirmed,h.stage.physicalDisposition(null))
+        assertEquals(1,h.uncertain)
+        val good=Harness();good.input=FakeInput(byteArrayOf(1))
+        reject(good.stage.stage(),OriginalPrivateApkStage.Failure.ByteMismatch,true)
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Cleared,good.stage.physicalDisposition(null))
+    }
 }

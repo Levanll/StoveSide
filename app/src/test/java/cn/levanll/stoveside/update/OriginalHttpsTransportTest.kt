@@ -160,6 +160,7 @@ class OriginalHttpsTransportTest {
         assertEquals(1,conn.inputCloses)
         assertEquals(1,conn.disconnects)
         assertEquals(0,h.uncertain)
+        assertTrue(h.adapter.physicallyIdle())
     }
 
     @Test fun actualAdapterDrivesB2MetadataChecksumAndSingleRedirect() {
@@ -282,6 +283,7 @@ class OriginalHttpsTransportTest {
         catch (e: AssertionError) { assertEquals("synthetic fatal disconnect",e.message) }
         r.close()
         assertEquals(1,f.inputCloses);assertEquals(1,f.disconnects);assertEquals(1,h.uncertain)
+        assertFalse(h.adapter.physicallyIdle())
         val next=h.response("$api/latest")
         refuses { h.adapter.open(OriginalUpdateCheckProtocol.Request.Latest("1.0.7"),1000) }
         assertEquals(0,next.statusReads);assertEquals(1,h.urls.size)
@@ -310,6 +312,7 @@ class OriginalHttpsTransportTest {
         // Exact atomic state must be Quarantined, never Idle after failing close.
         refuses { h.adapter.open(OriginalUpdateCheckProtocol.Request.Latest("1.0.7"),1000) }
         assertEquals(1,h.urls.size);assertEquals(1,f.disconnects)
+        assertFalse(h.adapter.physicallyIdle())
     }
 
     @Test fun duplicateCloseCannotDisconnectTwiceOrReleaseLaterExactLease() {

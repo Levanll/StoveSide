@@ -50,6 +50,14 @@ internal class AndroidOriginalArchiveInspector(
 
     internal fun download(): OriginalPrivateApkStage.Result =
         serialized(OriginalPrivateApkStage.Result.NotAdmitted) { stage.stage() }
+
+    /** Exact stage-local physical disposition, not signature/resource-wide proof. */
+    internal fun physicalDisposition(receipt: OriginalPrivateApkStage.Receipt?):
+        OriginalPrivateApkStage.PhysicalDisposition =
+        serialized(OriginalPrivateApkStage.PhysicalDisposition.Unavailable) {
+            if (stagedInstall != null) OriginalPrivateApkStage.PhysicalDisposition.Unavailable
+            else stage.physicalDisposition(receipt)
+        }
     internal fun discard(receipt: OriginalPrivateApkStage.Receipt): OriginalPrivateApkStage.Result =
         serialized(OriginalPrivateApkStage.Result.NotAdmitted) {
             if (stagedInstall != null) OriginalPrivateApkStage.Result.NotAdmitted
@@ -92,6 +100,74 @@ internal class AndroidOriginalArchiveInspector(
                 }
             }
         }
+        internal fun installedOriginal(context: Context, checkpoint: () -> Unit): OriginalInstalledEvidence? {
+            val app = context.applicationContext
+            if (app.packageName != PACKAGE || !knownOwnPackage(app) ||
+                app.applicationInfo.uid != Process.myUid()) return null
+            checkpoint()
+            var info: PackageInfo? = null
+            var failure: Throwable? = null
+            try {
+                @Suppress("DEPRECATION")
+                info = app.packageManager.getPackageInfo(PACKAGE, signingFlags())
+            } catch (t: Throwable) { failure = t }
+            try { checkpoint() } catch (t: Throwable) { failure = failure?.let { merge(it,t) } ?: t }
+            failure?.let { throw it }
+            val packageInfo = info ?: return null
+            val observed = signed(packageInfo) ?: return null
+            if (observed.metadata.packageName != PACKAGE || observed.debuggable ||
+                packageInfo.applicationInfo?.uid != Process.myUid() ||
+                observed.currentSigners != trustedOriginalPin().fullCurrent) return null
+            return OriginalInstalledEvidence(observed.metadata.packageName,
+                observed.metadata.versionName, observed.metadata.versionCode, observed.currentSigners)
+        }
+
+        @Suppress("DEPRECATION")
+        private fun metadata(info: PackageInfo): MetadataOnly? {
+            val application = info.applicationInfo ?: return null
+            if (!info.splitNames.isNullOrEmpty() || !application.splitSourceDirs.isNullOrEmpty() ||
+                application.packageName != info.packageName) return null
+            val name = info.versionName ?: return null
+            val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+            if (parseCanonicalUpdateVersion("v$name") != name || code <= 0L ||
+                info.packageName !in setOf(PACKAGE, DEBUG_PACKAGE)) return null
+            return MetadataOnly(info.packageName, name, code)
+        }
+
+        @Suppress("DEPRECATION")
+        private fun signed(info: PackageInfo): SignedObservation? {
+            val metadata = metadata(info) ?: return null
+            val application = info.applicationInfo ?: return null
+            val signers = if (Build.VERSION.SDK_INT >= 28) {
+                val signing = info.signingInfo ?: return null
+                val current = signing.apkContentsSigners ?: return null
+                // Require consistency of the public multiple-signers witness and the
+                // complete current signer array. Never fall back to rotation history.
+                if (current.size !in 1..8 || signing.hasMultipleSigners() != (current.size > 1)) return null
+                current
+            } else info.signatures
+            if (signers == null || signers.size !in 1..8) return null
+            val digests = ArrayList<String>(signers.size)
+            for (signer in signers) {
+                val certificate = signer?.toByteArray() ?: return null
+                if (certificate.size !in 1..32768) return null
+                digests.add(hash(certificate))
+            }
+            return SignedObservation(metadata, OriginalSignerSet.capture(digests) ?: return null, debug(application))
+        }
+
+        private fun priority(t: Throwable) = when {
+            t !is Exception -> 3
+            t is CancellationException -> 2
+            else -> 1
+        }
+        private fun merge(first: Throwable, later: Throwable): Throwable {
+            if (first === later) return first
+            return if (priority(later) > priority(first)) {
+                later.addSuppressed(first); later
+            } else { first.addSuppressed(later); first }
+        }
+
     }
 
     /** Public platform verification of same closed hashed bytes; diagnostic only.
@@ -232,60 +308,7 @@ internal class AndroidOriginalArchiveInspector(
     private fun signedArchive(receipt: OriginalPrivateApkStage.Receipt): SignedObservation? =
         exactArchive(receipt, signingFlags())?.let { signed(it) }
 
-    private fun installed(): OriginalInstalledEvidence? {
-        if (app.packageName != PACKAGE || !knownOwnPackage(app) ||
-            app.applicationInfo.uid != Process.myUid()) return null
-        checkpoint()
-        var info: PackageInfo? = null
-        var failure: Throwable? = null
-        try {
-            @Suppress("DEPRECATION")
-            info = app.packageManager.getPackageInfo(PACKAGE, signingFlags())
-        } catch (t: Throwable) { failure = t }
-        try { checkpoint() } catch (t: Throwable) { failure = failure?.let { merge(it,t) } ?: t }
-        failure?.let { throw it }
-        val packageInfo = info ?: return null
-        val observed = signed(packageInfo) ?: return null
-        if (observed.metadata.packageName != PACKAGE || observed.debuggable ||
-            packageInfo.applicationInfo?.uid != Process.myUid() ||
-            observed.currentSigners != trustedOriginalPin().fullCurrent) return null
-        return OriginalInstalledEvidence(observed.metadata.packageName,
-            observed.metadata.versionName, observed.metadata.versionCode, observed.currentSigners)
-    }
-
-    @Suppress("DEPRECATION")
-    private fun metadata(info: PackageInfo): MetadataOnly? {
-        val application = info.applicationInfo ?: return null
-        if (!info.splitNames.isNullOrEmpty() || !application.splitSourceDirs.isNullOrEmpty() ||
-            application.packageName != info.packageName) return null
-        val name = info.versionName ?: return null
-        val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
-        if (parseCanonicalUpdateVersion("v$name") != name || code <= 0L ||
-            info.packageName !in setOf(PACKAGE, DEBUG_PACKAGE)) return null
-        return MetadataOnly(info.packageName, name, code)
-    }
-
-    @Suppress("DEPRECATION")
-    private fun signed(info: PackageInfo): SignedObservation? {
-        val metadata = metadata(info) ?: return null
-        val application = info.applicationInfo ?: return null
-        val signers = if (Build.VERSION.SDK_INT >= 28) {
-            val signing = info.signingInfo ?: return null
-            val current = signing.apkContentsSigners ?: return null
-            // Require consistency of the public multiple-signers witness and the
-            // complete current signer array. Never fall back to rotation history.
-            if (current.size !in 1..8 || signing.hasMultipleSigners() != (current.size > 1)) return null
-            current
-        } else info.signatures
-        if (signers == null || signers.size !in 1..8) return null
-        val digests = ArrayList<String>(signers.size)
-        for (signer in signers) {
-            val certificate = signer?.toByteArray() ?: return null
-            if (certificate.size !in 1..32768) return null
-            digests.add(hash(certificate))
-        }
-        return SignedObservation(metadata, OriginalSignerSet.capture(digests) ?: return null, debug(application))
-    }
+    private fun installed(): OriginalInstalledEvidence? = installedOriginal(app,checkpoint)
 
     private fun <T> serialized(denied: T, block: () -> T): T {
         if (!gate.compareAndSet(false,true)) return denied
@@ -295,15 +318,4 @@ internal class AndroidOriginalArchiveInspector(
     private inline fun <T> safe(block: () -> T?): T? =
         try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
 
-    private fun priority(t: Throwable) = when {
-        t !is Exception -> 3
-        t is CancellationException -> 2
-        else -> 1
-    }
-    private fun merge(first: Throwable, later: Throwable): Throwable {
-        if (first === later) return first
-        return if (priority(later) > priority(first)) {
-            later.addSuppressed(first); later
-        } else { first.addSuppressed(later); first }
-    }
 }

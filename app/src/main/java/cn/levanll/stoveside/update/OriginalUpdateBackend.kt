@@ -1,0 +1,220 @@
+package cn.levanll.stoveside.update
+
+import android.content.Context
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Exact synchronous binding of an inspector's retained physical file to the
+ * actual currently attached process worker. Never a mutable unchecked "latest
+ * worker" callback: each native/transport call runs inside one slot on one
+ * thread, and detaches it before any suspension or worker completion.
+ */
+internal class OriginalUpdateWorkerBinding(private val unboundQuarantine: () -> Unit) {
+    private class Slot(val worker:OriginalUpdateProcessSession.Worker,val thread:Thread)
+    private val active=AtomicReference<Slot?>(null)
+
+    fun <T> normal(worker:OriginalUpdateProcessSession.Worker,block:()->T):T =
+        bind(worker,false,block)
+
+    /** Only caller's exact retained resource cleanup; no new acquisitions. */
+    fun <T> cleanup(worker:OriginalUpdateProcessSession.Worker,block:()->T):T =
+        bind(worker,true,block)
+
+    private fun <T> bind(worker:OriginalUpdateProcessSession.Worker,cleanup:Boolean,block:()->T):T {
+        if (cleanup) {
+            if (!worker.isPhysicallyAttached()) {
+                worker.unconfirmed()
+                throw CancellationException("Original update cleanup worker unavailable")
+            }
+        } else worker.checkpoint()
+        val slot=Slot(worker,Thread.currentThread())
+        if (!active.compareAndSet(null,slot)) {
+            worker.unconfirmed()
+            throw IllegalStateException("Original update binding already active")
+        }
+        try {
+            if (!cleanup) worker.checkpoint()
+            // The exact returned object belongs to caller before its next
+            // checkpoint. Do not throw after returning an acquired resource.
+            return block()
+        } finally {
+            if (!active.compareAndSet(slot,null)) {
+                worker.unconfirmed()
+                throw IllegalStateException("Original update binding identity changed")
+            }
+        }
+    }
+
+    fun checkpoint() {
+        val slot=active.get()
+        if(slot==null || slot.thread!==Thread.currentThread())
+            throw CancellationException("Original update worker binding unavailable")
+        slot.worker.checkpoint()
+    }
+
+    fun unconfirmed() {
+        val slot=active.get()
+        if(slot==null) {
+            unboundQuarantine()
+            throw IllegalStateException("Original update cleanup unbound")
+        }
+        // Even a wrong-thread notification must preserve sticky physical
+        // uncertainty; do not authorize a normal effect from that thread.
+        slot.worker.unconfirmed()
+        if(slot.thread!==Thread.currentThread())
+            throw IllegalStateException("Original update cleanup thread changed")
+    }
+}
+
+/** Small concrete effects boundary for real assembly and deterministic fake tests.
+ * No UI or commit, no automatically enabled caller. */
+internal interface OriginalUpdateBackend {
+    fun pin(): OriginalSignerPin
+    fun installed(worker:OriginalUpdateProcessSession.Worker): OriginalInstalledEvidence?
+    fun check(worker:OriginalUpdateProcessSession.Worker,version:String): OriginalUpdateCheckProtocol.Result
+    fun download(worker:OriginalUpdateProcessSession.Worker,ticket:OriginalArchiveEligibilityOwner.Download): Owned?
+
+    interface Owned {
+        val ticket:OriginalArchiveEligibilityOwner.Download
+        val verified:AndroidOriginalArchiveInspector.VerifiedInputs
+        /** Exact physical cleanup (including a consumed C2 receipt witness).
+         * Must mark worker Cleared only when actually verified. */
+        fun dispose(worker:OriginalUpdateProcessSession.Worker)
+    }
+}
+
+/** Real Android backend; not yet reachable from Settings or any lifecycle hook. */
+internal class AndroidOriginalUpdateBackend(
+    context:Context,
+    private val process:OriginalUpdateProcessSession,
+) : OriginalUpdateBackend {
+    private val app=context.applicationContext
+    override fun pin():OriginalSignerPin=AndroidOriginalArchiveInspector.trustedOriginalPin()
+
+    override fun installed(worker:OriginalUpdateProcessSession.Worker):OriginalInstalledEvidence? {
+        worker.checkpoint()
+        return AndroidOriginalArchiveInspector.installedOriginal(app,worker::checkpoint)
+    }
+
+    override fun check(worker:OriginalUpdateProcessSession.Worker,version:String):OriginalUpdateCheckProtocol.Result {
+        // Check protocol owns/cleans exact acquired connections; sticky callback
+        // is the physical uncertainty branch, including terminal CE/fatal.
+        worker.beforePossibleResource()
+        var transport: OriginalHttpsTransport? = null
+        try {
+            val actual=OriginalHttpsTransport(worker::checkpoint,onUnconfirmedClose=worker::unconfirmed)
+            transport=actual
+            return OriginalUpdateCheckProtocol.check(version,actual,System::nanoTime,worker::checkpoint)
+        } finally {
+            // Exact local connection admission witness in addition to callback;
+            // no clean claim if a terminal exception left an active response.
+            if(transport==null || transport.physicallyIdle()) worker.cleared()
+            else worker.unconfirmed()
+        }
+    }
+
+    override fun download(worker:OriginalUpdateProcessSession.Worker,
+        ticket:OriginalArchiveEligibilityOwner.Download):OriginalUpdateBackend.Owned? {
+        worker.beforePossibleResource()
+        val binding=OriginalUpdateWorkerBinding(process::quarantineUnbound)
+        var transport:OriginalHttpsTransport?=null
+        var inspector:AndroidOriginalArchiveInspector?=null
+        var receipt:OriginalPrivateApkStage.Receipt?=null
+        var retained=false
+        var primary:Throwable?=null
+        try {
+            worker.checkpoint()
+            val actualTransport=OriginalHttpsTransport(binding::checkpoint,onUnconfirmedClose=binding::unconfirmed)
+            transport=actualTransport
+            val native=AndroidOriginalArchiveInspector(app,ticket,binding::checkpoint,System::nanoTime,
+                actualTransport.artifactSource(ticket),binding::unconfirmed)
+            inspector=native
+            val result=binding.normal(worker) { native.download() }
+            val local=(result as? OriginalPrivateApkStage.Result.Ready)?.receipt ?: return null
+            receipt=local // retain exact acquired receipt before checkpoint
+            worker.checkpoint()
+            val verified=binding.normal(worker) { native.verify(local) } ?: return null
+            worker.checkpoint()
+            if(!actualTransport.physicallyIdle()) {
+                worker.unconfirmed()
+                return null
+            }
+            val owned=NativeOwned(ticket,verified,binding,native,local)
+            worker.retained()
+            retained=true
+            return owned
+        } catch(t:Throwable) { primary=t;throw t }
+        finally {
+            if(!retained) {
+                try {
+                    if(transport?.physicallyIdle()==false) worker.unconfirmed()
+                    val native=inspector
+                    if(native==null) worker.cleared() // no native stage ever constructed/acquired
+                    else cleanExact(worker,binding,native,receipt)
+                } catch(cleanup:Throwable) { throw primary?.let { merge(it,cleanup) } ?: cleanup }
+            }
+        }
+    }
+
+    private class NativeOwned(
+        override val ticket:OriginalArchiveEligibilityOwner.Download,
+        override val verified:AndroidOriginalArchiveInspector.VerifiedInputs,
+        private val binding:OriginalUpdateWorkerBinding,
+        private val inspector:AndroidOriginalArchiveInspector,
+        private val receipt:OriginalPrivateApkStage.Receipt,
+    ) : OriginalUpdateBackend.Owned {
+        override fun dispose(worker:OriginalUpdateProcessSession.Worker) =
+            cleanExact(worker,binding,inspector,receipt)
+    }
+
+    private companion object {
+        private fun cleanExact(worker:OriginalUpdateProcessSession.Worker,
+            binding:OriginalUpdateWorkerBinding,inspector:AndroidOriginalArchiveInspector,
+            receipt:OriginalPrivateApkStage.Receipt?) {
+            try {
+                binding.cleanup(worker) {
+                    var primary:Throwable?=null
+                    try {
+                        if(receipt!=null && inspector.physicalDisposition(receipt)==OriginalPrivateApkStage.PhysicalDisposition.Retained)
+                            inspector.discard(receipt)
+                    } catch(t:Throwable) { primary=t }
+                    // Read the exact stage witness even if discard/recheck threw.
+                    // NotAdmitted by itself never supplies cleanup evidence.
+                    try {
+                        val physical=inspector.physicalDisposition(receipt)
+                        if (physical==OriginalPrivateApkStage.PhysicalDisposition.Cleared ||
+                            receipt==null && physical==OriginalPrivateApkStage.PhysicalDisposition.NoAttempt)
+                            worker.cleared()
+                        else worker.unconfirmed()
+                    } catch(t:Throwable) {
+                        worker.unconfirmed()
+                        primary=primary?.let { merge(it,t) } ?: t
+                    }
+                    primary?.let { throw it }
+                }
+            } catch(t:Throwable) {
+                // If binding or cleanup proof itself failed, no false release.
+                // A terminal throw after a verified clean disposition does not
+                // need quarantine merely because caller was cancelled.
+                if (t !is CancellationException) {
+                    // cleanup's own typed witness may already have been clean,
+                    // but an unexpected ordinary/fatal routing failure is held.
+                    worker.unconfirmed()
+                }
+                throw t
+            }
+        }
+
+        private fun priority(t:Throwable)=when {
+            t !is Exception -> 3
+            t is CancellationException -> 2
+            else -> 1
+        }
+        private fun merge(first:Throwable,later:Throwable):Throwable {
+            if(first===later)return first
+            return if(priority(later)>priority(first)) { later.addSuppressed(first);later }
+            else { first.addSuppressed(later);first }
+        }
+    }
+}

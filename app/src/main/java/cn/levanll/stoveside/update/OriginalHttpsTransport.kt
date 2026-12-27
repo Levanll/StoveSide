@@ -69,6 +69,10 @@ internal class OriginalHttpsTransport(
     private fun assetUrl(url: String): Boolean =
         API_ASSET.matchEntire(url)?.groupValues?.get(1)?.toLongOrNull()?.let { it > 0L } == true
 
+    /** Exact adapter-local admission disposition after the structured effect.
+     * Idle means no owned response remains, not a proof about native sockets. */
+    internal fun physicallyIdle(): Boolean = admission.get() === Admission.Idle
+
     /** No additional request purpose beyond the sealed B2 request family. */
     override fun open(request: OriginalUpdateCheckProtocol.Request, timeoutMillis: Int):
         OriginalUpdateCheckProtocol.Response {

@@ -38,6 +38,8 @@ internal class OriginalUpdateProcessSession(
         private val attachedJob = AtomicReference<Job?>(null)
         internal fun attachJob(job:Job) { check(attachedJob.compareAndSet(null,job)) }
         internal fun detachJob(job:Job) { check(attachedJob.compareAndSet(job,null)) }
+        /** Cleanup may run after cancellation but only before exact physical Job completion. */
+        internal fun isPhysicallyAttached(): Boolean = attachedJob.get() != null
 
         /** Used only for normal effects; cleanup must not depend on a live UI. */
         fun checkpoint() {
@@ -120,6 +122,9 @@ internal class OriginalUpdateProcessSession(
     }
 
     fun isQuarantined(): Boolean = quarantined.get()
+
+    /** Impossible/unbound physical uncertainty must still block this process. */
+    internal fun quarantineUnbound() { quarantined.set(true) }
 
     /** Invalidate before caller cancels exact handle. Does not fake completion. */
     fun retire(ticket: Ticket): Worker? {
