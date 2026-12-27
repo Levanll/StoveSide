@@ -193,29 +193,33 @@ internal object OriginalUpdateCheckProtocol {
             }
         }
         val raw = location ?: throw Refusal(Failure.UnsupportedRedirect)
-        if (raw.length !in 1..8192 || raw.any { it.code !in 0x21..0x7e || it == '\\' }) {
-            throw Refusal(Failure.UnsupportedRedirect)
-        }
-        val uri = try { URI(raw) } catch (_: URISyntaxException) { throw Refusal(Failure.UnsupportedRedirect) }
+        val exact = validatedAssetRedirect(raw) ?: throw Refusal(Failure.UnsupportedRedirect)
+        budget.check()
+        return exact
+    }
+
+    /** Shared exact CDN grammar for the one allowed current asset redirect.
+     * Caller still owns request purpose, exact asset selection, hop count and deadline.
+     * No normalization or rewriting of the signed opaque query. */
+    internal fun validatedAssetRedirect(raw: String): String? {
+        if (raw.length !in 1..8192 || raw.any { it.code !in 0x21..0x7e || it == '\\' }) return null
+        val uri = try { URI(raw) } catch (_: URISyntaxException) { return null }
         if (!uri.isAbsolute || uri.isOpaque || uri.scheme != "https" ||
             uri.rawAuthority != CHECKSUM_CDN || uri.host != CHECKSUM_CDN ||
             uri.port != -1 || uri.rawUserInfo != null || uri.rawFragment != null ||
             !checksumCdnPath.matches(uri.rawPath ?: "")
-        ) throw Refusal(Failure.UnsupportedRedirect)
-        val query = uri.rawQuery?.takeIf { it.isNotEmpty() } ?: throw Refusal(Failure.UnsupportedRedirect)
-        // URI validates escape syntax. Reject encoded control bytes and backslash without decoding
-        // or rewriting query. Signed query remains opaque; it is not treated as metadata authority.
+        ) return null
+        val query = uri.rawQuery?.takeIf { it.isNotEmpty() } ?: return null
         var at = 0
         while (at < query.length) {
             if (query[at] == '%') {
                 val byte = query.substring(at + 1, at + 3).toInt(16)
-                if (byte < 0x20 || byte == 0x7f || byte == 0x5c) throw Refusal(Failure.UnsupportedRedirect)
+                if (byte < 0x20 || byte == 0x7f || byte == 0x5c) return null
                 at += 3
             } else {
                 at++
             }
         }
-        budget.check()
         return raw
     }
 
