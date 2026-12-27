@@ -1,6 +1,8 @@
 package cn.levanll.stoveside.backup
 
 import java.security.MessageDigest
+import java.util.concurrent.CancellationException
+import cn.levanll.stoveside.backup.BackupStateWitness.Result.Ready
 
 /**
  * Pure Stage B import protocol. The caller owns bounded document IO, coherent
@@ -52,6 +54,13 @@ internal class BackupImportAdmission {
     class ArchiveAttempt internal constructor()
     class RoomAttempt internal constructor()
 
+    /** Exact operation-minted terminal receipt, not a caller-provided digest. */
+    class TrustedRoomReceipt internal constructor(
+        val observation: TransactionObservation,
+        val terminal: Ready,
+        val requestedLang: String,
+    )
+
     /**
      * Values are assertions from a future independently verified archive
      * adapter: not permissions to write or delete files on their own.
@@ -84,7 +93,7 @@ internal class BackupImportAdmission {
     )
 
     private enum class Phase { READING, DECODING, REVIEW, CONFIRMED, SNAPSHOT, PREPARED, COMMIT, COMMIT_HOLD, DRAIN_READ, DRAIN_DECODE, DRAIN_SNAPSHOT }
-    private class Operation(val owner: Owner) {
+    private class Operation(val owner: Owner, val trusted: Boolean) {
         var phase = Phase.READING
         var replacement: Replacement? = null
         var sourceSha256: String? = null
@@ -100,13 +109,24 @@ internal class BackupImportAdmission {
         var roomAttempt: RoomAttempt? = null
         var roomObservation: TransactionObservation? = null
         var roomDigest: String? = null
+        var trustedPrior: Ready? = null
+        var trustedFresh: Ready? = null
+        var trustedTerminalAttempted = false
+        var mintedTrustedRoom: TrustedRoomReceipt? = null
+        var acceptedTrustedTarget: TrustedRoomReceipt? = null
     }
     private var current: Operation? = null
 
-    @Synchronized fun beginSelection(): Owner? {
+    /** Existing synthetic protocol lane, never a production transaction owner. */
+    @Synchronized fun beginSelection(): Owner? = begin(false)
+
+    /** Inactive exact trusted lane for a future app-owned physical coordinator. */
+    @Synchronized internal fun beginTrustedSelection(): Owner? = begin(true)
+
+    private fun begin(trusted: Boolean): Owner? {
         if (current != null) return null
         val owner = Owner()
-        current = Operation(owner)
+        current = Operation(owner,trusted)
         return owner
     }
 
@@ -190,6 +210,21 @@ internal class BackupImportAdmission {
      */
     @Synchronized fun reserveSnapshot(owner: Owner, baseline: Baseline): SnapshotPermit? {
         val op = owned(owner, Phase.CONFIRMED) ?: return null
+        if (op.trusted) return null
+        return reserveSnapshotFor(op,baseline)
+    }
+
+    /** Trusted initial witness must be complete, not only a typed hash. */
+    @Synchronized internal fun reserveTrustedSnapshot(owner: Owner, prior: Ready): SnapshotPermit? {
+        val op=owned(owner,Phase.CONFIRMED) ?: return null
+        if (!op.trusted) return null
+        if (!trustedReady(prior)) { current=null; return null }
+        val permit=reserveSnapshotFor(op,prior.baseline) ?: return null
+        op.trustedPrior=prior
+        return permit
+    }
+
+    private fun reserveSnapshotFor(op: Operation,baseline: Baseline): SnapshotPermit? {
         val replacement = op.replacement
         if (replacement == null || !validBaseline(baseline, replacement)) {
             current = null
@@ -274,6 +309,26 @@ internal class BackupImportAdmission {
     /** Fresh complete baseline must match; this admission is still not the actual transaction. */
     @Synchronized fun reserveCommit(owner: Owner, permit: SnapshotPermit, fresh: Baseline): CommitPermit? {
         val op = owned(owner, Phase.PREPARED) ?: return null
+        if (op.trusted) return null
+        return reserveCommitFor(op,permit,fresh)
+    }
+
+    /** Trusted fresh read is independently captured and matches full prior. */
+    @Synchronized internal fun reserveTrustedCommit(owner: Owner,permit: SnapshotPermit,
+                                                    fresh: Ready): CommitPermit? {
+        val op=owned(owner,Phase.PREPARED) ?: return null
+        if (!op.trusted || op.snapshot !== permit) return null
+        val prior=op.trustedPrior
+        if (prior == null || fresh === prior || !trustedReady(fresh) || !sameTyped(prior,fresh)) {
+            current=null
+            return null
+        }
+        val commit=reserveCommitFor(op,permit,fresh.baseline) ?: return null
+        op.trustedFresh=fresh
+        return commit
+    }
+
+    private fun reserveCommitFor(op: Operation,permit: SnapshotPermit,fresh: Baseline): CommitPermit? {
         if (op.snapshot !== permit) return null
         val replacement = op.replacement
         val source = op.sourceSha256
@@ -300,20 +355,157 @@ internal class BackupImportAdmission {
     @Synchronized internal fun roomAttemptStillOwned(owner: Owner, permit: CommitPermit,
                                                     attempt: RoomAttempt): Boolean {
         val op = owned(owner, Phase.COMMIT) ?: return false
-        return op.commit === permit && op.roomAttempt === attempt && op.roomObservation == null
+        return op.commit === permit && op.roomAttempt === attempt && op.roomObservation == null &&
+            (!op.trusted || !op.trustedTerminalAttempted)
     }
 
     /** Only the exact drained worker registers a verified terminal observation. */
     @Synchronized internal fun finishRoomAttempt(owner: Owner, permit: CommitPermit, attempt: RoomAttempt,
                                                  observation: TransactionObservation, digest: String): Boolean {
         val op = owned(owner, Phase.COMMIT) ?: return false
-        if (!roomAttemptStillOwned(owner,permit,attempt) || !isDigest(digest) ||
+        if (op.trusted || !roomAttemptStillOwned(owner,permit,attempt) || !isDigest(digest) ||
             observation == TransactionObservation.UNKNOWN ||
             (observation == TransactionObservation.ROLLED_BACK && digest != permit.baseline.typedStateSha256)
         ) return false
         op.roomObservation = observation
         op.roomDigest = digest
         return true
+    }
+
+    /**
+     * Paired process reservation may fail after trusted protocol reservation.
+     * Only this exact unclaimed permit can be abandoned. The trusted caller
+     * must additionally prove that no physical Room worker was launched and
+     * reader/archive IO drained; no claimed/unknown attempt can be released.
+     */
+    @Synchronized internal fun abortUnstartedTrustedCommit(owner: Owner,permit: CommitPermit): Boolean {
+        val op=owned(owner,Phase.COMMIT) ?: return false
+        if (!op.trusted || op.commit !== permit || op.roomAttempt != null ||
+            op.roomObservation != null || op.trustedTerminalAttempted || op.mintedTrustedRoom != null ||
+            op.acceptedTrustedTarget != null) return false
+        current=null
+        return true
+    }
+
+    /**
+     * Future trusted Room adapter calls only after the actual write body
+     * and independent terminal read both returned/drained, on the exact
+     * same owner and private attempt. This is referential admission, not
+     * independent database provenance. Synthetic claims never mint it.
+     */
+    @Synchronized internal fun mintTrustedRoomTerminal(owner: Owner,permit: CommitPermit,
+        attempt: RoomAttempt,observation: TransactionObservation,terminal: Ready): TrustedRoomReceipt? {
+        val op=owned(owner,Phase.COMMIT) ?: return null
+        if (!op.trusted || !roomAttemptStillOwned(owner,permit,attempt) ||
+            op.trustedTerminalAttempted || op.mintedTrustedRoom != null) return null
+        // Exact terminal report is one-shot, including unknown or malformed
+        // evidence. Do not let an old failed attempt mint a later receipt.
+        op.trustedTerminalAttempted=true
+        fun hold(): TrustedRoomReceipt? { op.phase=Phase.COMMIT_HOLD; return null }
+        try {
+            val prior=op.trustedPrior ?: return hold()
+            val precommit=op.trustedFresh ?: return hold()
+            if (terminal === prior || terminal === precommit || !trustedReady(terminal)) return hold()
+            val requestedLang=when(val replacement=permit.replacement) {
+                is Replacement.NonEmpty -> replacement.payload.settings.lang
+                is Replacement.ExplicitEmpty -> replacement.settings.lang
+            }
+            val priorDetail=prior.detail ?: return hold()
+            val terminalDetail=terminal.detail ?: return hold()
+            when(observation) {
+                TransactionObservation.ROLLED_BACK -> if (!sameTyped(prior,terminal)) return hold()
+                TransactionObservation.COMMITTED -> {
+                    // An independently verified E1 target still needs exact
+                    // immutable terminal detail and old prefs before language.
+                    if (sameTyped(prior,terminal) || terminal.baseline.typedStateSha256 == prior.baseline.typedStateSha256 ||
+                        terminalDetail.prefs != priorDetail.prefs ||
+                        terminal.baseline.v1ProjectionSha256 != targetProjection(permit.replacement,priorDetail.prefs.effectiveLang)
+                    ) return hold()
+                }
+                TransactionObservation.UNKNOWN -> return hold()
+            }
+            val receipt=TrustedRoomReceipt(observation,terminal,requestedLang)
+            op.roomObservation=observation
+            op.roomDigest=terminal.baseline.typedStateSha256
+            op.mintedTrustedRoom=receipt
+            return receipt
+        } catch (t: Throwable) {
+            op.phase=Phase.COMMIT_HOLD
+            throw t
+        }
+    }
+
+    /**
+     * Exact committed terminal receipt consumed once. Preserve the owner
+     * and full target detail for later distinct import-language/final-state
+     * proof; no production target release or preference API in this slice.
+     */
+    @Synchronized internal fun acceptTrustedTarget(owner: Owner,permit: CommitPermit,
+                                                    receipt: TrustedRoomReceipt): FinishResult {
+        val op=owned(owner,Phase.COMMIT) ?: return FinishResult.STALE
+        if (!op.trusted || op.commit !== permit || op.mintedTrustedRoom !== receipt ||
+            receipt.observation != TransactionObservation.COMMITTED ||
+            op.roomObservation != receipt.observation || op.roomDigest != receipt.terminal.baseline.typedStateSha256)
+            return FinishResult.STALE
+        op.mintedTrustedRoom=null
+        op.acceptedTrustedTarget=receipt
+        op.phase=Phase.COMMIT_HOLD
+        return FinishResult.CHECK_COMMITTED_STATE
+    }
+
+    /**
+     * Trusted prior release also requires a separately captured exact
+     * full prior witness after actual terminal drain. Future coordinator
+     * must still resolve its paired process owner; no preference write.
+     */
+    @Synchronized internal fun finishTrustedPrior(owner: Owner,permit: CommitPermit,
+        receipt: TrustedRoomReceipt,fresh: Ready): FinishResult {
+        val op=owned(owner,Phase.COMMIT) ?: return FinishResult.STALE
+        if (!op.trusted || op.commit !== permit || op.mintedTrustedRoom !== receipt ||
+            receipt.observation != TransactionObservation.ROLLED_BACK ||
+            op.roomObservation != receipt.observation || op.roomDigest != receipt.terminal.baseline.typedStateSha256)
+            return FinishResult.STALE
+        val prior=op.trustedPrior ?: return FinishResult.STALE
+        val exact=try {
+            fresh !== prior && fresh !== op.trustedFresh && fresh !== receipt.terminal &&
+                trustedReady(fresh) && sameTyped(prior,fresh) && sameTyped(receipt.terminal,fresh)
+        } catch (t: Throwable) {
+            op.phase=Phase.COMMIT_HOLD
+            throw t
+        }
+        if (!exact) {
+            op.phase=Phase.COMMIT_HOLD
+            return FinishResult.UNCONFIRMED
+        }
+        op.mintedTrustedRoom=null
+        current=null
+        return FinishResult.ROLLBACK_REPORTED_EXACT
+    }
+
+    private fun sameTyped(a: Ready,b: Ready): Boolean =
+        a.baseline == b.baseline && a.detail != null && a.detail == b.detail && a.v1Projection == b.v1Projection
+
+    private fun trustedReady(value: Ready): Boolean {
+        val b=value.baseline
+        val detail=value.detail ?: return false
+        val projection=value.v1Projection
+        return try {
+            isDigest(b.typedStateSha256) && isDigest(b.v1ProjectionSha256) &&
+                b.cookState == LiveState.QUIESCENT && b.timerState == LiveState.QUIESCENT &&
+                projection.settings.lang == detail.prefs.effectiveLang &&
+                BackupStateWitness.readbackProjectionSha256(BackupV1Decoder.Result.Admitted(projection)) == b.v1ProjectionSha256
+        } catch (t: Exception) {
+            if (t is CancellationException) throw t
+            false
+        }
+    }
+
+    private fun targetProjection(replacement: Replacement,oldLang: String): String? {
+        val value=when(replacement) {
+            is Replacement.NonEmpty -> replacement.payload.copy(settings=BackupSettings(oldLang))
+            is Replacement.ExplicitEmpty -> BackupFile(exportedAt=replacement.exportedAt,settings=BackupSettings(oldLang))
+        }
+        return BackupStateWitness.readbackProjectionSha256(BackupV1Decoder.Result.Admitted(value))
     }
 
     /**
@@ -345,7 +537,7 @@ internal class BackupImportAdmission {
         observedTypedStateSha256: String?,
     ): FinishResult {
         val op = owned(owner, Phase.COMMIT) ?: return FinishResult.STALE
-        if (op.commit !== permit) return FinishResult.STALE
+        if (op.trusted || op.commit !== permit) return FinishResult.STALE
         if (op.roomAttempt != null && (op.roomObservation != observation || op.roomDigest != observedTypedStateSha256))
             return FinishResult.STALE
         val result = when {
