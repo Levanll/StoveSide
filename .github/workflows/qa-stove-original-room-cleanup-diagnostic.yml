@@ -1,0 +1,372 @@
+name: StoveSide original cleanup-only diagnostic API34
+on:
+  push:
+    branches: [qa/stove-original-room-cleanup-diagnostic-20261227]
+permissions:
+  contents: read
+concurrency:
+  group: stove-original-room-cleanup-diagnostic
+  cancel-in-progress: false
+jobs:
+  diagnostic:
+    if: github.repository == 'Levanll/StoveSide'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out exact original-only QA source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: fixture
+      - name: Verify exact diagnostic-only scope
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          parent=dc2f710c3e2559d8357b51667b8c6be7b21a7f2e
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git cat-file -p HEAD | sed -n 's/^parent //p')" == "$parent" ]]
+          [[ "$(git rev-parse "$parent^{tree}")" == 993e2df05fa24fc4970bd9ed9a631c927ef8b4ef ]]
+          diff -u <(printf '%s\n' .github/workflows/qa-stove-original-room-cleanup-diagnostic.yml) <(git diff --name-only "$parent" HEAD | sort)
+          [[ "$(git hash-object .github/workflows/qa-stove-original-room-compatibility-runtime.yml)" == c6867286c2c1dad809eb0d40ad90b1059c4b6fdd ]]
+          [[ "$(git status --porcelain)" == "" ]]
+      - name: Install official Android emulator and API 34 SDK system image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          sdkmanager=""
+          for d in "$sdk_root/cmdline-tools/latest/bin" "$sdk_root/cmdline-tools/12.0/bin" "$sdk_root/tools/bin"; do
+            if [[ -x "$d/sdkmanager" && -x "$d/avdmanager" ]]; then sdkmanager="$d/sdkmanager"; break; fi
+          done
+          if [[ -z "$sdkmanager" ]]; then echo ANDROID_CMDLINE_TOOLS_MISSING; exit 1; fi
+          dirname -- "$sdkmanager" >> "$GITHUB_PATH"
+          timeout 8m "$sdkmanager" --sdk_root="$sdk_root" --install emulator platform-tools 'system-images;android-34;google_apis;x86_64' </dev/null
+      - name: Observe exact disposable host cleanup without any APK or instrumentation
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          adb="$sdk_root/platform-tools/adb"
+          emulator="$sdk_root/emulator/emulator"
+          [[ -c /dev/kvm && -x "$adb" && -x "$emulator" ]]
+          command -v setfacl >/dev/null
+          command -v getfacl >/dev/null
+          runner_user="$(id -un)"
+          [[ "$(id -u)" != 0 ]]
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+          test ! -L /dev/kvm
+          umask 077
+          scratch="$(mktemp -d "$RUNNER_TEMP/stove-original-room.XXXXXXXX")"
+          runner_temp="$(realpath -e -- "$RUNNER_TEMP")"
+          scratch="$(realpath -e -- "$scratch")"
+          scratch_id="$(stat -c "%d:%i" -- "$scratch")"
+          kvm_id="$(stat -Lc "%d:%i:%t:%T" -- /dev/kvm)"
+          [[ -n "$kvm_id" && "$(realpath -e -- /dev/kvm)" == /dev/kvm && ! -L /dev/kvm ]]
+          acl="$(getfacl --absolute-names /dev/kvm)"
+          # Accept one exact absolute device header; never restore from a filesystem path.
+          [[ "$(grep -Fxc '# file: /dev/kvm' <<< "$acl")" == 1 ]]
+          [[ "$(grep -c '^# file:' <<< "$acl")" == 1 ]]
+          [[ -c /dev/kvm && ! -L /dev/kvm && "$(realpath -e -- /dev/kvm)" == /dev/kvm && "$(stat -Lc "%d:%i:%t:%T" -- /dev/kvm)" == "$kvm_id" ]]
+          readonly kvm_id acl runner_temp scratch scratch_id
+          proc=""
+          identity=""
+          owned=false
+          serial=emulator-5582
+          name="github_original_room_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
+          proc_identity() {
+            awk '{print $22}' "/proc/$proc/stat" 2>/dev/null
+          }
+          same_process() {
+            [[ -n "$proc" && -n "$identity" && "$(proc_identity)" == "$identity" ]]
+          }
+          own_scratch() {
+            [[ -d "$scratch" && ! -L "$scratch" &&
+               "$(realpath -e -- "$scratch")" == "$scratch" &&
+               "$(dirname -- "$scratch")" == "$runner_temp" &&
+               "$(basename -- "$scratch")" == stove-original-room.* &&
+               "$(stat -c "%d:%i" -- "$scratch")" == "$scratch_id" ]]
+          }
+          ports_free() {
+            timeout 10s python3 - <<'PY'
+          import socket
+          for port in (5582, 5583):
+              with socket.socket() as sock:
+                  sock.bind(("127.0.0.1", port))
+          PY
+          }
+          own_kvm() {
+            [[ -c /dev/kvm && ! -L /dev/kvm &&
+               "$(realpath -e -- /dev/kvm)" == /dev/kvm &&
+               "$(stat -Lc "%d:%i:%t:%T" -- /dev/kvm)" == "$kvm_id" ]]
+          }
+          diagnostic() { printf 'ORIGINAL_ROOM_CLEANUP_DIAGNOSTIC_%s=%s\n' "$1" "$2"; }
+          port_free() {
+            timeout 10s python3 - "$1" <<'PY'
+          import socket, sys
+          port = int(sys.argv[1])
+          assert port in (5582, 5583)
+          with socket.socket() as sock:
+              sock.bind(("127.0.0.1", port))
+          PY
+          }
+          cleanup() {
+            status=$?
+            trap - EXIT
+            set +e
+            clean=true
+            kill_gate=NOT_RUN
+            wait_gate=NOT_RUN
+            term_gate=NOT_RUN
+            kill_signal_gate=NOT_RUN
+            serial_after_process_gate=NOT_RUN
+            scratch_recheck_gate=NOT_RUN
+            serial_gate=NOT_RUN
+            scratch_gate=NOT_RUN
+            kvm_before_gate=NOT_RUN
+            acl_restore_gate=NOT_RUN
+            kvm_after_gate=NOT_RUN
+            acl_equal_gate=NOT_RUN
+            port5582_gate=NOT_RUN
+            port5583_gate=NOT_RUN
+            scratch_remove_gate=NOT_RUN
+            scratch_absent_gate=NOT_RUN
+            if [[ -n "$proc" ]]; then
+              if [[ "$owned" == true ]] && same_process; then
+                observed="$(timeout 10s "$adb" -s "$serial" emu avd name 2>/dev/null | head -n1 | tr -d '\r')"
+                if [[ "$observed" == "$name" ]]; then
+                  if timeout 10s "$adb" -s "$serial" emu kill >/dev/null 2>&1; then kill_gate=YES
+                  else kill_gate=NO; clean=false; fi
+                else kill_gate=NO; clean=false; fi
+              fi
+              for _ in $(seq 1 10); do same_process || break; sleep 1; done
+              if same_process; then
+                if kill -TERM "$proc" 2>/dev/null; then term_gate=YES; else term_gate=NO; clean=false; fi
+              fi
+              for _ in $(seq 1 10); do same_process || break; sleep 1; done
+              if same_process; then
+                if kill -KILL "$proc" 2>/dev/null; then kill_signal_gate=YES; else kill_signal_gate=NO; clean=false; fi
+              fi
+              for _ in $(seq 1 5); do same_process || break; sleep 1; done
+              if ! same_process || [[ "$(awk '{print $3}' "/proc/$proc/stat" 2>/dev/null)" == Z ]]; then
+                wait "$proc" 2>/dev/null || true
+              else clean=false; fi
+              for _ in $(seq 1 10); do
+                listing="$(timeout 3s "$adb" devices 2>/dev/null)" || { clean=false; break; }
+                if ! awk 'NR>1 {print $1}' <<< "$listing" | grep -Fxq "$serial"; then break; fi
+                sleep 1
+              done
+              if listing="$(timeout 3s "$adb" devices 2>/dev/null)" &&
+                  ! awk 'NR>1 {print $1}' <<< "$listing" | grep -Fxq "$serial"; then serial_after_process_gate=YES
+              else serial_after_process_gate=NO; clean=false; fi
+              if same_process; then wait_gate=NO; clean=false; else wait_gate=YES; fi
+            fi
+            if own_scratch; then scratch_gate=YES; else scratch_gate=NO; clean=false; fi
+            if own_kvm; then
+              kvm_before_gate=YES
+              if sudo -n setfacl --restore=- <<< "$acl" >/dev/null 2>&1; then acl_restore_gate=YES
+              else acl_restore_gate=NO; clean=false; fi
+              if own_kvm; then
+                kvm_after_gate=YES
+                if after_acl="$(getfacl --absolute-names /dev/kvm 2>/dev/null)" && [[ "$after_acl" == "$acl" ]]; then acl_equal_gate=YES
+                else acl_equal_gate=NO; clean=false; fi
+              else kvm_after_gate=NO; clean=false; fi
+            else kvm_before_gate=NO; clean=false; fi
+            if listing="$(timeout 3s "$adb" devices 2>/dev/null)" &&
+                ! awk 'NR>1 {print $1}' <<< "$listing" | grep -Fxq "$serial"; then
+              serial_gate=YES
+            else serial_gate=NO; clean=false; fi
+            if port_free 5582 >/dev/null 2>&1; then port5582_gate=YES; else port5582_gate=NO; clean=false; fi
+            if port_free 5583 >/dev/null 2>&1; then port5583_gate=YES; else port5583_gate=NO; clean=false; fi
+            if own_scratch; then scratch_recheck_gate=YES; else scratch_recheck_gate=NO; clean=false; fi
+            if [[ "$clean" == true ]] && [[ "$scratch_recheck_gate" == YES ]]; then
+              if timeout 30s rm -rf --one-file-system -- "$scratch" >/dev/null 2>&1; then scratch_remove_gate=YES
+              else scratch_remove_gate=NO; clean=false; fi
+              if [[ ! -e "$scratch" && ! -L "$scratch" ]]; then scratch_absent_gate=YES
+              else scratch_absent_gate=NO; clean=false; fi
+            else clean=false; fi
+            diagnostic EMU_KILL "$kill_gate"
+            diagnostic TERM_SIGNAL "$term_gate"
+            diagnostic KILL_SIGNAL "$kill_signal_gate"
+            diagnostic PROCESS_GONE "$wait_gate"
+            diagnostic SERIAL_AFTER_PROCESS "$serial_after_process_gate"
+            diagnostic SERIAL_ABSENT "$serial_gate"
+            diagnostic SCRATCH_IDENTITY "$scratch_gate"
+            diagnostic KVM_BEFORE "$kvm_before_gate"
+            diagnostic ACL_RESTORE "$acl_restore_gate"
+            diagnostic KVM_AFTER "$kvm_after_gate"
+            diagnostic ACL_EQUAL "$acl_equal_gate"
+            diagnostic PORT_5582_REBIND "$port5582_gate"
+            diagnostic PORT_5583_REBIND "$port5583_gate"
+            diagnostic SCRATCH_RECHECK "$scratch_recheck_gate"
+            diagnostic SCRATCH_REMOVE "$scratch_remove_gate"
+            diagnostic SCRATCH_ABSENT "$scratch_absent_gate"
+            if [[ "$clean" == true ]]; then diagnostic CLEANUP YES
+            else diagnostic CLEANUP NO; status=1; fi
+            if [[ "$status" == 0 && "$clean" == true ]]; then diagnostic FINAL_GATE YES; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          own_scratch
+          own_kvm
+          sudo -n setfacl -m "u:$runner_user:rw" /dev/kvm >/dev/null 2>&1
+          own_kvm
+          [[ -r /dev/kvm && -w /dev/kvm ]]
+          timeout 30s "$emulator" -accel-check
+          echo EMULATOR_ACCEL_CHECK=passed
+          export ANDROID_USER_HOME="$scratch/user"
+          export ANDROID_AVD_HOME="$scratch/avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          [[ "$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" == "" ]]
+          ports_free
+          timeout 90s avdmanager create avd --name "$name" --package 'system-images;android-34;google_apis;x86_64' <<< no
+          "$emulator" -avd "$name" -port 5582 -accel on -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$scratch/emulator.log" 2>&1 &
+          proc=$!
+          identity="$(proc_identity)"
+          [[ -n "$identity" ]]
+          booted=0
+          deadline=$((SECONDS + 360))
+          while (( SECONDS < deadline )); do
+            if ! same_process; then echo AVD_PROCESS_EXITED; exit 1; fi
+            ready="$(timeout 8s "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [[ "$ready" == 1 ]] && timeout 8s "$adb" -s "$serial" shell pm path android >/dev/null 2>&1; then
+              details="$(timeout 8s "$adb" -s "$serial" emu avd name | tr -d '\r')"
+              [[ "$(printf '%s\n' "$details" | sed -n '1p')" == "$name" ]]
+              owned=true
+              booted=1
+              break
+            fi
+            sleep 3
+          done
+          [[ "$booted" == 1 ]]
+          [[ "$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" == "$serial"$'\t'device ]]
+          api="$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')"
+          fingerprint="$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.fingerprint | tr -d '\r')"
+          hardware="$(timeout 8s "$adb" -s "$serial" shell getprop ro.hardware | tr -d '\r')"
+          model="$(timeout 8s "$adb" -s "$serial" shell getprop ro.product.model | tr -d '\r')"
+          printf 'QA_ANDROID_API=%s\nQA_ANDROID_HARDWARE=%s\nQA_ANDROID_MODEL=%s\nQA_ANDROID_FINGERPRINT=%s\n' "$api" "$hardware" "$model" "$fingerprint"
+          [[ "$api" == 34 && "$hardware" == ranchu && "$model" == sdk_gphone64_x86_64 ]]
+          [[ "$fingerprint" == google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys ]]
+          echo ANDROID_API34_BOOT=passed
+
+          stage() { printf 'ORIGINAL_ROOM_CLEANUP_PREFLIGHT_PREFLIGHT=%s\n' "$1"; }
+          shell() { timeout 20s "$adb" -s "$serial" shell "$@" 2>/dev/null | tr -d '\r'; }
+          owned_now() {
+              local found
+              [[ "$owned" == true ]] && same_process || return 1
+              found="$(timeout 8s "$adb" -s "$serial" emu avd name | tr -d '\r')" || return 1
+              [[ "$found" == "$name"$'\nOK' ]] || return 1
+              found="$(timeout 10s "$adb" devices | tr -d '\r')" || return 1
+              [[ "$(printf '%s\n' "$found" | head -n1)" == 'List of devices attached' ]] || return 1
+              [[ "$(printf '%s\n' "$found" | sed '1d;/^[[:space:]]*$/d')" == "$serial"$'\t'device ]] || return 1
+              [[ "$(shell getprop sys.boot_completed)" == 1 && "$(shell getprop ro.build.version.sdk)" == 34 ]] || return 1
+              [[ "$(shell getprop ro.hardware)" == ranchu && "$(shell getprop ro.product.model)" == sdk_gphone64_x86_64 ]] || return 1
+              [[ "$(shell getprop ro.build.fingerprint)" == google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys ]] || return 1
+              [[ "$(shell getprop ro.build.type)" == userdebug ]] || return 1
+              same_process
+          }
+          owned_now
+          stage AIRPLANE_ENABLE
+          shell cmd connectivity airplane-mode enable >/dev/null
+          stage WIFI_DISABLE
+          shell svc wifi disable >/dev/null
+          stage MOBILE_DATA_DISABLE
+          shell svc data disable >/dev/null
+          offline() {
+              local a m w d
+              a="$(shell settings get global airplane_mode_on)" || return 1
+              m="$(shell settings get global mobile_data)" || return 1
+              w="$(shell cmd wifi status)" || return 1
+              d="$(shell dumpsys connectivity | sed 's/^[[:space:]]*//')" || return 1
+              [[ "$a" == 1 && "$m" == 0 ]] &&
+              grep -qi 'Wifi is disabled' <<< "$w" &&
+              grep -Fxq 'Active default network: none' <<< "$d"
+          }
+          # One initial configuration only. Read-only convergence on the exact
+          # owned emulator, with each command bounded by the shared deadline.
+          stage OFFLINE_STABLE
+          end=$((SECONDS+45))
+          bounded_read() {
+              local max="$1" limit
+              shift
+              limit=$((end-SECONDS))
+              test "$limit" -gt 0 || return 2
+              if test "$limit" -gt "$max"; then limit="$max"; fi
+              timeout "${limit}s" "$@" 2>/dev/null | tr -d '\r'
+          }
+          poll_shell() { bounded_read 20 "$adb" -s "$serial" shell "$@"; }
+          poll_owned() {
+              local found
+              test "$owned" = true && test -n "$identity" && test -e "/proc/$proc/stat" || return 2
+              test "$(awk '{print $22}' "/proc/$proc/stat")" = "$identity" || return 2
+              found="$(bounded_read 8 "$adb" -s "$serial" emu avd name)" || return 2
+              test "$found" = "$name"$'\nOK' || return 2
+              found="$(bounded_read 10 "$adb" devices)" || return 2
+              test "$(printf '%s\n' "$found" | head -n1)" = 'List of devices attached' || return 2
+              test "$(printf '%s\n' "$found" | sed '1d;/^[[:space:]]*$/d')" = "$serial"$'\tdevice' || return 2
+              found="$(poll_shell getprop ro.build.version.sdk)" || return 2
+              test "$found" = 34 || return 2
+              found="$(poll_shell getprop ro.hardware)" || return 2
+              test "$found" = ranchu || return 2
+              found="$(poll_shell getprop ro.product.model)" || return 2
+              test "$found" = sdk_gphone64_x86_64 || return 2
+              found="$(poll_shell getprop ro.build.fingerprint)" || return 2
+              test "$found" = 'google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys' || return 2
+              found="$(poll_shell getprop ro.build.type)" || return 2
+              test "$found" = userdebug || return 2
+              test -e "/proc/$proc/stat" || return 2
+              test "$(awk '{print $22}' "/proc/$proc/stat")" = "$identity" || return 2
+          }
+          readiness() {
+              local a m w d normalized aok=NO mok=NO wok=NO dok=NO rc
+              poll_owned || return 2
+              stage OFFLINE_READ_AIRPLANE
+              a="$(poll_shell settings get global airplane_mode_on)" || return 2
+              if test "$a" = 1; then aok=YES; fi
+              printf 'ORIGINAL_ROOM_CLEANUP_PREFLIGHT_OFFLINE_AIRPLANE=%s\n' "$aok"
+              stage OFFLINE_READ_MOBILE_DATA
+              m="$(poll_shell settings get global mobile_data)" || return 2
+              if test "$m" = 0; then mok=YES; fi
+              printf 'ORIGINAL_ROOM_CLEANUP_PREFLIGHT_OFFLINE_MOBILE_DATA=%s\n' "$mok"
+              stage OFFLINE_READ_WIFI
+              w="$(poll_shell cmd wifi status)" || return 2
+              if grep -qi 'Wifi is disabled' <<< "$w"; then wok=YES; else rc=$?; test "$rc" = 1 || return 2; fi
+              printf 'ORIGINAL_ROOM_CLEANUP_PREFLIGHT_OFFLINE_WIFI=%s\n' "$wok"
+              stage OFFLINE_READ_DEFAULT_NETWORK
+              d="$(poll_shell dumpsys connectivity)" || return 2
+              normalized="$(printf '%s\n' "$d" | sed 's/^[[:space:]]*//')" || return 2
+              if grep -Fxq 'Active default network: none' <<< "$normalized"; then dok=YES; else rc=$?; test "$rc" = 1 || return 2; fi
+              printf 'ORIGINAL_ROOM_CLEANUP_PREFLIGHT_OFFLINE_DEFAULT_NETWORK=%s\n' "$dok"
+              poll_owned || return 2
+              test "$SECONDS" -lt "$end" || return 2
+              if test "$aok" = YES && test "$mok" = YES && test "$wok" = YES && test "$dok" = YES; then
+                  return 0
+              fi
+              return 1
+          }
+          stable=0
+          while test "$SECONDS" -lt "$end"; do
+              if readiness; then
+                  stable=$((stable+1))
+                  printf 'ORIGINAL_ROOM_CLEANUP_PREFLIGHT_OFFLINE_STABLE_COUNT=%s\n' "$stable"
+                  if test "$stable" = 2; then break; fi
+              else
+                  rc=$?
+                  if test "$rc" != 1; then echo ORIGINAL_ROOM_CLEANUP_PREFLIGHT_OFFLINE_READINESS=COMMAND_OR_OWNER_HOLD; exit 2; fi
+                  stable=0
+                  echo ORIGINAL_ROOM_CLEANUP_PREFLIGHT_OFFLINE_READINESS=UNREADY
+              fi
+              test "$SECONDS" -lt "$end" || exit 2
+              sleep 1
+          done
+          test "$stable" = 2
+          test "$SECONDS" -lt "$end"
+          echo ORIGINAL_ROOM_CLEANUP_PREFLIGHT_OWNED_OFFLINE=PASS
+          owned_now
+          offline
+          echo ORIGINAL_ROOM_CLEANUP_DIAGNOSTIC_HOST_READY=YES
+          # No APK, instrumentation, Activity, business state or service is opened.
