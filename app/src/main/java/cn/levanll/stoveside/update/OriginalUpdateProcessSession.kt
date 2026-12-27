@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
 
 /**
  * Inactive exact process update lease and actual structured worker drain.
@@ -32,9 +33,11 @@ internal class OriginalUpdateProcessSession(
         val kind: Kind,
         initial: Disposition,
         private val processQuarantined: AtomicBoolean,
+        private val processCommitRisk: AtomicBoolean,
         private val coordinator:OriginalUpdateProcessSession,
     ) {
-        private val valid = AtomicBoolean(true)
+        private enum class Authority { Active, Revoked, CommitReserved }
+        private val authority = AtomicReference(Authority.Active)
         private val disposition = AtomicReference(initial)
         private val attachedJob = AtomicReference<Job?>(null)
         internal fun attachJob(job:Job) { check(attachedJob.compareAndSet(null,job)) }
@@ -45,8 +48,33 @@ internal class OriginalUpdateProcessSession(
 
         /** Used only for normal effects; cleanup must not depend on a live UI. */
         fun checkpoint() {
-            if (!valid.get() || processQuarantined.get() || attachedJob.get()?.isActive != true)
+            if (authority.get()!=Authority.Active || processQuarantined.get() || processCommitRisk.get() || attachedJob.get()?.isActive != true)
                 throw CancellationException("Original update operation invalidated")
+        }
+
+        /**
+         * Final local reservation, NOT an installer or consent authority.
+         * Trusted future caller must first persist/read back CommitAttempted and
+         * prove exact fresh staged session/source/installed identity and explicit
+         * live consent. No Android call is made here.
+         * Active->CommitReserved is the linearization against explicit retire or
+         * Handle.cancel. If reserve wins, later cancellation cannot authorize
+         * abandon, retry, generic cleanup, or another root. A concurrent direct
+         * Job cancellation observed on the second check denies the call while
+         * retaining the risk latch; an unobserved cancellation after success
+         * cannot be treated as a proven no-effect outcome.
+         */
+        internal suspend fun reserveIrreversibleCommit():Boolean {
+            val actual=currentCoroutineContext()[Job] ?: return false
+            if(attachedJob.get()!==actual) return false
+            if(kind!=Kind.Operation || disposition.get()!=Disposition.PossibleResource ||
+                processQuarantined.get() || processCommitRisk.get() ||
+                attachedJob.get()?.isActive!=true) return false
+            if(!authority.compareAndSet(Authority.Active,Authority.CommitReserved))return false
+            // The actual worker cannot drain until this synchronous reservation
+            // returns. No external callback or suspension between CAS and latch.
+            processCommitRisk.set(true)
+            return !processQuarantined.get() && attachedJob.get()?.isActive==true
         }
 
         /** Call BEFORE any acquisition that may leave a physical resource. */
@@ -70,7 +98,7 @@ internal class OriginalUpdateProcessSession(
         private fun finish(target: Disposition) {
             while (true) {
                 val old = disposition.get()
-                if (old == Disposition.Unconfirmed || processQuarantined.get()) return
+                if (old == Disposition.Unconfirmed || processQuarantined.get() || processCommitRisk.get()) return
                 check(old == Disposition.PossibleResource)
                 if (disposition.compareAndSet(old,target)) return
             }
@@ -80,11 +108,11 @@ internal class OriginalUpdateProcessSession(
         fun unconfirmed() {
             disposition.set(Disposition.Unconfirmed)
             processQuarantined.set(true)
-            valid.set(false)
+            invalidate()
         }
 
-        internal fun invalidate() { valid.set(false) }
-        internal fun mayStart(): Boolean = valid.get() && !processQuarantined.get()
+        internal fun invalidate() { authority.compareAndSet(Authority.Active,Authority.Revoked) }
+        internal fun mayStart(): Boolean = authority.get()==Authority.Active && !processQuarantined.get() && !processCommitRisk.get()
         internal fun disposition(): Disposition = disposition.get()
     }
 
@@ -109,6 +137,10 @@ internal class OriginalUpdateProcessSession(
     }
     private var holder: Holder? = null
     private val quarantined = AtomicBoolean(false)
+    // Distinct from cleanup uncertainty: irreversible commit may already have
+    // been requested. Never cleared by generic drain or resource disposition.
+    // Terminal durable/physical reconciliation is deliberately not present yet.
+    private val commitRisk = AtomicBoolean(false)
 
     // Only this coordinator can issue a referential actual Main delivery.
     // Drained is a report, not authority: copies/forgeries are never accepted.
@@ -120,7 +152,7 @@ internal class OriginalUpdateProcessSession(
     internal fun consumeCleanDrain(report:Drained,expected:Worker):Boolean {
         requireMain()
         if(cleanDelivery!==report || report.worker!==expected || expected.isPhysicallyAttached() ||
-            report.completion!=Completion.Completed || report.retained || quarantined.get()) return false
+            report.completion!=Completion.Completed || report.retained || quarantined.get() || commitRisk.get()) return false
         cleanDelivery=null
         return true
     }
@@ -128,17 +160,18 @@ internal class OriginalUpdateProcessSession(
     /** Main only. No new root on cancellation request or uncertain physical cleanup. */
     fun acquire(): Ticket? {
         requireMain()
-        if (holder != null || quarantined.get()) return null
+        if (holder != null || quarantined.get() || commitRisk.get()) return null
         return Ticket().also { holder = Holder(it) }
     }
 
     fun isLive(ticket: Ticket): Boolean {
         requireMain()
         val h = holder ?: return false
-        return h.ticket === ticket && !h.retired && !quarantined.get()
+        return h.ticket === ticket && !h.retired && !quarantined.get() && !commitRisk.get()
     }
 
     fun isQuarantined(): Boolean = quarantined.get()
+    internal fun isCommitRiskHeld():Boolean = commitRisk.get()
 
     /** Impossible/unbound physical uncertainty must still block this process. */
     internal fun quarantineUnbound() { quarantined.set(true) }
@@ -151,7 +184,7 @@ internal class OriginalUpdateProcessSession(
         h.retired = true
         val worker = h.worker
         if (worker?.kind == Kind.Operation) worker.invalidate()
-        if (worker == null && !h.retained && !quarantined.get()) holder = null
+        if (worker == null && !h.retained && !quarantined.get() && !commitRisk.get()) holder = null
         return worker
     }
 
@@ -171,11 +204,11 @@ internal class OriginalUpdateProcessSession(
     ): Handle? {
         requireMain()
         val h = holder ?: return null
-        if (h.ticket !== ticket || h.worker != null || quarantined.get() ||
+        if (h.ticket !== ticket || h.worker != null || quarantined.get() || commitRisk.get() ||
             (kind == Kind.Operation && h.retired) ||
             (kind == Kind.Cleanup && !h.retained)) return null
         val worker = Worker(ticket,kind,
-            if (h.retained) Disposition.PossibleResource else Disposition.NoEffect,quarantined,this)
+            if (h.retained) Disposition.PossibleResource else Disposition.NoEffect,quarantined,commitRisk,this)
         h.worker = worker
         var job: Job? = null
         try {
@@ -224,17 +257,18 @@ internal class OriginalUpdateProcessSession(
         val h = holder ?: return
         if (h.ticket !== worker.ticket || h.worker !== worker) return
         val state = worker.disposition()
-        if (state == Disposition.PossibleResource || state == Disposition.Unconfirmed ||
-            (worker.kind == Kind.Cleanup && state == Disposition.Retained)) worker.unconfirmed()
+        val risk = commitRisk.get()
+        if (!risk && (state == Disposition.PossibleResource || state == Disposition.Unconfirmed ||
+            (worker.kind == Kind.Cleanup && state == Disposition.Retained))) worker.unconfirmed()
         val uncertain = quarantined.get()
         val completion = if (uncertain) Completion.Unconfirmed else result
-        h.retained = state == Disposition.Retained || uncertain
+        h.retained = state == Disposition.Retained || uncertain || risk
         h.worker = null
-        val publish = !h.retired && !uncertain && result != Completion.Cancelled && worker.mayStart()
+        val publish = !h.retired && !uncertain && !risk && result != Completion.Cancelled && worker.mayStart()
         worker.invalidate()
         val report = Drained(worker,completion,h.retained,h.retired,publish)
         // Release exact old holder before callback; callback may be reentrant.
-        if (h.retired && !h.retained && !uncertain) holder = null
+        if (h.retired && !h.retained && !uncertain && !risk) holder = null
         // Replace any previous delivery without making it replayable after a
         // reentrant completion. Only the exact callback's dynamic extent owns
         // this one-use clean witness, independent of publish/retired UI state.

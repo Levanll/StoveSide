@@ -1,5 +1,6 @@
 package cn.levanll.stoveside.update
 
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -352,4 +353,146 @@ class OriginalUpdateProcessSessionTest {
         } finally { h.scope.cancel() }
     }
 
+
+    @Test fun commitReservationRequiresExactActualWorkerAndPossibleResource() {
+        val h=Harness();val t=requireNotNull(h.session.acquire())
+        val ready=CountDownLatch(1);val release=CountDownLatch(1)
+        val result=AtomicBoolean(true)
+        val handle=h.launch(t) { worker ->
+            assertFalse(worker.reserveIrreversibleCommit()) // NoEffect
+            worker.beforePossibleResource()
+            ready.countDown()
+            check(release.await(5,TimeUnit.SECONDS))
+            result.set(worker.reserveIrreversibleCommit())
+            if(!result.get()) worker.cleared()
+        }
+        try {
+            assertTrue(ready.await(5,TimeUnit.SECONDS))
+            // A foreign coroutine holding the live Worker reference is not the
+            // exact attached Job; it cannot reserve or consume authority.
+            assertFalse(runBlocking { handle.worker.reserveIrreversibleCommit() })
+            assertFalse(h.session.isCommitRiskHeld())
+            assertSame(handle.worker,h.session.retire(t)) // revoke wins first
+            handle.cancel()
+        } finally { release.countDown() }
+        try {
+            h.joined(handle);h.drainOne()
+            assertFalse(result.get())
+            assertFalse(h.session.isCommitRiskHeld())
+            assertFalse(h.reports.single().retained)
+            assertFalse(h.reports.single().publish)
+            assertNotNull(h.session.acquire())
+        } finally { h.scope.cancel() }
+    }
+
+    @Test fun directActualJobCancellationBeforeCommitReservationRefusesAndDrains() {
+        for(parent in listOf(true,false)) {
+            val h=Harness();val t=requireNotNull(h.session.acquire())
+            val ready=CountDownLatch(1);val release=CountDownLatch(1)
+            val result=AtomicBoolean(true)
+            val handle=h.launch(t) { worker ->
+                worker.beforePossibleResource()
+                ready.countDown()
+                check(release.await(5,TimeUnit.SECONDS))
+                result.set(worker.reserveIrreversibleCommit())
+                worker.cleared()
+            }
+            try {
+                assertTrue(ready.await(5,TimeUnit.SECONDS))
+                if(parent)h.scope.cancel() else handle.job.cancel()
+                assertFalse(handle.job.isActive)
+            } finally { release.countDown() }
+            try {
+                h.joined(handle);h.drainOne()
+                assertFalse(result.get());assertFalse(h.session.isCommitRiskHeld())
+                assertFalse(h.reports.single().publish);assertFalse(h.reports.single().retained)
+                h.session.retire(t);assertNotNull(h.session.acquire())
+            } finally { h.scope.cancel() }
+        }
+    }
+
+    @Test fun reservationWinsBeforeRetireAndCancellationNeverInventsTerminalCleanup() {
+        val h=Harness();val t=requireNotNull(h.session.acquire())
+        val reserved=CountDownLatch(1);val release=CountDownLatch(1)
+        val duplicate=AtomicBoolean(true)
+        val handle=h.launch(t) { worker ->
+            worker.beforePossibleResource()
+            check(worker.reserveIrreversibleCommit())
+            duplicate.set(worker.reserveIrreversibleCommit())
+            reserved.countDown()
+            check(release.await(5,TimeUnit.SECONDS))
+            // Even a generic caller declaration cannot clear commit risk.
+            worker.cleared()
+        }
+        try {
+            assertTrue(reserved.await(5,TimeUnit.SECONDS))
+            assertFalse(duplicate.get());assertTrue(h.session.isCommitRiskHeld())
+            assertFalse(h.session.isLive(t))
+            assertSame(handle.worker,h.session.retire(t));handle.cancel()
+            assertNull(h.session.acquire())
+            assertFalse(handle.job.isCompleted)
+        } finally { release.countDown() }
+        try {
+            h.joined(handle)
+            assertNull(h.session.acquire()) // actual worker drained, Main not yet delivered
+            val duplicateDelivery=h.drainOne()
+            val report=h.reports.single()
+            assertTrue(report.retained);assertFalse(report.publish)
+            assertTrue(h.session.isCommitRiskHeld())
+            assertFalse(h.session.consumeCleanDrain(report,handle.worker))
+            assertNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Cleanup,h.scope,{},{}))
+            assertNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Operation,h.scope,{},{}))
+            duplicateDelivery();assertEquals(1,h.reports.size)
+            h.session.retire(t);assertNull(h.session.acquire())
+        } finally { h.scope.cancel() }
+    }
+
+    @Test fun reservedCompletionAndCancelledThrowRemainHeldWithoutRetirement() {
+        for(cancelled in listOf(false,true)) {
+            val h=Harness();val t=requireNotNull(h.session.acquire())
+            try {
+                var actualClean=false
+                val handle=requireNotNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Operation,h.scope,{w->
+                    w.beforePossibleResource()
+                    check(w.reserveIrreversibleCommit())
+                    if(cancelled)throw kotlinx.coroutines.CancellationException("fixture")
+                },{report->
+                    h.reports.add(report)
+                    actualClean=h.session.consumeCleanDrain(report,report.worker)
+                    assertNull(h.session.acquire()) // reentrant replacement not admitted
+                }))
+                h.joined(handle);h.drainOne()
+                assertTrue(h.session.isCommitRiskHeld());assertFalse(actualClean)
+                assertFalse(h.session.isQuarantined()) // distinct irreversible-risk hold
+                val r=h.reports.single()
+                assertEquals(if(cancelled)OriginalUpdateProcessSession.Completion.Cancelled
+                    else OriginalUpdateProcessSession.Completion.Completed,r.completion)
+                assertTrue(r.retained);assertFalse(r.publish)
+                assertNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Cleanup,h.scope,{},{}))
+                h.session.retire(t);assertNull(h.session.acquire())
+            } finally { h.scope.cancel() }
+        }
+    }
+
+    @Test fun ordinaryFailureAfterReservationStaysHeldAndNeverPublishes() {
+        val h=Harness();val t=requireNotNull(h.session.acquire())
+        val caught=AtomicReference<Throwable?>()
+        val scope=CoroutineScope(SupervisorJob()+Dispatchers.Default+
+            CoroutineExceptionHandler { _,error->caught.set(error) })
+        try {
+            val handle=requireNotNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Operation,scope,{w->
+                w.beforePossibleResource()
+                check(w.reserveIrreversibleCommit())
+                throw IllegalStateException("fixture commit outcome unknown")
+            },{h.reports.add(it)}))
+            h.joined(handle);h.drainOne()
+            assertTrue(caught.get() is IllegalStateException)
+            assertEquals(OriginalUpdateProcessSession.Completion.Failed,h.reports.single().completion)
+            assertTrue(h.reports.single().retained);assertFalse(h.reports.single().publish)
+            assertTrue(h.session.isCommitRiskHeld())
+            h.session.retire(t)
+            assertNull(h.session.acquire())
+            assertNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Cleanup,scope,{},{}))
+        } finally { scope.cancel();h.scope.cancel() }
+    }
 }
