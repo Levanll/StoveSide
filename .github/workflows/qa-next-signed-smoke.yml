@@ -1,0 +1,83 @@
+name: Stove Next v1.0.9 signed fresh only (isolated)
+on:
+  push:
+    branches:
+      - qa/stove-next-v109-signed-fresh-v2-20261227
+
+permissions: {}
+
+jobs:
+  signed-release-smoke:
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-next-v109-signed-fresh-v2-20261227'
+    # GitHub draft GET requires push-access; no artifact upload or persisted checkout token.
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      QA_MODE: fresh
+    steps:
+      - name: Checkout exact signed-smoke source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify isolated source and immutable pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "882f60568c3169a4e933e4e9d9cef1d13960c8dd"
+          test "$(git rev-parse 'HEAD^^{tree}')" = "ff191e80ba891b1313c52cd19b72e8e2625fd326"
+          test "$QA_MODE" = fresh
+          python3 - <<'PY'
+          import json, re, subprocess
+          from pathlib import Path
+          p=json.loads(Path(".github/qa/next-signed-smoke-pins.json").read_text())
+          assert p["profile"] == "stove"
+          assert p["cert_sha256"] == "c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a"
+          assert re.fullmatch("[0-9a-f]{40}",p["source_commit"])
+          assert all(re.fullmatch("[0-9a-f]{64}",p[k]) for k in ("signed_sha256","cert_sha256"))
+          assert all(type(p[k]) is int and p[k]>0 for k in ("release_id","asset_id","signed_bytes"))
+          parent=subprocess.check_output(["git","show","-s","--format=%P","HEAD"],text=True).strip()
+          assert parent == p["source_commit"]
+          expected={".github/qa/signed_smoke_v14.py",".github/qa/stove-v109-upgrade.py",
+                    ".github/qa/next-signed-smoke.sh",".github/qa/next-signed-smoke-pins.json",
+                    ".github/workflows/qa-next-signed-smoke.yml"}
+          def paths(extra):
+              return set(subprocess.check_output(["git","diff-tree","--no-commit-id","--name-only","-r",*extra,"HEAD"],text=True).splitlines())
+          assert paths([])==expected and paths(["--diff-filter=A"])==expected
+          PY
+          echo 'QA_SIGNED_SMOKE_ISOLATED_SCOPE=PASS'
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Read exact draft signed asset (fixed GET only)
+        shell: bash
+        env:
+          QA_READ_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$(mktemp -d "$RUNNER_TEMP/next-signed-smoke-XXXXXXXX")"
+          fetch_ok=false
+          cleanup() {
+            if test "$fetch_ok" = false; then
+              # Only the known file in our newly created private directory.
+              rm -f -- "$root/signed.apk" "$root/baseline.apk"
+              rmdir -- "$root" || true
+            fi
+          }
+          trap cleanup EXIT
+          python3 .github/qa/stove-v109-upgrade.py fetch .github/qa/next-signed-smoke-pins.json "$root"
+          printf 'NEXT_SMOKE_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
+          fetch_ok=true
+      - name: Install signed APK and run owned API34 smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          bash .github/qa/next-signed-smoke.sh "$NEXT_SMOKE_ROOT" .github/qa/stove-v109-upgrade.py .github/qa/next-signed-smoke-pins.json
