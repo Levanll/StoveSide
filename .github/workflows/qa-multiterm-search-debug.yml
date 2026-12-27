@@ -1,0 +1,200 @@
+name: Next multi-term recipe search QA (isolated)
+on:
+  push:
+    branches:
+      - qa/stove-next-multiterm-search-debug-v2-20261227
+permissions:
+  contents: read
+jobs:
+  debug-multiterm-search:
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-next-multiterm-search-debug-v2-20261227'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact fixture
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify exact product and isolated fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = '07cf31184c2d45ed9b92ba91ba8bbdaedbf000c9'
+          test "$(git rev-parse 'HEAD^^{tree}')" = 'b1bac464dba9b5329604c9de0ec72698e7955433'
+          test "$(git show -s --format=%P HEAD^)" = 'f1bf9920892a7383dccebdcc455e9a71e27b145f'
+          test "$(git rev-parse 'HEAD^^^{tree}')" = 'a0c042265031d0421a0ea77243d968fcb54a108f'
+          test "$(git rev-parse HEAD^:app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeSearch.kt)" = '1b5fd1445e794e452b4f6ab043fa4a44c845658e'
+          test "$(git rev-parse HEAD^:app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt)" = '4b71f22b0d6dc81a7f1d2ee87ad4091ee7db0bcd'
+          test "$(git rev-parse HEAD^:app/src/test/java/cn/levanll/stoveside/RecipeSearchTest.kt)" = 'c19fff180d32978a0f7144334cacf583f219190e'
+          test "$(git rev-parse HEAD^:app/src/main/java/cn/levanll/stoveside/data/dao/StoveDao.kt)" = 'ea805c3e02012af3b865a5fd0ee40fcda82fff3c'
+          python3 - <<'PY'
+          import subprocess
+          def diff(left,right,extra=()):
+              return set(subprocess.check_output(["git","diff","--name-only",*extra,left,right],text=True).splitlines())
+          product={"app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeSearch.kt","app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt","app/src/test/java/cn/levanll/stoveside/RecipeSearchTest.kt"}
+          assert diff("HEAD^^","HEAD^")==product and diff("HEAD^^","HEAD^",("--diff-filter=M",))==product
+          fixture={".github/qa/multiterm-search-debug.py",".github/qa/recipe_reader_base.py",
+                   ".github/qa/recipe-reader-debug.sh",".github/qa/reader_db_contract.py",
+                   ".github/qa/test_reader_db_contract.py",".github/qa/copy_prefs_contract.py",
+                   ".github/qa/test_copy_prefs_contract.py",".github/workflows/qa-multiterm-search-debug.yml"}
+          assert diff("HEAD^","HEAD")==fixture and diff("HEAD^","HEAD",("--diff-filter=A",))==fixture
+          PY
+          test ! -e keystore/keystore.properties
+          test ! -e keystore/release.jks
+          python3 .github/qa/test_reader_db_contract.py
+          echo 'QA_SEARCH_DB_CONTRACT_ORACLE=PASS'
+          python3 .github/qa/test_copy_prefs_contract.py
+          echo 'QA_SEARCH_PREFS_CONTRACT_ORACLE=PASS'
+          python3 - <<'PY'
+          import importlib.util, sys
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          sys.dont_write_bytecode=True
+          sys.path.insert(0,str(Path(".github/qa").resolve()))
+          spec=importlib.util.spec_from_file_location("search_fixture",Path(".github/qa/multiterm-search-debug.py"))
+          m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+          d=m.SearchDevice("emulator-5562","stove",Path("."));d.width=1080;d.height=1920;d.density=360
+          def node(parent,bounds,**kw):
+              attrs={"package":d.pkg,"bounds":bounds,"enabled":"true","clickable":"false",
+                     "scrollable":"false","class":"android.view.View","text":"","content-desc":"","focused":"false"}
+              attrs.update(kw)
+              return ET.SubElement(parent,"node",attrs)
+          def scene(expected="",defect="",names=("TomatoSoup",)):
+              r=ET.Element("hierarchy");root=node(r,"[0,0][1080,1920]")
+              body=node(root,"[36,100][1044,1450]")
+              group=node(body,"[36,160][1044,440]")
+              label,helptext=d.words(True)[1:3]
+              field=node(group,"[36,160][1044,350]",text=(expected or label),
+                         **{"class":"android.widget.EditText","focused":"true"})
+              if expected:node(group,"[800,180][1036,330]",text="Clear",clickable="true")
+              node(group,"[36,360][1044,440]",text=helptext)
+              if defect=="foreign":node(group,"[40,360][100,440]",package="foreign")
+              if defect=="extra_field":node(group,"[40,160][200,350]",**{"class":"android.widget.EditText"})
+              for i,name in enumerate(names):
+                  top=480+i*270;card=node(body,f"[36,{top}][1044,{top+250}]")
+                  node(card,f"[50,{top}][590,{top+60}]",text=name)
+                  node(card,f"[50,{top+70}][500,{top+150}]",text="View steps",
+                       **{"content-desc":"View steps: "+name,"clickable":"true"})
+                  node(card,f"[50,{top+170}][590,{top+230}]",text=dict(m.RECIPES)[name])
+                  for x,label in ((650,"Cook: "),(850,"Delete recipe: ")):
+                      node(card,f"[{x},{top+20}][{x+130},{top+150}]",**{"content-desc":label+name,"clickable":"true"})
+              if defect=="unknown_card":node(body,"[40,850][400,960]",**{"content-desc":"Cook: Unknown"})
+              if defect=="extra_card":node(body,"[40,850][400,960]",text="View steps")
+              node(root,"[700,1500][1040,1610]",text="New recipe",clickable="true")
+              if defect=="note_missing":
+                  for card in list(body):
+                      for z in list(card):
+                          if z.get("text")=="Keep chilled":card.remove(z)
+              return r
+          assert d.field_scope(scene(),True,"",True) is not None
+          assert d.field_scope(scene("tomato keep"),True,"tomato keep",True) is not None
+          assert d.field_scope(scene("tomato soup"),True,"tomato keep") is None
+          assert d.field_scope(scene(defect="foreign"),True,"") is None
+          assert d.field_scope(scene(defect="extra_field"),True,"") is None
+          assert d.visible_card_names(scene(),True,require_complete=True)==("TomatoSoup",)
+          assert d.visible_card_names(scene(names=()),True,require_complete=True)==()
+          assert d.fixed_create(scene(),True) is not None
+          no_match=scene(names=())
+          assert d.no_match_exact(no_match,True,False) and not d.no_match_exact(no_match,True,True)
+          row=node(list(no_match)[0],"[36,480][1044,590]",text=d.words(True)[4])
+          assert d.no_match_exact(no_match,True,True)
+          row.set("bounds","[0,0][0,0]")
+          assert not d.no_match_exact(no_match,True,True)
+          row.set("bounds","[36,480][1044,590]");row.set("package","foreign")
+          assert not d.no_match_exact(no_match,True,True)
+          for defect in ("unknown_card","extra_card","note_missing"):
+              try:d.visible_card_names(scene(defect=defect),True,require_complete=True)
+              except m.Hold:pass
+              else:raise AssertionError("invalid catalog accepted")
+          component=d.component
+          record="ActivityRecord{123a u0 "+component+" t42}"
+          focus="Window{ef01 u0 "+component+"}"
+          binder="android.os.BinderProxy@b123";uid=10123
+          raw="\n".join(["  Window #0 "+focus+":",
+                "    mDisplayId=0 rootTaskId=42 mSession=Session{5a 2345:u0a10123} mClient="+binder,
+                "    mOwnerUid=10123 showForAllUsers=false package="+d.pkg+" appop=NONE",
+                "    mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION fmt=TRANSLUCENT}",
+                "    mActivityRecord="+record])
+          proof={}
+          assert m.popup_receipt(raw,focus,d.pkg,component,uid,record,activity_only=True,proof=proof)=="OWNED"
+          assert proof=={"client":binder,"pid":"2345"}
+          for old,new in (("mOwnerUid=10123","mOwnerUid=10124"),("ty=BASE_APPLICATION","ty=APPLICATION_PANEL"),
+                          ("u0a10123","u0a10124"),("t42","t43")):
+              assert m.popup_receipt(raw.replace(old,new),focus,d.pkg,component,uid,record,activity_only=True,proof={})!="OWNED"
+          rows="  mResumedActivity: "+record+"\n  topResumedActivity="+record
+          assert m.resumed_record(rows,component)==record
+          assert m.resumed_record(rows+"\n  topResumedActivity="+record.replace("t42","t43"),component) is None
+          receipt=(focus,record,binder,"2345")
+          ime="  mInputShown=true\n  mCurFocusedWindow="+binder+" softInputMode=STATE_UNSPECIFIED|ADJUST_RESIZE client=ClientState{2b mUid=10123 mPid=2345 mSelfReportedDisplayId=0}"
+          assert m.ime_for_base(ime,receipt,uid) is True
+          assert m.ime_for_base("  mInputShown=false",receipt,uid) is False
+          for bad in (ime.replace(binder,"android.os.BinderProxy@a123"),ime.replace("10123","10124"),
+                      ime.replace("2345","2346"),ime.replace("DisplayId=0","DisplayId=1"),
+                      ime+"\n  mInputShown=false",ime+"\n  mInputShown=true","  mInputShown=true"):
+              assert m.ime_for_base(bad,receipt,uid) is None
+          print("QA_SEARCH_SCOPE_AND_IME_ORACLE=PASS")
+          PY
+          echo 'QA_SEARCH_ISOLATED_SCOPE=PASS'
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Existing offline and exact recipe search JVM gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_next_development_guard.py'
+          python3 -m unittest discover -s scripts -p 'test_*release*.py'
+          python3 -m unittest discover -s scripts -p 'test_check_upgrade_metadata.py'
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?SDK unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -d "$sdk_root/build-tools/34.0.0"
+          gradle --no-daemon --no-configuration-cache --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          suites={"cn.levanll.stoveside.RecipeSearchTest":{"emptyQueryMatchesEvenBlankFields","partialNameAndNoteMatchesIgnoreCase","matchesChineseAndTreatsPunctuationLiterally","matchesCanonicalFormsInNamesAndNotes","preservesAccentsWidthAndLiteralMatches","everyExplicitKeywordIsRequiredInEitherOrderOrField","repeatedTermsAndExplicitKotlinWhitespaceDoNotRequireExtraOccurrences","chineseWordsSplitOnlyAtExplicitWhitespace","eachTermPreservesCanonicalCaseAndLiteralPunctuation","previousContiguousLiteralMatchesRemainMatches","previousPhrasePredicatePositiveSetIsContained"}}
+          for suite,expected in suites.items():
+              path=Path("app/build/test-results/testDebugUnitTest/TEST-"+suite+".xml")
+              root=ET.parse(path).getroot()
+              assert root.tag=="testsuite"
+              assert all(root.get(k)==v for k,v in {"tests":str(len(expected)),"failures":"0","errors":"0","skipped":"0"}.items())
+              cases=root.findall("testcase")
+              assert len(cases)==len(expected) and {n.get("name") for n in cases}==expected
+              assert not any(n.find(x) is not None for n in cases for x in ("failure","error","skipped"))
+          print("QA_SEARCH_JVM_NAMED11=PASS")
+          PY
+          echo 'QA_SEARCH_FORMAL=PASS'
+      - name: Run actual fresh hosted API34 read-only recipe search
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD --
+          apk_dir=app/build/outputs/apk/debug
+          mapfile -d '' apks < <(find "$apk_dir" -maxdepth 1 -type f -name '*.apk' -print0)
+          test "${#apks[@]}" -eq 1
+          test "${apks[0]}" = "$apk_dir/app-debug.apk"
+          root="$(mktemp -d "$RUNNER_TEMP/recipe-reader-debug-XXXXXXXX")"
+          copied=false
+          cleanup() {
+            if test "$copied" = false; then
+              rm -f -- "$root/debug.apk"
+              rmdir -- "$root" || true
+            fi
+          }
+          trap cleanup EXIT
+          cp -- "${apks[0]}" "$root/debug.apk"
+          cmp -- "${apks[0]}" "$root/debug.apk"
+          copied=true
+          bash .github/qa/recipe-reader-debug.sh "$root" .github/qa/multiterm-search-debug.py
