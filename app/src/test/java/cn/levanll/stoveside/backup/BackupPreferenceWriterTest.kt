@@ -2,6 +2,11 @@ package cn.levanll.stoveside.backup
 
 import cn.levanll.stoveside.backup.BackupRuntimeBridge.PreferenceTicket
 import cn.levanll.stoveside.backup.BackupProcessFence.Service
+import cn.levanll.stoveside.backup.BackupPreferenceTransition.Key
+import cn.levanll.stoveside.backup.BackupRuntimeBridge.PreferenceWritePermit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
@@ -78,6 +83,44 @@ class BackupPreferenceWriterTest {
         val later=checkNotNull(bridge.launchPreferenceWriter(this,{fail("busy")},{},
             { true },{ assertTrue(it) }))
         later.join()
+        assertTrue(bridge.accounting().ledger.untrackedSafety)
+    }
+
+    @Test fun exactOneShotReservationRejectsConcurrentAndRepeatedRequestsAcrossAdapters() = runBlocking {
+        val bridge=BackupRuntimeBridge()
+        val owner=Any()
+        val other=Any()
+        var old:PreferenceTicket?=null
+        var oldPermit:PreferenceWritePermit?=null
+        fun denied(block:()->Unit) {
+            try { block(); fail("unexpected additional write authority") }
+            catch (_:IllegalStateException) { }
+        }
+        val job=checkNotNull(bridge.launchPreferenceWriter(this,{fail("busy")},{},{ ticket ->
+            old=ticket
+            val permit=bridge.reservePreferenceWrite(ticket,owner,Key.LANG,"en")
+            oldPermit=permit
+            bridge.requirePreferenceWrite(ticket,permit,owner,Key.LANG,"en")
+            // First reservation remains live while a distinct worker attempts
+            // a different adapter and key; no write is authorized twice.
+            coroutineScope {
+                async(Dispatchers.Default) {
+                    denied { bridge.reservePreferenceWrite(ticket,other,Key.ALARM,"notification") }
+                }.await()
+            }
+            denied { bridge.reservePreferenceWrite(ticket,owner,Key.LANG,"en") }
+            denied { bridge.requirePreferenceWrite(ticket,permit,other,Key.LANG,"en") }
+            denied { bridge.requirePreferenceWrite(ticket,permit,owner,Key.LANG,"zh") }
+            denied { bridge.requirePreferenceWrite(ticket,permit,owner,Key.ALARM,"en") }
+            val fabricated=PreferenceWritePermit(owner,Key.LANG,"en")
+            denied { bridge.requirePreferenceWrite(ticket,fabricated,owner,Key.LANG,"en") }
+            false // physical uncertainty never resets the reservation
+        },{ assertFalse(it) }))
+        job.join()
+        val ticket=checkNotNull(old)
+        val permit=checkNotNull(oldPermit)
+        denied { bridge.reservePreferenceWrite(ticket,owner,Key.LANG,"en") }
+        denied { bridge.requirePreferenceWrite(ticket,permit,owner,Key.LANG,"en") }
         assertTrue(bridge.accounting().ledger.untrackedSafety)
     }
 

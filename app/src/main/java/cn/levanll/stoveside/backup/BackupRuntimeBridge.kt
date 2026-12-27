@@ -7,6 +7,7 @@ import cn.levanll.stoveside.backup.BackupProcessFence.WorkTicket
 import cn.levanll.stoveside.backup.BackupProcessFence.RuntimeOrdinary
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -46,17 +47,55 @@ internal class BackupRuntimeBridge {
         return launch(scope,tracked,Work.COOK_OR_RECIPE,{ ticket.retire(writerStamp) }) { body(ticket) }
     }
 
+    /** Exact immutable one-use physical edit reservation; not an import permit. */
+    class PreferenceWritePermit internal constructor(
+        internal val adapter: Any,
+        internal val key: BackupPreferenceTransition.Key,
+        internal val value: String,
+    )
+
     /** Inactive exact capability for one physical preference callback only. */
     class PreferenceTicket internal constructor(private val stamp: Any, internal val tracked: WorkTicket?) {
         private val active = AtomicBoolean(false)
+        private val reserved = AtomicReference<PreferenceWritePermit?>(null)
         internal fun activate(expected: Any) { check(stamp === expected && active.compareAndSet(false,true)) }
         internal fun belongsTo(expected: Any) = stamp === expected && active.get()
         internal fun retire(expected: Any) { if (stamp === expected) active.set(false) }
+
+        internal fun reserve(expected: Any,adapter: Any,key: BackupPreferenceTransition.Key,
+                             value: String): PreferenceWritePermit {
+            check(belongsTo(expected))
+            val permit=PreferenceWritePermit(adapter,key,value)
+            check(reserved.compareAndSet(null,permit))
+            // Never reset: even revoked/false/thrown physical work can have effects.
+            check(belongsTo(expected))
+            return permit
+        }
+
+        internal fun owns(expected: Any,permit: PreferenceWritePermit): Boolean =
+            belongsTo(expected) && reserved.get() === permit
     }
 
     fun requirePreferenceWriter(ticket: PreferenceTicket) {
         check(ticket.belongsTo(preferenceStamp) &&
             (ticket.tracked == null || ledger.workStillOwned(ticket.tracked,Work.PREFERENCE)))
+    }
+
+    /** One physical reservation across every adapter instance and thread. */
+    fun reservePreferenceWrite(ticket: PreferenceTicket,adapter: Any,
+                               key: BackupPreferenceTransition.Key,value: String): PreferenceWritePermit {
+        requirePreferenceWriter(ticket)
+        require(BackupPreferenceTransition.capture(mapOf(key.wire to value)) != null)
+        val permit=ticket.reserve(preferenceStamp,adapter,key,value)
+        requirePreferenceWrite(ticket,permit,adapter,key,value)
+        return permit
+    }
+
+    fun requirePreferenceWrite(ticket: PreferenceTicket,permit: PreferenceWritePermit,adapter: Any,
+                               key: BackupPreferenceTransition.Key,value: String) {
+        requirePreferenceWriter(ticket)
+        check(ticket.owns(preferenceStamp,permit) &&
+            permit.adapter === adapter && permit.key == key && permit.value == value)
     }
 
     /**
