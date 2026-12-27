@@ -50,6 +50,7 @@ internal class BackupImportAdmission {
 
     class SnapshotPermit internal constructor(val baseline: Baseline)
     class ArchiveAttempt internal constructor()
+    class RoomAttempt internal constructor()
 
     /**
      * Values are assertions from a future independently verified archive
@@ -96,6 +97,9 @@ internal class BackupImportAdmission {
         var mintedArchive: SnapshotReceipt? = null
         var archive: SnapshotReceipt? = null
         var commit: CommitPermit? = null
+        var roomAttempt: RoomAttempt? = null
+        var roomObservation: TransactionObservation? = null
+        var roomDigest: String? = null
     }
     private var current: Operation? = null
 
@@ -286,6 +290,32 @@ internal class BackupImportAdmission {
         return commit
     }
 
+    /** One exact inactive Room attempt; no new attempt after failure or rollback. */
+    @Synchronized internal fun claimRoomAttempt(owner: Owner, permit: CommitPermit): RoomAttempt? {
+        val op = owned(owner, Phase.COMMIT) ?: return null
+        if (op.commit !== permit || op.roomAttempt != null) return null
+        return RoomAttempt().also { op.roomAttempt = it }
+    }
+
+    @Synchronized internal fun roomAttemptStillOwned(owner: Owner, permit: CommitPermit,
+                                                    attempt: RoomAttempt): Boolean {
+        val op = owned(owner, Phase.COMMIT) ?: return false
+        return op.commit === permit && op.roomAttempt === attempt && op.roomObservation == null
+    }
+
+    /** Only the exact drained worker registers a verified terminal observation. */
+    @Synchronized internal fun finishRoomAttempt(owner: Owner, permit: CommitPermit, attempt: RoomAttempt,
+                                                 observation: TransactionObservation, digest: String): Boolean {
+        val op = owned(owner, Phase.COMMIT) ?: return false
+        if (!roomAttemptStillOwned(owner,permit,attempt) || !isDigest(digest) ||
+            observation == TransactionObservation.UNKNOWN ||
+            (observation == TransactionObservation.ROLLED_BACK && digest != permit.baseline.typedStateSha256)
+        ) return false
+        op.roomObservation = observation
+        op.roomDigest = digest
+        return true
+    }
+
     /**
      * A commit reservation cannot be cancelled as if no write started.
      * It owns admission until its adapter reports a terminal observation.
@@ -316,6 +346,8 @@ internal class BackupImportAdmission {
     ): FinishResult {
         val op = owned(owner, Phase.COMMIT) ?: return FinishResult.STALE
         if (op.commit !== permit) return FinishResult.STALE
+        if (op.roomAttempt != null && (op.roomObservation != observation || op.roomDigest != observedTypedStateSha256))
+            return FinishResult.STALE
         val result = when {
             observedTypedStateSha256 == null || !isDigest(observedTypedStateSha256) -> FinishResult.UNCONFIRMED
             observation == TransactionObservation.ROLLED_BACK &&

@@ -9,6 +9,7 @@ import java.io.Writer
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.CancellationException
 
 /**
  * Stage C1: fixed read plan and exact typed witness, tested through a
@@ -83,8 +84,14 @@ internal object BackupStateWitness {
     interface Source { fun withCoherentRead(read: (Session) -> Unit): Boolean }
 
     enum class Failure { OWNERSHIP, UNSUPPORTED_STATE, LIMIT, READ_FAILED }
+    /** Detached, bounded capture of every typed query and relevant preference. */
+    data class Detail internal constructor(val rows: Map<String, List<Row>>, val prefs: Prefs)
     sealed interface Result {
-        data class Ready(val baseline: Baseline, val v1Projection: BackupFile) : Result
+        data class Ready(
+            val baseline: Baseline,
+            val v1Projection: BackupFile,
+            val detail: Detail? = null, // synthetic protocol witnesses need not carry raw rows
+        ) : Result
         data class Hold(val reason: Failure) : Result
     }
     private class Invalid(val reason: Failure) : RuntimeException()
@@ -102,10 +109,12 @@ internal object BackupStateWitness {
                 if (calls.incrementAndGet() == 1 && Thread.currentThread() === thread) {
                     result = try { captureSession(session) }
                     catch (e: Invalid) { Result.Hold(e.reason) }
+                    catch (e: CancellationException) { throw e }
                     catch (_: Exception) { Result.Hold(Failure.READ_FAILED) }
                 }
             }
-        } catch (_: Exception) { false }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { false }
         return if (closed && calls.get() == 1) result else Result.Hold(Failure.READ_FAILED)
     }
 
@@ -241,7 +250,7 @@ internal object BackupStateWitness {
         )
         val end = s.fence()
         if (!acceptedFence(end) || first.epoch !== end.epoch) own()
-        return Result.Ready(baseline, projection)
+        return Result.Ready(baseline, projection, Detail(Collections.unmodifiableMap(raw), prefs))
     }
 
     private data class Column(val name: String, val type: String = "INTEGER", val nullable: Boolean = false)
