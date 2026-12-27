@@ -1,0 +1,260 @@
+package cn.levanll.stoveside.update
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+/** Actual coroutine Job completion and structured cleanup, no Android/UI/native effects. */
+class OriginalUpdateProcessSessionTest {
+    private class Harness(postAccepts: Boolean = true) {
+        private val main = Thread.currentThread()
+        val queue = ConcurrentLinkedQueue<() -> Unit>()
+        val reports = ArrayList<OriginalUpdateProcessSession.Drained>()
+        val scope = CoroutineScope(SupervisorJob()+Dispatchers.Default)
+        val session = OriginalUpdateProcessSession(
+            requireMain = { check(Thread.currentThread() === main) },
+            postMain = { if (postAccepts) { queue.add(it); true } else false },
+        )
+        fun launch(ticket: OriginalUpdateProcessSession.Ticket,
+            kind: OriginalUpdateProcessSession.Kind=OriginalUpdateProcessSession.Kind.Operation,
+            block: suspend (OriginalUpdateProcessSession.Worker)->Unit,
+        ): OriginalUpdateProcessSession.Handle = requireNotNull(
+            session.launch(ticket,kind,scope,block,{reports.add(it)}))
+        fun drainOne(): () -> Unit {
+            val task = requireNotNull(queue.poll())
+            task()
+            return task
+        }
+        fun joined(handle: OriginalUpdateProcessSession.Handle) {
+            runBlocking { withTimeout(5000) { handle.job.join() } }
+            // Completion hook is synchronous with completion in this fixture,
+            // allow bounded handoff to the independent Main queue.
+            val until=System.nanoTime()+5_000_000_000L
+            while(queue.isEmpty() && System.nanoTime()<until) Thread.yield()
+        }
+    }
+
+    @Test fun retiredWorkerKeepsLeaseUntilActualStructuredCloseAndMainCompletion() {
+        val h=Harness();val first=requireNotNull(h.session.acquire())
+        val entered=CountDownLatch(1);val closing=CountDownLatch(1);val release=CountDownLatch(1)
+        val handle=h.launch(first) { worker ->
+            worker.beforePossibleResource()
+            try {
+                entered.countDown()
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable+Dispatchers.IO) {
+                    closing.countDown()
+                    check(release.await(5,TimeUnit.SECONDS))
+                    worker.cleared()
+                }
+            }
+        }
+        try {
+            assertTrue(entered.await(5,TimeUnit.SECONDS))
+            assertSame(handle.worker,h.session.retire(first))
+            handle.cancel()
+            assertTrue(closing.await(5,TimeUnit.SECONDS))
+            assertFalse(handle.job.isCompleted)
+            assertNull(h.session.acquire())
+            assertTrue(h.queue.isEmpty())
+        } finally { release.countDown() }
+        try {
+            h.joined(handle)
+            assertTrue(handle.job.isCompleted)
+            assertNull(h.session.acquire()) // actual job done but exact Main callback not delivered
+            val old=h.drainOne()
+            val report=h.reports.single()
+            assertEquals(OriginalUpdateProcessSession.Completion.Cancelled,report.completion)
+            assertTrue(report.retired);assertFalse(report.retained);assertFalse(report.publish)
+            val second=requireNotNull(h.session.acquire())
+            old() // stale duplicate exact old completion cannot affect new lease
+            assertTrue(h.session.isLive(second));assertEquals(1,h.reports.size)
+        } finally { h.scope.cancel() }
+    }
+
+    @Test fun retainedResourceBlocksNewRootUntilExactIndependentCleanup() {
+        val h=Harness();val t=requireNotNull(h.session.acquire())
+        try {
+            val handle=h.launch(t) { it.beforePossibleResource();it.retained() }
+            h.joined(handle);h.drainOne()
+            assertTrue(h.reports.single().retained);assertTrue(h.reports.single().publish)
+            assertNull(h.session.retire(t));assertNull(h.session.acquire())
+            assertNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Operation,h.scope,{},{}))
+            val cleanup=h.launch(t,OriginalUpdateProcessSession.Kind.Cleanup) { it.cleared() }
+            h.joined(cleanup);assertNull(h.session.acquire());h.drainOne()
+            assertFalse(h.reports.last().retained);assertTrue(h.reports.last().retired)
+            assertFalse(h.reports.last().publish);assertNotNull(h.session.acquire())
+        } finally { h.scope.cancel() }
+    }
+
+    @Test fun stickyUncertaintyCannotBeClearedByLaterSuccess() {
+        val h=Harness();val t=requireNotNull(h.session.acquire())
+        try {
+            val work=h.launch(t) { it.beforePossibleResource();it.unconfirmed();it.cleared() }
+            h.joined(work);h.drainOne()
+            assertTrue(h.session.isQuarantined())
+            assertEquals(OriginalUpdateProcessSession.Completion.Unconfirmed,h.reports.single().completion)
+            assertFalse(h.reports.single().publish)
+            h.session.retire(t);assertNull(h.session.acquire())
+            assertNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Cleanup,h.scope,{},{}))
+        } finally { h.scope.cancel() }
+    }
+
+    @Test fun missingPhysicalDispositionFailsClosedEvenOnCancellation() {
+        val h=Harness();val t=requireNotNull(h.session.acquire())
+        try {
+            val work=h.launch(t) { it.beforePossibleResource();throw kotlinx.coroutines.CancellationException("fixture") }
+            h.joined(work);h.drainOne()
+            assertTrue(h.session.isQuarantined());assertFalse(h.reports.single().publish)
+            assertEquals(OriginalUpdateProcessSession.Completion.Unconfirmed,h.reports.single().completion)
+            assertNull(h.session.acquire())
+        } finally { h.scope.cancel() }
+    }
+
+    @Test fun alreadyCancelledParentNeverExecutesBlockAndActualCompletionReleases() {
+        val h=Harness();val t=requireNotNull(h.session.acquire())
+        h.scope.cancel()
+        val executed=AtomicBoolean(false)
+        val work=h.launch(t) { executed.set(true) }
+        h.joined(work)
+        assertFalse(executed.get())
+        // Parent cancellation without prior explicit retire must not admit a
+        // publication on an otherwise still-live holder.
+        assertNull(h.session.acquire())
+        h.drainOne()
+        assertEquals(OriginalUpdateProcessSession.Completion.Cancelled,h.reports.single().completion)
+        assertFalse(h.reports.single().publish)
+        assertFalse(h.reports.single().retained)
+        assertTrue(h.session.isLive(t))
+        h.session.retire(t)
+        assertFalse(h.session.isQuarantined());assertNotNull(h.session.acquire())
+    }
+
+    @Test fun cancellationWithVerifiedClearWithoutRetireNeverPublishes() {
+        val h=Harness();val t=requireNotNull(h.session.acquire())
+        try {
+            val work=h.launch(t) {
+                it.beforePossibleResource()
+                it.cleared()
+                throw kotlinx.coroutines.CancellationException("fixture cancelled")
+            }
+            h.joined(work);h.drainOne()
+            assertEquals(OriginalUpdateProcessSession.Completion.Cancelled,h.reports.single().completion)
+            assertFalse(h.reports.single().publish)
+            assertFalse(h.reports.single().retained)
+            assertFalse(h.session.isQuarantined());assertTrue(h.session.isLive(t))
+            h.session.retire(t);assertNotNull(h.session.acquire())
+        } finally { h.scope.cancel() }
+    }
+
+    @Test fun exactRetirementAndReentrantCompletionCannotReleaseReplacement() {
+        val h=Harness();val first=requireNotNull(h.session.acquire())
+        var replacement: OriginalUpdateProcessSession.Ticket?=null
+        try {
+            val handle=requireNotNull(h.session.launch(first,OriginalUpdateProcessSession.Kind.Operation,h.scope,{},{
+                assertTrue(it.retired);assertFalse(it.publish)
+                replacement=h.session.acquire()
+            }))
+            h.joined(handle);h.session.retire(first)
+            val stale=h.drainOne()
+            val second=requireNotNull(replacement)
+            assertTrue(h.session.isLive(second))
+            assertNull(h.session.retire(first))
+            stale();assertTrue(h.session.isLive(second))
+            assertNull(h.session.acquire())
+        } finally { h.scope.cancel() }
+    }
+
+    @Test fun handleCancelAfterPhysicalCompletionButBeforeMainHandoffSuppressesSuccess() {
+        val h=Harness();val t=requireNotNull(h.session.acquire())
+        try {
+            val handle=h.launch(t) {}
+            h.joined(handle)
+            assertTrue(handle.job.isCompleted)
+            handle.cancel() // exact old handle only, no fake completion or stale success
+            h.drainOne()
+            assertFalse(h.reports.single().publish)
+            assertTrue(h.session.isLive(t))
+            h.session.retire(t)
+            assertNotNull(h.session.acquire())
+        } finally { h.scope.cancel() }
+    }
+
+    @Test fun actualParentOrDirectJobCancelBlocksNextCheckpointAfterBlockingEffect() {
+        for (parent in listOf(true,false)) {
+            val h=Harness();val ticket=requireNotNull(h.session.acquire())
+            val entered=CountDownLatch(1);val release=CountDownLatch(1)
+            val nextEffects=AtomicInteger(0)
+            val handle=h.launch(ticket) { worker ->
+                worker.beforePossibleResource()
+                try {
+                    entered.countDown()
+                    check(release.await(5,TimeUnit.SECONDS)) // non-suspending blocking effect
+                    worker.checkpoint()
+                    nextEffects.incrementAndGet() // must never run after actual cancellation
+                } finally { worker.cleared() }
+            }
+            try {
+                assertTrue(entered.await(5,TimeUnit.SECONDS))
+                if(parent) h.scope.cancel() else handle.job.cancel()
+                assertFalse(handle.job.isActive)
+                assertFalse(handle.job.isCompleted)
+                assertNull(h.session.acquire())
+                assertTrue(h.queue.isEmpty())
+            } finally { release.countDown() }
+            try {
+                h.joined(handle)
+                assertEquals(0,nextEffects.get());assertNull(h.session.acquire())
+                h.drainOne()
+                assertEquals(OriginalUpdateProcessSession.Completion.Cancelled,h.reports.single().completion)
+                assertFalse(h.reports.single().publish);assertFalse(h.reports.single().retained)
+                assertFalse(h.session.isQuarantined());assertTrue(h.session.isLive(ticket))
+                h.session.retire(ticket);assertNotNull(h.session.acquire())
+            } finally { h.scope.cancel() }
+        }
+    }
+
+    @Test fun independentCompletionPostFailureQuarantinesWithoutInventedCompletion() {
+        val h=Harness(postAccepts=false);val t=requireNotNull(h.session.acquire())
+        try {
+            val handle=h.launch(t) {}
+            runBlocking { withTimeout(5000) { handle.job.join() } }
+            val until=System.nanoTime()+5_000_000_000L
+            while(!h.session.isQuarantined() && System.nanoTime()<until) Thread.yield()
+            assertTrue(h.session.isQuarantined());assertTrue(h.reports.isEmpty())
+            h.session.retire(t);assertNull(h.session.acquire())
+        } finally { h.scope.cancel() }
+    }
+
+    @Test fun mainThreadAssertionAndRetainedCompletionCallbackFailure() {
+        val h=Harness();val rejected=AtomicReference<Throwable?>()
+        val other=Thread { try { h.session.acquire();fail("off Main accepted") }
+            catch(t:Throwable) { rejected.set(t) } }
+        other.start();other.join(5000)
+        assertFalse(other.isAlive);assertTrue(rejected.get() is IllegalStateException)
+        val t=requireNotNull(h.session.acquire())
+        try {
+            val work=requireNotNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Operation,h.scope,
+                {it.beforePossibleResource();it.retained()},{throw IllegalStateException("fixture routing failed")}))
+            h.joined(work)
+            try { h.drainOne();fail("expected callback refusal") }
+            catch(e:IllegalStateException) { assertEquals("fixture routing failed",e.message) }
+            assertTrue(h.session.isQuarantined());assertNull(h.session.acquire())
+        } finally { h.scope.cancel() }
+    }
+}
