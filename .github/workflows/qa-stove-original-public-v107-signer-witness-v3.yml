@@ -1,0 +1,324 @@
+name: StoveSide original public v1.0.7 APK signer witness V3
+on:
+  push:
+    branches: [qa/stove-original-public-v107-signer-witness-v3-20261227]
+permissions:
+  contents: read
+concurrency:
+  group: stove-original-public-v107-signer-witness-v3
+  cancel-in-progress: false
+jobs:
+  witness:
+    if: github.repository == 'Levanll/StoveSide'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out exact source-only witness
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: fixture
+      - name: Verify sole pinned diagnostic workflow
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          parent=c683824a0b22388382ab9e290f621465e98badde
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git cat-file -p HEAD | sed -n 's/^parent //p')" == "$parent" ]]
+          [[ "$(git rev-parse "$parent^{tree}")" == 2efa796e85ffa1e5434794372a3608fb68db3322 ]]
+          diff -u <(printf '%s\n' .github/workflows/qa-stove-original-public-v107-signer-witness-v3.yml) <(git diff --name-only "$parent" HEAD | sort)
+          [[ "$(git status --porcelain)" == "" ]]
+          echo ORIGINAL_PUBLIC_SIGNER_SCOPE=PASS
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify exact public APK and full signature only
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+          [[ "$(id -u)" != 0 ]]
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK unavailable}}"
+          aapt="$sdk/build-tools/34.0.0/aapt"
+          apksigner="$sdk/build-tools/34.0.0/apksigner"
+          analyzer="$sdk/cmdline-tools/latest/bin/apkanalyzer"
+          [[ -x "$aapt" && -x "$apksigner" && -x "$analyzer" ]]
+          umask 077
+          runner_temp="$(realpath -e -- "$RUNNER_TEMP")"
+          scratch="$(realpath -e -- "$(mktemp -d "$runner_temp/stove-public-signer.XXXXXXXX")")"
+          scratch_id="$(stat -c '%d:%i' -- "$scratch")"
+          readonly runner_temp scratch scratch_id
+          own_scratch() {
+            [[ -d "$scratch" && ! -L "$scratch" && "$(realpath -e -- "$scratch")" == "$scratch" &&
+               "$(dirname -- "$scratch")" == "$runner_temp" && "$(basename -- "$scratch")" == stove-public-signer.* &&
+               "$(stat -c '%d:%i' -- "$scratch")" == "$scratch_id" ]]
+          }
+          cleanup() {
+            status=$?
+            trap - EXIT
+            set +e
+            if own_scratch && timeout 20s rm -rf --one-file-system -- "$scratch" >/dev/null 2>&1 &&
+                [[ ! -e "$scratch" && ! -L "$scratch" ]]; then
+              echo ORIGINAL_PUBLIC_SIGNER_CLEANUP=PASS
+              if [[ "$status" == 0 ]]; then echo ORIGINAL_PUBLIC_SIGNER_FINAL_GATE=PASS; fi
+            else
+              echo ORIGINAL_PUBLIC_SIGNER_CLEANUP=HOLD
+              status=1
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          own_scratch
+          # Public GET only. No credentials, live app, signing key or installer.
+          timeout 110s python3 - "$scratch" <<'PY'
+          import hashlib, http.client, json, re, ssl, sys, time
+          import urllib.error, urllib.parse, urllib.request
+          from pathlib import Path
+
+          ROOT = Path(sys.argv[1])
+          API = "https://api.github.com/repos/Levanll/StoveSide"
+          BASE = "https://github.com/Levanll/StoveSide/releases/download/v1.0.7/"
+          APK = ("StoveSide-1.0.7.apk", 779303248, 10086416, "d5a98668c37621e23bd9489512e05f01481dd19dee2499e92722f11d0d39575d")
+          SUM = ("SHA256SUMS", 779303418, 87, "e19221baa02fe5663b14b51cd4e5a832304d4b611c5a81467649d2d4a1b6f623")
+          CDN = "release-assets.githubusercontent.com"
+          PATH = re.compile(r"/github-production-release-asset/1454296509/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+          DEADLINE = time.monotonic() + 100
+          class Hold(Exception):
+              pass
+          def need(ok):
+              if not ok: raise Hold()
+          def budget():
+              left = DEADLINE - time.monotonic()
+              need(left > 0)
+              return min(20, left)
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          opener = None
+          def open_public(url, accept):
+              request = urllib.request.Request(url, method="GET", headers={
+                  "Accept": accept, "Accept-Encoding": "identity", "User-Agent": "StoveSide-public-signer-witness",
+              })
+              try:
+                  return opener.open(request, timeout=budget())
+              except urllib.error.HTTPError as exc:
+                  return exc
+          def unique_header(headers, name):
+              values = headers.get_all(name, [])
+              need(len(values) <= 1)
+              return values[0] if values else None
+          def allowed_location(raw):
+              need(isinstance(raw, str) and 1 <= len(raw) <= 8192 and all(33 <= ord(c) <= 126 and c != "\\" for c in raw))
+              need(raw.startswith("https://release-assets.githubusercontent.com/"))
+              u = urllib.parse.urlsplit(raw)
+              need(u.scheme == "https" and u.netloc == CDN and u.hostname == CDN and u.port is None and
+                   u.username is None and u.password is None and not u.fragment and "#" not in raw and
+                   PATH.fullmatch(u.path) is not None and bool(u.query))
+              need(re.search(r"%(?![0-9A-Fa-f]{2})", u.query) is None)
+              for escape in re.findall(r"%([0-9A-Fa-f]{2})", u.query):
+                  v = int(escape, 16)
+                  need(v >= 32 and v not in (0x5c, 0x7f))
+              return raw
+          def get_bytes(url, cap, expected, redirect, accept):
+              need(0 < cap <= APK[2])
+              with open_public(url, accept) as first:
+                  need(first.geturl() == url)
+                  status = first.getcode()
+                  if status == 302 and redirect:
+                      target = allowed_location(unique_header(first.headers, "Location"))
+                  else:
+                      need(status == 200)
+                      return body(first, cap, expected)
+              # First response closed before the one exact approved hop.
+              budget()
+              with open_public(target, accept) as second:
+                  need(second.geturl() == target and second.getcode() == 200)
+                  return body(second, cap, expected)
+          def body(response, cap, expected):
+              need(unique_header(response.headers, "Location") is None)
+              encoding = unique_header(response.headers, "Content-Encoding")
+              need(encoding in (None, "identity"))
+              transfer = unique_header(response.headers, "Transfer-Encoding")
+              length = unique_header(response.headers, "Content-Length")
+              need(transfer in (None, "chunked") and not (transfer is not None and length is not None))
+              if length is not None:
+                  need(re.fullmatch(r"[1-9][0-9]{0,15}", length) is not None)
+                  length = int(length)
+                  need(length <= cap and (expected is None or length == expected))
+              limit = min(cap, expected if expected is not None else cap, length if length is not None else cap)
+              out = bytearray()
+              while True:
+                  budget()
+                  part = response.read(min(65536, limit-len(out)+1))
+                  budget()
+                  if not part: break
+                  need(len(part) <= limit-len(out))
+                  out.extend(part)
+              need(bool(out) and (expected is None or len(out) == expected) and
+                   (length is None or len(out) == length))
+              return bytes(out)
+          def no_duplicates(pairs):
+              obj = {}
+              for k,v in pairs:
+                  need(k not in obj)
+                  obj[k] = v
+              return obj
+          def metadata(data):
+              j = json.loads(data.decode("utf-8", errors="strict"), object_pairs_hook=no_duplicates,
+                             parse_constant=lambda _: (_ for _ in ()).throw(Hold()))
+              need(isinstance(j, dict) and type(j.get("id")) is int and j["id"] == 454499384 and
+                   j.get("tag_name") == "v1.0.7" and j.get("draft") is False and j.get("prerelease") is False and
+                   j.get("url") == API + "/releases/454499384")
+              assets = j.get("assets")
+              need(isinstance(assets, list) and len(assets) == 2)
+              for name, aid, size, digest in (APK,SUM):
+                  matches = [x for x in assets if isinstance(x, dict) and x.get("name") == name]
+                  need(len(matches) == 1)
+                  a = matches[0]
+                  need(type(a.get("id")) is int and a["id"] == aid and type(a.get("size")) is int and a["size"] == size and
+                       a.get("digest") == "sha256:" + digest and a.get("state") == "uploaded" and
+                       a.get("url") == API + "/releases/assets/" + str(aid) and a.get("browser_download_url") == BASE + name)
+          stage = "DIRECT_TLS_CONFIG"
+          try:
+              # Do not bypass any configured proxy route or expose its content.
+              # This disposable runner lane is admitted only with no proxy config.
+              proxies = urllib.request.getproxies()
+              need(isinstance(proxies, dict) and not proxies)
+              opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+              print("ORIGINAL_PUBLIC_SIGNER_DIRECT_TLS_CONFIG=PASS")
+              stage = "METADATA"
+              metadata(get_bytes(API + "/releases/454499384", 256*1024, None, False, "application/vnd.github+json"))
+              print("ORIGINAL_PUBLIC_SIGNER_METADATA=PASS")
+              for name, aid, size, digest in (SUM,APK):
+                  stage = "CHECKSUM" if name == SUM[0] else "APK_BYTES"
+                  raw = get_bytes(BASE + name, size, size, True, "application/octet-stream")
+                  need(hashlib.sha256(raw).hexdigest() == digest)
+                  if name == SUM[0]:
+                      need(raw == (APK[3] + "  " + APK[0] + "\r\n").encode("ascii"))
+                  else:
+                      with (ROOT / "original.apk").open("xb") as f:
+                          need(f.write(raw) == size)
+                      need((ROOT / "original.apk").stat().st_size == size)
+                  print("ORIGINAL_PUBLIC_SIGNER_" + stage + "_SHA256=" + hashlib.sha256(raw).hexdigest())
+                  print("ORIGINAL_PUBLIC_SIGNER_" + stage + "_SIZE=" + str(len(raw)))
+                  print("ORIGINAL_PUBLIC_SIGNER_" + stage + "=PASS")
+          except Exception:
+              print("ORIGINAL_PUBLIC_SIGNER_" + stage + "=HOLD")
+              raise SystemExit(2)
+          PY
+          own_scratch
+          apk="$scratch/original.apk"
+          [[ -f "$apk" && ! -L "$apk" && "$(stat -c '%s' -- "$apk")" == 10086416 ]]
+          [[ "$(sha256sum "$apk" | cut -d ' ' -f1)" == d5a98668c37621e23bd9489512e05f01481dd19dee2499e92722f11d0d39575d ]]
+          if ! timeout 30s "$aapt" dump badging "$apk" > "$scratch/badging" 2> "$scratch/tool.stderr"; then
+            echo ORIGINAL_PUBLIC_SIGNER_BADGING=HOLD; exit 2
+          fi
+          if ! timeout 30s "$analyzer" manifest print "$apk" > "$scratch/manifest.xml" 2> "$scratch/tool.stderr"; then
+            echo ORIGINAL_PUBLIC_SIGNER_MANIFEST=HOLD; exit 2
+          fi
+          if ! timeout 40s "$apksigner" verify --min-sdk-version 24 --verbose --print-certs "$apk" > "$scratch/signers" 2> "$scratch/tool.stderr"; then
+            echo ORIGINAL_PUBLIC_SIGNER_CRYPTO=HOLD; exit 2
+          fi
+          for range in 24:27 28:32 33:34; do
+            lo="${range%:*}"
+            hi="${range#*:}"
+            own_scratch
+            [[ "$(sha256sum "$apk" | cut -d ' ' -f1)" == d5a98668c37621e23bd9489512e05f01481dd19dee2499e92722f11d0d39575d ]]
+            if ! timeout 40s "$apksigner" verify --min-sdk-version "$lo" --max-sdk-version "$hi" --verbose --print-certs "$apk" > "$scratch/signers-$lo-$hi" 2> "$scratch/tool.stderr"; then
+              printf 'ORIGINAL_PUBLIC_SIGNER_SDK_%s_%s=HOLD\n' "$lo" "$hi"
+              exit 2
+            fi
+            [[ "$(sha256sum "$apk" | cut -d ' ' -f1)" == d5a98668c37621e23bd9489512e05f01481dd19dee2499e92722f11d0d39575d ]]
+          done
+          timeout 15s python3 - "$scratch" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          A = "{http://schemas.android.com/apk/res/android}"
+          def need(ok):
+              if not ok: raise ValueError()
+          def read(name):
+              p = root / name
+              need(p.is_file() and not p.is_symlink() and 0 < p.stat().st_size <= 1024*1024)
+              return p.read_text(encoding="utf-8", errors="strict")
+          stage = "APK_IDENTITY"
+          try:
+              badging = read("badging").splitlines()
+              package = [x for x in badging if x.startswith("package: ")]
+              need(len(package) == 1 and re.match(r"^package: name='cn\.levanll\.stoveside' versionCode='8' versionName='1\.0\.7'(?: |$)", package[0]))
+              need([x for x in badging if x.startswith("sdkVersion:")] == ["sdkVersion:'24'"])
+              need([x for x in badging if x.startswith("targetSdkVersion:")] == ["targetSdkVersion:'34'"])
+              need("application-debuggable" not in badging)
+              xml = read("manifest.xml")
+              need("<!DOCTYPE" not in xml.upper() and "<!ENTITY" not in xml.upper())
+              m = ET.fromstring(xml)
+              need(m.tag == "manifest" and m.get("package") == "cn.levanll.stoveside" and
+                   m.get(A+"versionCode") == "8" and m.get(A+"versionName") == "1.0.7" and
+                   m.get("split") is None and m.get(A+"versionCodeMajor") in (None,"0") and not m.findall("uses-split"))
+              applications = m.findall("application")
+              sdk = m.findall("uses-sdk")
+              need(len(applications) == len(sdk) == 1 and applications[0].get(A+"debuggable") in (None,"false") and
+                   sdk[0].get(A+"minSdkVersion") == "24" and sdk[0].get(A+"targetSdkVersion") == "34")
+              print("ORIGINAL_PUBLIC_SIGNER_APK_IDENTITY=PASS:cn.levanll.stoveside:1.0.7:8:24:34:NONDEBUG")
+              stage = "CRYPTO"
+              def signer_receipt(name, full=False):
+                  lines = read(name).splitlines()
+                  need(lines.count("Verifies") == 1)
+                  flags = {}
+                  for line in lines:
+                      match = re.fullmatch(r"Verified using v(1|2|3|3\.1|4) scheme \([^)]+\): (true|false)", line)
+                      if match:
+                          v = match.group(1)
+                          need(v not in flags)
+                          flags[v] = match.group(2)
+                  need(all(v in flags for v in ("1","2","3")))
+                  if full:
+                      need(flags["2"] == "true" or flags["3"] == "true")
+                  else:
+                      need(any(flags.get(v) == "true" for v in ("2","3","3.1")))
+                  counts = [x for x in lines if x.startswith("Number of signers:")]
+                  need(len(counts) == 1 and re.fullmatch(r"Number of signers: [1-8]", counts[0]))
+                  count = int(counts[0].split(": ")[1])
+                  digests = {}
+                  for line in lines:
+                      if re.match(r"^Signer #[0-9]+ certificate SHA-256 digest:", line):
+                          match = re.fullmatch(r"Signer #([1-8]) certificate SHA-256 digest: ([0-9a-f]{64})", line)
+                          need(match is not None)
+                          index = int(match.group(1))
+                          need(index not in digests)
+                          digests[index] = match.group(2)
+                  need(set(digests) == set(range(1,count+1)) and len(set(digests.values())) == count)
+                  return flags, count, digests
+              def schemes(flags):
+                  return ",".join("v"+v+":"+flags[v] for v in ("1","2","3","3.1","4") if v in flags)
+              flags, count, digests = signer_receipt("signers", full=True)
+              range_receipts = []
+              for lo,hi in ((24,27),(28,32),(33,34)):
+                  stage = f"SDK_{lo}_{hi}"
+                  f,c,d = signer_receipt(f"signers-{lo}-{hi}")
+                  need(c == count and set(d.values()) == set(digests.values()))
+                  range_receipts.append((stage,schemes(f)))
+              # Do not publish the pin until every exact SDK-range receipt agrees.
+              for range_stage, flags_text in range_receipts:
+                  print("ORIGINAL_PUBLIC_SIGNER_" + range_stage + "_SCHEMES=" + flags_text)
+                  print("ORIGINAL_PUBLIC_SIGNER_" + range_stage + "=PASS")
+              # Only public cert digests, verified schemes and exact package evidence leave scratch.
+              print("ORIGINAL_PUBLIC_SIGNER_SCHEMES=" + schemes(flags))
+              print("ORIGINAL_PUBLIC_SIGNER_COUNT=" + str(count))
+              for index in range(1,count+1):
+                  print("ORIGINAL_PUBLIC_SIGNER_CERT_SHA256=" + str(index) + ":" + digests[index])
+              stage = "CRYPTO"
+              print("ORIGINAL_PUBLIC_SIGNER_CRYPTO=PASS")
+          except Exception:
+              print("ORIGINAL_PUBLIC_SIGNER_" + stage + "=HOLD")
+              raise SystemExit(2)
+          PY
+          [[ "$(sha256sum "$apk" | cut -d ' ' -f1)" == d5a98668c37621e23bd9489512e05f01481dd19dee2499e92722f11d0d39575d ]]
+          echo ORIGINAL_PUBLIC_SIGNER_TERMINAL_BYTES=PASS
