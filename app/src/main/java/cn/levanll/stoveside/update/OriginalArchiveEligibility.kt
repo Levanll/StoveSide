@@ -2,6 +2,7 @@ package cn.levanll.stoveside.update
 
 import java.util.Collections
 import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Original updater C1: pure eligibility and exact reference owner model.
@@ -68,7 +69,11 @@ internal data class OriginalArchiveEvidence(
 )
 
 /** Opaque reference only; future file adapter must prove the same newly owned actual file. */
-internal class OriginalFileToken internal constructor()
+internal class OriginalFileToken internal constructor() {
+    private val stageClaimed = AtomicBoolean(false)
+    /** One exclusive C2 staging attempt across all stage instances for this token. */
+    internal fun claimStage(): Boolean = stageClaimed.compareAndSet(false, true)
+}
 
 internal data class OriginalFileEvidence(
     val token: OriginalFileToken,
