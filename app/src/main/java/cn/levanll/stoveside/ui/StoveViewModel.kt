@@ -8,6 +8,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cn.levanll.stoveside.StoveApp
 import cn.levanll.stoveside.data.StoveRepository
+import cn.levanll.stoveside.data.RecipeCopyRead
+import cn.levanll.stoveside.data.RecipeCopyRequest
+import cn.levanll.stoveside.data.RecipeCopyRequestResult
 import cn.levanll.stoveside.data.dao.RecipeDeleteResult
 import cn.levanll.stoveside.data.dao.RecipeStartResult
 import cn.levanll.stoveside.data.entity.Cook
@@ -21,6 +24,7 @@ import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.service.AlarmAck
 import cn.levanll.stoveside.service.AlarmService
 import cn.levanll.stoveside.service.TimerService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -303,6 +307,22 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- 实例 ----------
 
     internal suspend fun readRecipeSteps(recipeId: Long): List<Step> = repo.stepsOf(recipeId)
+
+    /** Capture an exact displayed recipe as a new draft; never write source rows. */
+    internal suspend fun prepareRecipeCopy(recipe: Recipe, displayedSteps: List<Step>): RecipeCopyRead =
+        withContext(Dispatchers.IO) {
+            when (val request = RecipeCopyRequest.fromDisplayed(recipe, displayedSteps)) {
+                is RecipeCopyRequestResult.Ready -> try {
+                    repo.readRecipeCopyDraft(request.request)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: IllegalStateException) {
+                    RecipeCopyRead.Unavailable
+                }
+                RecipeCopyRequestResult.TooLarge -> RecipeCopyRead.TooLarge
+                RecipeCopyRequestResult.Malformed -> RecipeCopyRead.Malformed
+            }
+        }
 
     internal fun startCook(recipe: Recipe, onResult: (CatalogActionResult) -> Unit) {
         runCatalogAction(onResult) {
