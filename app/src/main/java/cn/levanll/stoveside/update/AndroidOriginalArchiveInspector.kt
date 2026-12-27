@@ -1,0 +1,221 @@
+package cn.levanll.stoveside.update
+
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Process
+import java.security.MessageDigest
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Inactive native archive adapter for one exact C1 download token.
+ * No network, installer, exported path, URI or root/UI integration.
+ * Current checkpoint must throw on revoked exact owner; structured worker
+ * completion and cleanup quarantine are the responsibility of the future bridge.
+ */
+internal class AndroidOriginalArchiveInspector(
+    context: Context,
+    private val ticket: OriginalArchiveEligibilityOwner.Download,
+    private val checkpoint: () -> Unit,
+    clock: () -> Long,
+    source: OriginalPrivateApkStage.ArtifactSource,
+) {
+    private val app = context.applicationContext
+    private val store = AndroidPrivateApkStore(app)
+    private val stage = OriginalPrivateApkStage(ticket, checkpoint, clock, source, store)
+    private val gate = AtomicBoolean(false)
+
+    internal data class MetadataOnly(val packageName: String, val versionName: String, val versionCode: Long)
+    internal data class SignedObservation(
+        val metadata: MetadataOnly,
+        val currentSigners: OriginalSignerSet,
+        val debuggable: Boolean,
+    )
+    internal data class VerifiedInputs(
+        val installed: OriginalInstalledEvidence,
+        val archive: OriginalArchiveEvidence,
+        val file: OriginalFileEvidence,
+    )
+
+    internal fun download(): OriginalPrivateApkStage.Result =
+        serialized(OriginalPrivateApkStage.Result.NotAdmitted) { stage.stage() }
+    internal fun discard(receipt: OriginalPrivateApkStage.Receipt): OriginalPrivateApkStage.Result =
+        serialized(OriginalPrivateApkStage.Result.NotAdmitted) { stage.discard(receipt) }
+
+    companion object {
+        private const val PACKAGE = "cn.levanll.stoveside"
+        private const val DEBUG_PACKAGE = "cn.levanll.stoveside.debug"
+        // Independent old public v1.0.7 APK full apksigner verify, minSDK24,
+        // identical current signer sets API24–27/28–32/33–34:
+        // run 52160539757 / job 161292181558; SHA256 d5a98668...d39575d.
+        private const val SIGNER =
+            "c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a"
+        internal fun trustedOriginalPin(): OriginalSignerPin =
+            checkNotNull(OriginalSignerPin.fromTrustedEvidence(listOf(SIGNER)))
+
+        internal fun knownOwnPackage(context: Context): Boolean =
+            when (context.packageName) {
+                PACKAGE -> !debug(context.applicationInfo)
+                DEBUG_PACKAGE -> debug(context.applicationInfo)
+                else -> false
+            }
+
+        private fun debug(info: ApplicationInfo): Boolean =
+            info.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+
+        @Suppress("DEPRECATION")
+        internal fun signingFlags(): Int =
+            if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
+            else PackageManager.GET_SIGNATURES
+
+        private val HEX = "0123456789abcdef"
+        private fun hash(certificate: ByteArray): String {
+            val bytes = MessageDigest.getInstance("SHA-256").digest(certificate)
+            return buildString(64) {
+                for (b in bytes) {
+                    val u = b.toInt() and 255
+                    append(HEX[u ushr 4]); append(HEX[u and 15])
+                }
+            }
+        }
+    }
+
+    /** Public platform verification of same closed hashed bytes; diagnostic only.
+     * Debug evidence can be observed but cannot supply production eligibility. */
+    internal fun archiveObservation(receipt: OriginalPrivateApkStage.Receipt): SignedObservation? =
+        serialized<SignedObservation?>(null) { safe { signedArchive(receipt) } }
+
+    /** Flags zero deliberately expose metadata only, never signature evidence. */
+    internal fun unsignedMetadataOnly(receipt: OriginalPrivateApkStage.Receipt): MetadataOnly? =
+        serialized<MetadataOnly?>(null) { safe { exactArchive(receipt,0)?.let { metadata(it) } } }
+
+    /** Production current installed witness; no debug pin override or rotation history. */
+    internal fun installedObservation(): OriginalInstalledEvidence? =
+        serialized<OriginalInstalledEvidence?>(null) { safe { installed() } }
+
+    /** C1 input witness only, not an install permission or publication.
+     * Only exact current closed artifact, actual nondebug original binary and
+     * independently pinned full singleton current signer may pass. */
+    internal fun verify(receipt: OriginalPrivateApkStage.Receipt): VerifiedInputs? =
+        serialized<VerifiedInputs?>(null) {
+            safe {
+                if (receipt.download !== ticket || ticket.pin != trustedOriginalPin().fullCurrent ||
+                    !current(receipt)) return@safe null
+                val before = installed() ?: return@safe null
+                if (before != ticket.installed) return@safe null
+                val archive = signedArchive(receipt) ?: return@safe null
+                val after = installed() ?: return@safe null
+                if (after != before || archive.debuggable || archive.metadata.packageName != PACKAGE ||
+                    archive.metadata.versionName != ticket.offer.check.descriptor.versionName ||
+                    archive.metadata.versionCode <= checkNotNull(before.versionCode) ||
+                    archive.currentSigners != ticket.pin || !current(receipt)) return@safe null
+                VerifiedInputs(before, OriginalArchiveEvidence(
+                    archive.metadata.packageName, archive.metadata.versionName, archive.metadata.versionCode,
+                    archive.currentSigners, monolithic = true, signatureVerified = true,
+                ), receipt.file)
+            }
+        }
+
+    private fun current(receipt: OriginalPrivateApkStage.Receipt): Boolean {
+        if (receipt.download !== ticket || receipt.file.token !== ticket.fileToken) return false
+        checkpoint()
+        val exact = (stage.recheck(receipt) as? OriginalPrivateApkStage.Result.Ready)?.receipt === receipt
+        checkpoint()
+        return exact
+    }
+
+    private fun exactArchive(receipt: OriginalPrivateApkStage.Receipt, flags: Int): PackageInfo? {
+        if (!current(receipt)) return null
+        var result: PackageInfo? = null
+        var failure: Throwable? = null
+        try { result = store.archiveInfo(ticket.fileToken, flags, checkpoint) }
+        catch (t: Throwable) { failure = t }
+        // Recheck actual sealed bytes and current worker even on native PM throw.
+        var exact = false
+        try { exact = current(receipt) }
+        catch (t: Throwable) { failure = failure?.let { merge(it,t) } ?: t }
+        failure?.let { throw it }
+        return result.takeIf { exact }
+    }
+
+    private fun signedArchive(receipt: OriginalPrivateApkStage.Receipt): SignedObservation? =
+        exactArchive(receipt, signingFlags())?.let { signed(it) }
+
+    private fun installed(): OriginalInstalledEvidence? {
+        if (app.packageName != PACKAGE || !knownOwnPackage(app) ||
+            app.applicationInfo.uid != Process.myUid()) return null
+        checkpoint()
+        var info: PackageInfo? = null
+        var failure: Throwable? = null
+        try {
+            @Suppress("DEPRECATION")
+            info = app.packageManager.getPackageInfo(PACKAGE, signingFlags())
+        } catch (t: Throwable) { failure = t }
+        try { checkpoint() } catch (t: Throwable) { failure = failure?.let { merge(it,t) } ?: t }
+        failure?.let { throw it }
+        val packageInfo = info ?: return null
+        val observed = signed(packageInfo) ?: return null
+        if (observed.metadata.packageName != PACKAGE || observed.debuggable ||
+            packageInfo.applicationInfo?.uid != Process.myUid() ||
+            observed.currentSigners != trustedOriginalPin().fullCurrent) return null
+        return OriginalInstalledEvidence(observed.metadata.packageName,
+            observed.metadata.versionName, observed.metadata.versionCode, observed.currentSigners)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun metadata(info: PackageInfo): MetadataOnly? {
+        val application = info.applicationInfo ?: return null
+        if (!info.splitNames.isNullOrEmpty() || !application.splitSourceDirs.isNullOrEmpty() ||
+            application.packageName != info.packageName) return null
+        val name = info.versionName ?: return null
+        val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+        if (parseCanonicalUpdateVersion("v$name") != name || code <= 0L ||
+            info.packageName !in setOf(PACKAGE, DEBUG_PACKAGE)) return null
+        return MetadataOnly(info.packageName, name, code)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun signed(info: PackageInfo): SignedObservation? {
+        val metadata = metadata(info) ?: return null
+        val application = info.applicationInfo ?: return null
+        val signers = if (Build.VERSION.SDK_INT >= 28) {
+            val signing = info.signingInfo ?: return null
+            val current = signing.apkContentsSigners ?: return null
+            // Require consistency of the public multiple-signers witness and the
+            // complete current signer array. Never fall back to rotation history.
+            if (current.size !in 1..8 || signing.hasMultipleSigners() != (current.size > 1)) return null
+            current
+        } else info.signatures
+        if (signers == null || signers.size !in 1..8) return null
+        val digests = ArrayList<String>(signers.size)
+        for (signer in signers) {
+            val certificate = signer?.toByteArray() ?: return null
+            if (certificate.size !in 1..32768) return null
+            digests.add(hash(certificate))
+        }
+        return SignedObservation(metadata, OriginalSignerSet.capture(digests) ?: return null, debug(application))
+    }
+
+    private fun <T> serialized(denied: T, block: () -> T): T {
+        if (!gate.compareAndSet(false,true)) return denied
+        try { return block() } finally { gate.set(false) }
+    }
+
+    private inline fun <T> safe(block: () -> T?): T? =
+        try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+
+    private fun priority(t: Throwable) = when {
+        t !is Exception -> 3
+        t is CancellationException -> 2
+        else -> 1
+    }
+    private fun merge(first: Throwable, later: Throwable): Throwable {
+        if (first === later) return first
+        return if (priority(later) > priority(first)) {
+            later.addSuppressed(first); later
+        } else { first.addSuppressed(later); first }
+    }
+}
