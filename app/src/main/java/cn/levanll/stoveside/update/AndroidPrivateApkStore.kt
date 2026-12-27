@@ -99,6 +99,15 @@ internal class AndroidPrivateApkStore(
         return lease.observeArchive(flags, checkpoint)
     }
 
+    /** Internal exact anchored source for the reviewed PackageInstaller copy.
+     * The inspector must first bind the current C2 minted receipt and C1 accepted
+     * witness. No path/URI escapes this store. */
+    internal fun openExactSealedRead(token: OriginalFileToken): InputStream {
+        val lease = owned ?: throw IOException("Private update object unavailable")
+        safe(lease.token === token)
+        return lease.openSealedRead()
+    }
+
     // Test-only access is deliberately not part of the product API: fixture
     // introspects its own synthetic directory via Context and known file count.
     private inner class OwnedLease(

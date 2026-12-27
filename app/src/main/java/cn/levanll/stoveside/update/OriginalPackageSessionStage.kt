@@ -1,0 +1,302 @@
+package cn.levanll.stoveside.update
+
+import android.content.Context
+import android.content.pm.PackageInstaller
+import android.os.Build
+import java.io.Closeable
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Inactive PackageInstaller staging boundary. No commit, IntentSender, user
+ * prompt, permission-setting, package installation or UI caller in this file.
+ * Future exact C3 accepted receipt supplies the anchored source; never a path.
+ * A prepared session is not consent or an install permit.
+ */
+internal class OriginalPackageSessionStage(
+    private val bytes: Long,
+    private val sha256: String,
+    private val checkpoint: () -> Unit,
+    private val source: () -> InputStream,
+    private val onUnconfirmed: () -> Unit,
+    private val port: Port,
+) {
+    interface Port {
+        /** If this throws, allocation identity is unknown: no enumeration/retry. */
+        fun create(bytes: Long): Int
+        fun open(id: Int): Session
+        fun abandon(id: Int)
+        fun absent(id: Int): Boolean
+    }
+
+    interface Session : Closeable {
+        val id: Int
+        fun openWriter(bytes: Long): OutputStream
+        fun fsync(output: OutputStream)
+        fun names(): Array<String>
+        fun openReader(): InputStream
+    }
+
+    class Prepared internal constructor(val sessionId: Int,val bytes: Long,val sha256: String)
+    sealed interface Result {
+        class Ready(val prepared: Prepared): Result
+        data class Rejected(val cleanupVerified: Boolean): Result
+        data class Discarded(val cleanupVerified: Boolean): Result
+        data object NotAdmitted: Result
+    }
+
+    private val gate = AtomicBoolean(false)
+    private var attempted = false
+    private var unknown = false
+    private var id: Int? = null
+    private var session: Session? = null
+    private var prepared: Prepared? = null
+
+    private fun requireSafe(ok:Boolean) {
+        if (!ok) throw IOException("Original install session refused")
+    }
+
+    fun prepare(): Result {
+        if (!gate.compareAndSet(false,true)) return Result.NotAdmitted
+        try {
+            if (attempted) return Result.NotAdmitted
+            attempted = true
+            try {
+                checkpoint()
+                requireSafe(bytes in 1L..OriginalReleaseMetadata.MAX_APK_BYTES && DIGEST.matches(sha256))
+                // The actual create may allocate even if it subsequently throws.
+                val created = try { port.create(bytes) } catch (t:Throwable) { throw markUnconfirmed(t) }
+                if (created <= 0) throw markUnconfirmed(IOException("Original session identity unavailable"))
+                id = created
+                checkpoint()
+                val opened = try { port.open(created) } catch (t:Throwable) { throw markUnconfirmed(t) }
+                // A mismatched handle is not authority to close a foreign
+                // session. Quarantine and clean only the exact created ID.
+                val observedId = try { opened.id } catch (t:Throwable) { throw markUnconfirmed(t) }
+                if (observedId != created) throw markUnconfirmed(IOException("Original session handle mismatch"))
+                session = opened // retain exact handle before owner callback
+                checkpoint()
+                val input = try { source() } catch (t:Throwable) { throw markUnconfirmed(t) }
+                withClose(input) {
+                    checkpoint()
+                    val output = try { opened.openWriter(bytes) }
+                        catch (t:Throwable) { throw markUnconfirmed(t) }
+                    withClose(output) {
+                        checkpoint()
+                        copyExact(input,output)
+                        checkpoint()
+                        opened.fsync(output)
+                        checkpoint()
+                    }
+                }
+                checkpoint()
+                exactNames(opened)
+                val readback = try { opened.openReader() } catch (t:Throwable) { throw markUnconfirmed(t) }
+                // A trusted platform port must return an independent stream, never
+                // the prior source (which has already had its sole close).
+                if (readback === input) throw markUnconfirmed(IOException("Original session readback reused"))
+                withClose(readback) {
+                    checkpoint()
+                    copyExact(readback,null)
+                }
+                exactNames(opened)
+                checkpoint()
+                val ready=Prepared(created,bytes,sha256)
+                prepared=ready
+                return Result.Ready(ready)
+            } catch (t:Throwable) {
+                return reject(t,true)
+            }
+        } finally { gate.set(false) }
+    }
+
+    /** Exact prepared session only; cleanup allowed after revocation, no path or retry. */
+    fun discard(current:Prepared): Result {
+        if (!gate.compareAndSet(false,true)) return Result.NotAdmitted
+        try {
+            if (prepared !== current) return Result.NotAdmitted
+            val result=reject(IOException("Original session retired"),false)
+            return Result.Discarded(result.cleanupVerified)
+        } finally { gate.set(false) }
+    }
+
+    private fun exactNames(opened:Session) {
+        checkpoint()
+        val names=opened.names()
+        requireSafe(names.size==1 && names[0]=="base.apk")
+        checkpoint()
+    }
+
+    private fun copyExact(input:InputStream,output:OutputStream?) {
+        val buffer=ByteArray(8192)
+        val digest=MessageDigest.getInstance("SHA-256")
+        var count=0L
+        while (true) {
+            checkpoint()
+            val requested=minOf(buffer.size.toLong(),bytes-count+1L).toInt()
+            val n=input.read(buffer,0,requested)
+            checkpoint()
+            if (n == -1) break
+            requireSafe(n in 1..requested && n.toLong() <= bytes-count)
+            digest.update(buffer,0,n)
+            if (output != null) {
+                checkpoint()
+                output.write(buffer,0,n)
+                checkpoint()
+            }
+            count += n
+        }
+        requireSafe(count==bytes && hex(digest.digest())==sha256)
+        checkpoint()
+    }
+
+    private fun <T:Closeable> withClose(resource:T,block:()->Unit) {
+        var failure:Throwable?=null
+        try { block() } catch (t:Throwable) { failure=t }
+        try { resource.close() } catch (t:Throwable) {
+            val previous=failure
+            failure=markUnconfirmed(if(previous==null)t else merge(previous,t))
+        }
+        try { checkpoint() } catch (stale:Throwable) {
+            failure=failure?.let { merge(it,stale) } ?: stale
+        }
+        failure?.let { throw it }
+    }
+
+    private fun reject(t:Throwable,recheckOwner:Boolean): Result.Rejected {
+        val ownedId=id
+        val opened=session
+        // Detach exact refs before the only cleanup attempt.
+        id=null;session=null;prepared=null
+        var failure=t
+        if (opened != null) {
+            try { opened.close() }
+            catch (close:Throwable) { failure=markUnconfirmed(merge(failure,close)) }
+        }
+        if (ownedId != null) {
+            // Known exact created session ID only. No getMySessions enumeration,
+            // no abandon by a foreign/opened handle identity, no retry.
+            try {
+                port.abandon(ownedId)
+                if (!port.absent(ownedId)) throw IOException("Original session cleanup unconfirmed")
+            } catch (cleanup:Throwable) { failure=markUnconfirmed(merge(failure,cleanup)) }
+        }
+        if (recheckOwner) try { checkpoint() } catch (stale:Throwable) { failure=merge(failure,stale) }
+        if (failure is CancellationException || failure !is Exception) throw failure
+        return Result.Rejected(!unknown)
+    }
+
+    private fun markUnconfirmed(t:Throwable):Throwable {
+        if (unknown) return t
+        unknown=true
+        return try { onUnconfirmed();t } catch (notification:Throwable) { merge(t,notification) }
+    }
+
+    private fun priority(t:Throwable)=when {
+        t !is Exception -> 3
+        t is CancellationException -> 2
+        else -> 1
+    }
+    private fun merge(first:Throwable,next:Throwable):Throwable {
+        if (first===next) return first
+        return if (priority(next)>priority(first)) { next.addSuppressed(first);next }
+        else { first.addSuppressed(next);first }
+    }
+
+    private companion object {
+        val DIGEST=Regex("[0-9a-f]{64}")
+        const val HEX="0123456789abcdef"
+        fun hex(data:ByteArray):String=buildString(data.size*2) {
+            for (b in data) { val u=b.toInt() and 255;append(HEX[u ushr 4]);append(HEX[u and 15]) }
+        }
+    }
+}
+
+/**
+ * Actual public Android PackageInstaller port. The known own .debug package
+ * is permitted only for isolated stage/hash/abandon diagnostics; production
+ * C3 acceptance still requires exact original package/signature/nondebug.
+ * This port deliberately has no commit method.
+ */
+internal class AndroidOriginalPackageSessionPort(context:Context): OriginalPackageSessionStage.Port {
+    private val app=context.applicationContext
+    private val installer=app.packageManager.packageInstaller
+    private var attempted=false
+    private var ownedId:Int?=null
+    private var opened=false
+    private var abandoned=false
+
+    override fun create(bytes:Long):Int {
+        check(!attempted && AndroidOriginalArchiveInspector.knownOwnPackage(app) &&
+            app.applicationInfo.uid==android.os.Process.myUid() &&
+            bytes in 1L..OriginalReleaseMetadata.MAX_APK_BYTES)
+        attempted=true
+        val params=PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(app.packageName)
+            setSize(bytes)
+            if (Build.VERSION.SDK_INT >= 31)
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+        }
+        // No hidden downgrade flag, preapproval, silent installer/device-owner
+        // or multi-package configuration. Future commit separately reviewed.
+        val id=installer.createSession(params)
+        check(id>0)
+        ownedId=id
+        return id
+    }
+
+    override fun open(id:Int):OriginalPackageSessionStage.Session {
+        check(ownedId==id && !opened && !abandoned)
+        opened=true
+        val exactId=id
+        val native=installer.openSession(exactId)
+        try { return object:OriginalPackageSessionStage.Session {
+            override val id=exactId
+            private val closed=AtomicBoolean(false)
+            override fun openWriter(bytes:Long):OutputStream {
+                check(!closed.get())
+                return native.openWrite("base.apk",0L,bytes)
+            }
+            override fun fsync(output:OutputStream) {
+                check(!closed.get());native.fsync(output)
+            }
+            override fun names():Array<String> {
+                check(!closed.get());return native.names
+            }
+            override fun openReader():InputStream {
+                check(!closed.get());return native.openRead("base.apk")
+            }
+            override fun close() { if (closed.compareAndSet(false,true)) native.close() }
+        } } catch (t:Throwable) {
+            // Returned native object is already owned; wrapper allocation
+            // failure still owes its single actual close attempt.
+            try { native.close() } catch (close:Throwable) {
+                if (close !== t) {
+                    fun priority(e:Throwable)=when {
+                        e !is Exception -> 3
+                        e is CancellationException -> 2
+                        else -> 1
+                    }
+                    if (priority(close)>priority(t)) { close.addSuppressed(t);throw close }
+                    t.addSuppressed(close)
+                }
+            }
+            throw t
+        }
+    }
+
+    override fun abandon(id:Int) {
+        check(ownedId==id && !abandoned)
+        abandoned=true
+        installer.abandonSession(id)
+    }
+
+    override fun absent(id:Int):Boolean {
+        check(ownedId==id && abandoned)
+        return installer.getSessionInfo(id)==null
+    }
+}

@@ -22,11 +22,19 @@ internal class AndroidOriginalArchiveInspector(
     private val checkpoint: () -> Unit,
     clock: () -> Long,
     source: OriginalPrivateApkStage.ArtifactSource,
+    /** Actual integration must bind exact process worker sticky quarantine. */
+    private val onUnconfirmedCleanup: () -> Unit = {},
 ) {
     private val app = context.applicationContext
     private val store = AndroidPrivateApkStore(app)
-    private val stage = OriginalPrivateApkStage(ticket, checkpoint, clock, source, store)
+    private val stage = OriginalPrivateApkStage(ticket, checkpoint, clock, source, store,onUnconfirmedCleanup)
     private val gate = AtomicBoolean(false)
+    private var stagedInstall: PreparedInstallSession? = null
+    private var stagedTarget: OriginalPackageSessionStage? = null
+    private var stagedReceipt: OriginalPackageSessionStage.Prepared? = null
+
+    /** Opaque exact OS session ownership, not an install/commit permit. */
+    internal class PreparedInstallSession internal constructor()
 
     internal data class MetadataOnly(val packageName: String, val versionName: String, val versionCode: Long)
     internal data class SignedObservation(
@@ -43,7 +51,10 @@ internal class AndroidOriginalArchiveInspector(
     internal fun download(): OriginalPrivateApkStage.Result =
         serialized(OriginalPrivateApkStage.Result.NotAdmitted) { stage.stage() }
     internal fun discard(receipt: OriginalPrivateApkStage.Receipt): OriginalPrivateApkStage.Result =
-        serialized(OriginalPrivateApkStage.Result.NotAdmitted) { stage.discard(receipt) }
+        serialized(OriginalPrivateApkStage.Result.NotAdmitted) {
+            if (stagedInstall != null) OriginalPrivateApkStage.Result.NotAdmitted
+            else stage.discard(receipt)
+        }
 
     companion object {
         private const val PACKAGE = "cn.levanll.stoveside"
@@ -86,11 +97,15 @@ internal class AndroidOriginalArchiveInspector(
     /** Public platform verification of same closed hashed bytes; diagnostic only.
      * Debug evidence can be observed but cannot supply production eligibility. */
     internal fun archiveObservation(receipt: OriginalPrivateApkStage.Receipt): SignedObservation? =
-        serialized<SignedObservation?>(null) { safe { signedArchive(receipt) } }
+        serialized<SignedObservation?>(null) {
+            if (stagedInstall != null) null else safe { signedArchive(receipt) }
+        }
 
     /** Flags zero deliberately expose metadata only, never signature evidence. */
     internal fun unsignedMetadataOnly(receipt: OriginalPrivateApkStage.Receipt): MetadataOnly? =
-        serialized<MetadataOnly?>(null) { safe { exactArchive(receipt,0)?.let { metadata(it) } } }
+        serialized<MetadataOnly?>(null) {
+            if (stagedInstall != null) null else safe { exactArchive(receipt,0)?.let { metadata(it) } }
+        }
 
     /** Production current installed witness; no debug pin override or rotation history. */
     internal fun installedObservation(): OriginalInstalledEvidence? =
@@ -101,21 +116,86 @@ internal class AndroidOriginalArchiveInspector(
      * independently pinned full singleton current signer may pass. */
     internal fun verify(receipt: OriginalPrivateApkStage.Receipt): VerifiedInputs? =
         serialized<VerifiedInputs?>(null) {
-            safe {
-                if (receipt.download !== ticket || ticket.pin != trustedOriginalPin().fullCurrent ||
-                    !current(receipt)) return@safe null
-                val before = installed() ?: return@safe null
-                if (before != ticket.installed) return@safe null
-                val archive = signedArchive(receipt) ?: return@safe null
-                val after = installed() ?: return@safe null
-                if (after != before || archive.debuggable || archive.metadata.packageName != PACKAGE ||
-                    archive.metadata.versionName != ticket.offer.check.descriptor.versionName ||
-                    archive.metadata.versionCode <= checkNotNull(before.versionCode) ||
-                    archive.currentSigners != ticket.pin || !current(receipt)) return@safe null
-                VerifiedInputs(before, OriginalArchiveEvidence(
-                    archive.metadata.packageName, archive.metadata.versionName, archive.metadata.versionCode,
-                    archive.currentSigners, monolithic = true, signatureVerified = true,
-                ), receipt.file)
+            if (stagedInstall != null) null else safe { verifyExact(receipt) }
+        }
+
+    private fun verifyExact(receipt: OriginalPrivateApkStage.Receipt): VerifiedInputs? {
+        if (receipt.download !== ticket || ticket.pin != trustedOriginalPin().fullCurrent ||
+            !current(receipt)) return null
+        val before = installed() ?: return null
+        if (before != ticket.installed) return null
+        val archive = signedArchive(receipt) ?: return null
+        val after = installed() ?: return null
+        if (after != before || archive.debuggable || archive.metadata.packageName != PACKAGE ||
+            archive.metadata.versionName != ticket.offer.check.descriptor.versionName ||
+            archive.metadata.versionCode <= checkNotNull(before.versionCode) ||
+            archive.currentSigners != ticket.pin || !current(receipt)) return null
+        return VerifiedInputs(before, OriginalArchiveEvidence(
+            archive.metadata.packageName, archive.metadata.versionName, archive.metadata.versionCode,
+            archive.currentSigners, monolithic = true, signatureVerified = true,
+        ), receipt.file)
+    }
+
+    /** Inactive native session copy, no commit. Future Main C1/worker owner
+     * must explicitly admit this exact current Accepted before calling, bind
+     * checkpoint and quarantine, and retain both file and session until cleanup.
+     * Debug production admission remains impossible. */
+    internal fun prepareInstallSession(
+        accepted: OriginalArchiveEligibilityOwner.Accepted,
+        receipt: OriginalPrivateApkStage.Receipt,
+    ): PreparedInstallSession? = serialized<PreparedInstallSession?>(null) {
+        safe {
+            if (stagedInstall != null || accepted.download !== ticket ||
+                accepted.file != receipt.file || app.packageName != PACKAGE) return@safe null
+            // Read-only permission gate. No permission request/setting/automatic continuation.
+            if (Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) return@safe null
+            val verified = verifyExact(receipt) ?: return@safe null
+            if (accepted.archive != verified.archive || accepted.file != verified.file) return@safe null
+            val bytes = verified.file.length ?: return@safe null
+            val digest = verified.file.sha256 ?: return@safe null
+            val target = OriginalPackageSessionStage(bytes,digest,checkpoint,
+                source = { checkpoint();store.openExactSealedRead(ticket.fileToken) },
+                onUnconfirmed = onUnconfirmedCleanup,
+                port = AndroidOriginalPackageSessionPort(app))
+            val ready = (target.prepare() as? OriginalPackageSessionStage.Result.Ready)?.prepared ?: return@safe null
+            var keep = false
+            var terminal: Throwable? = null
+            try {
+                if (current(receipt) && installed() == verified.installed) {
+                    checkpoint()
+                    val prepared = PreparedInstallSession()
+                    stagedTarget = target
+                    stagedReceipt = ready
+                    stagedInstall = prepared
+                    keep = true
+                    return@safe prepared
+                }
+                null
+            } catch (t: Throwable) {
+                terminal = t
+                throw t
+            } finally {
+                if (!keep) try { target.discard(ready) } catch (cleanup: Throwable) {
+                    throw terminal?.let { merge(it,cleanup) } ?: cleanup
+                }
+            }
+        }
+    }
+
+    /** Exact session first, then caller may explicitly discard exact APK receipt. */
+    internal fun discardInstallSession(current: PreparedInstallSession): OriginalPackageSessionStage.Result =
+        serialized(OriginalPackageSessionStage.Result.NotAdmitted) {
+            if (stagedInstall !== current) OriginalPackageSessionStage.Result.NotAdmitted
+            else {
+                val target = stagedTarget
+                val receipt = stagedReceipt
+                stagedInstall = null
+                stagedTarget = null
+                stagedReceipt = null
+                if (target == null || receipt == null) {
+                    onUnconfirmedCleanup()
+                    OriginalPackageSessionStage.Result.Discarded(false)
+                } else target.discard(receipt)
             }
         }
 
@@ -137,7 +217,15 @@ internal class AndroidOriginalArchiveInspector(
         var exact = false
         try { exact = current(receipt) }
         catch (t: Throwable) { failure = failure?.let { merge(it,t) } ?: t }
-        failure?.let { throw it }
+        failure?.let { failed ->
+            // If revocation/fatal occurred before the fresh recheck could own
+            // cleanup, still permit explicit exact C2 discard; its uncertainty
+            // notification survives terminal cancellation/fatal.
+            if (failed is CancellationException || failed !is Exception) {
+                try { stage.discard(receipt) } catch (cleanup:Throwable) { throw merge(failed,cleanup) }
+            }
+            throw failed
+        }
         return result.takeIf { exact }
     }
 

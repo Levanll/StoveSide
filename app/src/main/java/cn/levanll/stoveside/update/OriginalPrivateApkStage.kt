@@ -22,6 +22,9 @@ internal class OriginalPrivateApkStage(
     private val clock: () -> Long,
     private val source: ArtifactSource,
     private val store: PrivateStore,
+    /** Exact physical cleanup uncertainty must reach the process latch even
+     * when the terminal result is cancellation or fatal rather than Rejected. */
+    private val onUnconfirmedCleanup: () -> Unit = {},
 ) {
     class SelectedApk internal constructor(
         val releaseId: Long,
@@ -323,6 +326,16 @@ internal class OriginalPrivateApkStage(
                 primary = combine(primary,cleanup)
             }
         }
+        var notified = false
+        fun notifyUnconfirmed() {
+            if (identityUncertain) cleaned = false
+            if (!cleaned && !notified) {
+                notified = true // sticky notification before any later owner callback
+                try { onUnconfirmedCleanup() }
+                catch (notification: Throwable) { primary = combine(primary,notification) }
+            }
+        }
+        notifyUnconfirmed()
         // A stale owner discovered after failing close/cleanup still cannot publish an ordinary
         // result; explicit discard remains allowed after revocation without a checkpoint.
         if (recheckCurrent && primary is Exception && primary !is CancellationException) {
@@ -336,8 +349,8 @@ internal class OriginalPrivateApkStage(
                 try { requireExact(old) } catch (observation: Throwable) { primary = combine(primary,observation) }
             }
         }
+        notifyUnconfirmed()
         if (primary is CancellationException || primary !is Exception) throw primary
-        if (identityUncertain) cleaned = false
         return Result.Rejected((primary as? Refusal)?.reason ?: Failure.Effect,cleaned)
     }
 

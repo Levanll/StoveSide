@@ -143,6 +143,8 @@ class OriginalPrivateApkStageTest {
         var checkpointHook:(()->Unit)?=null
         var clockHook:(()->Unit)?=null
         var input=FakeInput(bytes,chunk=731,onClose={events.add("source-close")})
+        var uncertain=0
+        var onUnconfirmedHook:(()->Unit)?=null
         val requests=mutableListOf<OriginalPrivateApkStage.SelectedApk>()
         val source=OriginalPrivateApkStage.ArtifactSource { req ->
             opens++; requests.add(req); events.add("source-open")
@@ -156,7 +158,8 @@ class OriginalPrivateApkStageTest {
             createFailure?.let { throw it }
             lease
         }
-        fun newStage()=OriginalPrivateApkStage(selection.ticket,{checkpointHook?.invoke();if (!current) throw CancellationException("stale")},{clockHook?.invoke();now},source,store)
+        fun newStage()=OriginalPrivateApkStage(selection.ticket,{checkpointHook?.invoke();if (!current) throw CancellationException("stale")},{clockHook?.invoke();now},source,store,
+            {uncertain++;events.add("cleanup-unconfirmed");onUnconfirmedHook?.invoke()})
         val stage=newStage()
     }
     private fun ready(result:OriginalPrivateApkStage.Result)=(result as OriginalPrivateApkStage.Result.Ready).receipt
@@ -497,5 +500,50 @@ class OriginalPrivateApkStageTest {
         assertEquals(1,h.lease.readbacks.last().closes);assertEquals(1,h.lease.discardCalls)
         assertSame(OriginalPrivateApkStage.Result.NotAdmitted,h.stage.recheck(r))
         assertSame(OriginalPrivateApkStage.Result.NotAdmitted,h.stage.discard(r))
+    }
+    @Test fun unconfirmedPhysicalCleanupNotifiesOnceBeforeCancellationOrFatalTerminal() {
+        val cancelled=Harness()
+        cancelled.lease.discardOk=false
+        cancelled.input=FakeInput(bytes,beforeRead={cancelled.current=false;throw CancellationException("stale")})
+        try { cancelled.stage.stage();fail("expected cancellation") } catch (_:CancellationException) {}
+        assertEquals(1,cancelled.lease.discardCalls);assertEquals(1,cancelled.uncertain)
+        assertEquals("cleanup-unconfirmed",cancelled.events.last())
+
+        val fatal=Harness()
+        val primary=AssertionError("fixture fatal")
+        fatal.lease.discardOk=false
+        fatal.input=FakeInput(bytes,beforeRead={throw primary})
+        try { fatal.stage.stage();fail("expected fatal") } catch (e:AssertionError) {assertSame(primary,e)}
+        assertEquals(1,fatal.uncertain);assertEquals(1,fatal.lease.discardCalls)
+
+        val explicit=Harness();val r=ready(explicit.stage.stage())
+        explicit.lease.discardOk=false
+        assertEquals(OriginalPrivateApkStage.Result.Discarded(false),explicit.stage.discard(r))
+        assertEquals(1,explicit.uncertain)
+        assertSame(OriginalPrivateApkStage.Result.NotAdmitted,explicit.stage.discard(r))
+        assertEquals(1,explicit.uncertain)
+    }
+
+    @Test fun finalOwnerObservationUncertaintyAndQuarantineCallbackPriority() {
+        val h=Harness()
+        h.input=FakeInput(byteArrayOf(1))
+        // Cleanup succeeds physically as reported, but final owner observation
+        // after that cleanup detects token drift before a typed result.
+        h.checkpointHook={
+            if(h.lease.discardCalls>0) h.lease.currentToken=OriginalFileToken()
+        }
+        reject(h.stage.stage(),OriginalPrivateApkStage.Failure.ByteMismatch,false)
+        assertEquals(1,h.lease.discardCalls);assertEquals(1,h.uncertain)
+
+        val stale=Harness();stale.input=FakeInput(byteArrayOf(1));stale.lease.discardOk=false
+        stale.onUnconfirmedHook={stale.current=false}
+        try {stale.stage.stage();fail("quarantined owner published") } catch (_:CancellationException) {}
+        assertEquals(1,stale.uncertain);assertEquals(1,stale.lease.discardCalls)
+
+        val terminal=Harness();terminal.input=FakeInput(byteArrayOf(1));terminal.lease.discardOk=false
+        val fatal=AssertionError("quarantine notification fatal")
+        terminal.onUnconfirmedHook={throw fatal}
+        try {terminal.stage.stage();fail("fatal notification swallowed") } catch(e:AssertionError){assertSame(fatal,e)}
+        assertEquals(1,terminal.uncertain);assertEquals(1,terminal.lease.discardCalls)
     }
 }
