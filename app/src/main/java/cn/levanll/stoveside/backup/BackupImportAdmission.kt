@@ -1,0 +1,324 @@
+package cn.levanll.stoveside.backup
+
+import java.security.MessageDigest
+
+/**
+ * Pure Stage B import protocol. The caller owns bounded document IO, coherent
+ * typed observations, archive durability/readback and one atomic transaction.
+ * These types are not proof that those operations happened.
+ *
+ * The protocol never invokes a database, a snapshot, a timer, a preference,
+ * a restoration or a fallback. One owner may reserve one commit only.
+ */
+internal class BackupImportAdmission {
+    enum class Choice { REPLACE_WITH_V1, CLEAR_EXPLICIT_EMPTY }
+    enum class LiveState { QUIESCENT, ACTIVE, UNKNOWN }
+    enum class CancelResult { CANCELLED, DRAINING, COMMIT_ALREADY_RESERVED, STALE }
+    enum class TransactionObservation { COMMITTED, ROLLED_BACK, UNKNOWN }
+    enum class FinishResult { CHECK_COMMITTED_STATE, ROLLBACK_REPORTED_EXACT, UNCONFIRMED, STALE }
+
+    class Owner internal constructor()
+    data class Review(val choice: Choice, val recipes: Int, val cooks: Int)
+    sealed interface ReviewResult {
+        data class Ready(val review: Review) : ReviewResult
+        data class Rejected(val reason: BackupV1Decoder.Rejection) : ReviewResult
+        data object Stale : ReviewResult
+    }
+
+    data class TableSequence(val actualMaxId: Long, val sequence: Long?)
+    data class Sequences(
+        val recipes: TableSequence,
+        val steps: TableSequence,
+        val cooks: TableSequence,
+        val cookSteps: TableSequence,
+    )
+
+    /**
+     * Future adapter must supply a coherent, complete typed four-table +
+     * schema + sequence + relevant preferences witness, a separately
+     * canonicalized v1 projection witness, and current quiescence evidence.
+     * Neither a v1 archive digest nor an absent running-steps row alone
+     * proves the full state or timer quiescence.
+     */
+    data class Baseline(
+        val typedStateSha256: String,
+        val v1ProjectionSha256: String,
+        val cookState: LiveState,
+        val timerState: LiveState,
+        val sequences: Sequences,
+    )
+
+    class SnapshotPermit internal constructor(val baseline: Baseline)
+
+    /**
+     * Values are assertions from a future independently verified archive
+     * adapter: not permissions to write or delete files on their own.
+     */
+    data class SnapshotReceipt(
+        val newArchiveId: String,
+        val createdWithoutClobber: Boolean,
+        val closedSuccessfully: Boolean,
+        val writtenSha256: String,
+        val readbackSha256: String,
+        val verifiedV1ProjectionSha256: String,
+        val observedTypedBaselineSha256: String,
+    )
+
+    sealed interface Replacement {
+        data class NonEmpty(val payload: BackupFile) : Replacement
+        data class ExplicitEmpty(val exportedAt: Long, val settings: BackupSettings) : Replacement
+    }
+
+    /**
+     * This is a one-time reservation, not a transaction result. Future DAO
+     * adapter must recheck the exact baseline and quiescence within its
+     * serialized transaction boundary before any clear or write.
+     */
+    class CommitPermit internal constructor(
+        val sourceSha256: String,
+        val baseline: Baseline,
+        val archive: SnapshotReceipt,
+        val replacement: Replacement,
+    )
+
+    private enum class Phase { READING, DECODING, REVIEW, CONFIRMED, SNAPSHOT, PREPARED, COMMIT, COMMIT_HOLD, DRAIN_READ, DRAIN_DECODE, DRAIN_SNAPSHOT }
+    private class Operation(val owner: Owner) {
+        var phase = Phase.READING
+        var replacement: Replacement? = null
+        var sourceSha256: String? = null
+        var review: Review? = null
+        var snapshot: SnapshotPermit? = null
+        var archive: SnapshotReceipt? = null
+        var commit: CommitPermit? = null
+    }
+    private var current: Operation? = null
+
+    @Synchronized fun beginSelection(): Owner? {
+        if (current != null) return null
+        val owner = Owner()
+        current = Operation(owner)
+        return owner
+    }
+
+    /** The expensive pure decoder is outside the lock; the owner must still be current on completion. */
+    fun reviewBytes(owner: Owner, bytes: ByteArray): ReviewResult {
+        synchronized(this) {
+            val op = current ?: return ReviewResult.Stale
+            if (op.owner !== owner) return ReviewResult.Stale
+            if (op.phase == Phase.DRAIN_READ) {
+                // Reader reports terminal bytes after cancellation: discard.
+                current = null
+                return ReviewResult.Stale
+            }
+            if (op.phase != Phase.READING) return ReviewResult.Stale
+            op.phase = Phase.DECODING
+        }
+        val (decoded, sourceDigest) = if (bytes.size > BackupV1Decoder.MAX_BYTES) {
+            BackupV1Decoder.Result.Rejected(BackupV1Decoder.Rejection.SIZE_LIMIT) to null
+        } else {
+            try {
+                val copy = bytes.copyOf()
+                BackupV1Decoder.decode(copy) to sha256(copy)
+            } catch (_: Exception) {
+                // Do not expose provider/decoder exception detail. No side
+                // effects have occurred, and the owner terminates below.
+                BackupV1Decoder.Result.Rejected(BackupV1Decoder.Rejection.MALFORMED) to null
+            }
+        }
+        return synchronized(this) {
+            val op = current
+            if (op == null || op.owner !== owner) return@synchronized ReviewResult.Stale
+            if (op.phase == Phase.DRAIN_DECODE) {
+                current = null
+                return@synchronized ReviewResult.Stale
+            }
+            if (op.phase != Phase.DECODING) return@synchronized ReviewResult.Stale
+            when (decoded) {
+                is BackupV1Decoder.Result.Rejected -> {
+                    current = null
+                    ReviewResult.Rejected(decoded.reason)
+                }
+                is BackupV1Decoder.Result.Admitted -> {
+                    val review = Review(Choice.REPLACE_WITH_V1, decoded.payload.recipes.size, decoded.payload.cooks.size)
+                    op.replacement = Replacement.NonEmpty(decoded.payload)
+                    op.sourceSha256 = sourceDigest
+                    op.review = review
+                    op.phase = Phase.REVIEW
+                    ReviewResult.Ready(review)
+                }
+                is BackupV1Decoder.Result.Empty -> {
+                    val review = Review(Choice.CLEAR_EXPLICIT_EMPTY, 0, 0)
+                    op.replacement = Replacement.ExplicitEmpty(decoded.exportedAt, decoded.settings)
+                    op.sourceSha256 = sourceDigest
+                    op.review = review
+                    op.phase = Phase.REVIEW
+                    ReviewResult.Ready(review)
+                }
+            }
+        }
+    }
+
+    /** Picker cancelled, provider failed, or cancelled reader has fully drained without bytes. */
+    @Synchronized fun readFinishedWithoutBytes(owner: Owner): Boolean {
+        val op = current ?: return false
+        if (op.owner !== owner || (op.phase != Phase.READING && op.phase != Phase.DRAIN_READ)) return false
+        current = null
+        return true
+    }
+
+    /** Selecting a document is not consent. Wrong choice does not advance the owner. */
+    @Synchronized fun confirm(owner: Owner, explicitChoice: Choice): Boolean {
+        val op = owned(owner, Phase.REVIEW) ?: return false
+        if (op.review?.choice != explicitChoice) return false
+        op.phase = Phase.CONFIRMED
+        return true
+    }
+
+    /**
+     * Fail closed on missing/active/unknown or inconsistent current evidence.
+     * A rejected reservation ends the owner; no silent retry.
+     */
+    @Synchronized fun reserveSnapshot(owner: Owner, baseline: Baseline): SnapshotPermit? {
+        val op = owned(owner, Phase.CONFIRMED) ?: return null
+        val replacement = op.replacement
+        if (replacement == null || !validBaseline(baseline, replacement)) {
+            current = null
+            return null
+        }
+        val permit = SnapshotPermit(baseline)
+        op.snapshot = permit
+        op.phase = Phase.SNAPSHOT
+        return permit
+    }
+
+    /** Only the exact snapshot reservation may complete. Cancellation drains it before a fresh owner. */
+    @Synchronized fun snapshotCompleted(owner: Owner, permit: SnapshotPermit, receipt: SnapshotReceipt?): Boolean {
+        val op = current ?: return false
+        if (op.owner !== owner || op.snapshot !== permit) return false
+        if (op.phase == Phase.DRAIN_SNAPSHOT) {
+            current = null
+            return false
+        }
+        if (op.phase != Phase.SNAPSHOT) return false
+        if (receipt == null || !validReceipt(permit.baseline, receipt)) {
+            current = null
+            return false
+        }
+        op.archive = receipt
+        op.phase = Phase.PREPARED
+        return true
+    }
+
+    /** Fresh complete baseline must match; this admission is still not the actual transaction. */
+    @Synchronized fun reserveCommit(owner: Owner, permit: SnapshotPermit, fresh: Baseline): CommitPermit? {
+        val op = owned(owner, Phase.PREPARED) ?: return null
+        if (op.snapshot !== permit) return null
+        val replacement = op.replacement
+        val source = op.sourceSha256
+        val archive = op.archive
+        if (replacement == null || source == null || archive == null ||
+            fresh != permit.baseline || !validBaseline(fresh, replacement) || !validReceipt(fresh, archive)
+        ) {
+            current = null
+            return null
+        }
+        val commit = CommitPermit(source, fresh, archive, replacement)
+        op.commit = commit
+        op.phase = Phase.COMMIT
+        return commit
+    }
+
+    /**
+     * A commit reservation cannot be cancelled as if no write started.
+     * It owns admission until its adapter reports a terminal observation.
+     */
+    @Synchronized fun cancel(owner: Owner): CancelResult {
+        val op = current ?: return CancelResult.STALE
+        if (op.owner !== owner) return CancelResult.STALE
+        return when (op.phase) {
+            Phase.COMMIT, Phase.COMMIT_HOLD -> CancelResult.COMMIT_ALREADY_RESERVED
+            Phase.READING, Phase.DRAIN_READ -> { op.phase = Phase.DRAIN_READ; CancelResult.DRAINING }
+            Phase.DECODING, Phase.DRAIN_DECODE -> { op.phase = Phase.DRAIN_DECODE; CancelResult.DRAINING }
+            Phase.SNAPSHOT, Phase.DRAIN_SNAPSHOT -> { op.phase = Phase.DRAIN_SNAPSHOT; CancelResult.DRAINING }
+            else -> { current = null; CancelResult.CANCELLED }
+        }
+    }
+
+    /**
+     * A reported committed state still needs independent actual verification.
+     * Rollback is reportable only with an exact complete typed witness equal
+     * to the prior baseline. Unknown or mismatching outcomes remain unconfirmed.
+     * Never restore the lossy v1 archive or retry here.
+     */
+    @Synchronized fun finishCommit(
+        owner: Owner,
+        permit: CommitPermit,
+        observation: TransactionObservation,
+        observedTypedStateSha256: String?,
+    ): FinishResult {
+        val op = owned(owner, Phase.COMMIT) ?: return FinishResult.STALE
+        if (op.commit !== permit) return FinishResult.STALE
+        val result = when {
+            observedTypedStateSha256 == null || !isDigest(observedTypedStateSha256) -> FinishResult.UNCONFIRMED
+            observation == TransactionObservation.ROLLED_BACK &&
+                observedTypedStateSha256 == permit.baseline.typedStateSha256 -> FinishResult.ROLLBACK_REPORTED_EXACT
+            observation == TransactionObservation.COMMITTED -> FinishResult.CHECK_COMMITTED_STATE
+            else -> FinishResult.UNCONFIRMED
+        }
+        if (result == FinishResult.ROLLBACK_REPORTED_EXACT) {
+            current = null
+        } else {
+            // Do not let a new replacement start while commit or failure
+            // still requires independent verification. A later reviewed
+            // adapter must supply the resolution; no reset escape hatch.
+            op.phase = Phase.COMMIT_HOLD
+        }
+        return result
+    }
+
+    private fun owned(owner: Owner, phase: Phase): Operation? =
+        current?.takeIf { it.owner === owner && it.phase == phase }
+
+    companion object {
+        // Reserve capacity for one bounded future import-sized batch of
+        // generated IDs; does not guarantee arbitrary future inserts.
+        const val SEQUENCE_HEADROOM = 20_000L
+        private val digest = Regex("[0-9a-f]{64}")
+        private val archiveId = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+        private fun isDigest(s: String) = digest.matches(s)
+        private fun sha256(bytes: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+        private fun validReceipt(b: Baseline, r: SnapshotReceipt): Boolean =
+            archiveId.matches(r.newArchiveId) && r.createdWithoutClobber && r.closedSuccessfully &&
+                isDigest(r.writtenSha256) && r.readbackSha256 == r.writtenSha256 &&
+                r.verifiedV1ProjectionSha256 == b.v1ProjectionSha256 &&
+                r.observedTypedBaselineSha256 == b.typedStateSha256
+
+        private fun validBaseline(b: Baseline, replacement: Replacement): Boolean {
+            if (!isDigest(b.typedStateSha256) || !isDigest(b.v1ProjectionSha256) ||
+                b.cookState != LiveState.QUIESCENT || b.timerState != LiveState.QUIESCENT
+            ) return false
+            val payload = (replacement as? Replacement.NonEmpty)?.payload
+            val recipeMax = payload?.recipes?.maxOfOrNull { it.id } ?: 0L
+            val stepMax = payload?.recipes?.maxOfOrNull { recipe -> recipe.steps.maxOfOrNull { it.id } ?: 0L } ?: 0L
+            val cookMax = payload?.cooks?.maxOfOrNull { it.id } ?: 0L
+            val generated = payload?.cooks?.sumOf { it.steps.size.toLong() } ?: 0L
+            val s = b.sequences
+            return room(s.recipes, recipeMax, 0) && room(s.steps, stepMax, 0) &&
+                room(s.cooks, cookMax, 0) && room(s.cookSteps, 0, generated)
+        }
+
+        private fun room(current: TableSequence, explicitMax: Long, generatedCount: Long): Boolean {
+            if (current.actualMaxId < 0 || explicitMax < 0 ||
+                generatedCount !in 0..BackupV1Decoder.MAX_ROWS.toLong()
+            ) return false
+            val sequence = current.sequence ?: if (current.actualMaxId == 0L) 0L else return false
+            if (sequence < current.actualMaxId) return false
+            // DELETE does not reset sqlite_sequence. Unchanged higher
+            // sequence values and explicit imported IDs both consume headroom.
+            val peak = maxOf(sequence, explicitMax)
+            return peak <= Long.MAX_VALUE - SEQUENCE_HEADROOM - generatedCount
+        }
+    }
+}
