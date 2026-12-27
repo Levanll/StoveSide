@@ -58,6 +58,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun AppRoot(vm: StoveViewModel) {
     var tab by rememberSaveable { mutableStateOf(0) }
+    // Invalidate pending recipe-copy results synchronously on any tab change.
+    var recipeVisit by remember { mutableStateOf(Any()) }
     // Keep search across tab switches only; it may include private notes.
     var recipeSearch by remember { mutableStateOf("") }
     val ctx = LocalContext.current
@@ -102,6 +104,7 @@ fun AppRoot(vm: StoveViewModel) {
         onDispose { templateOwner.dispose() }
     }
     fun selectTab(next: Int) {
+        if (tab != next) recipeVisit = Any()
         if (tab == 2 && next != 2) templateOwner.cancelUnchosen()
         tab = next
     }
@@ -200,12 +203,16 @@ fun AppRoot(vm: StoveViewModel) {
                 },
                 modifier = Modifier.padding(pad),
             )
-            1 -> RecipesScreen(
-                vm = vm,
-                search = recipeSearch,
-                onSearchChange = { recipeSearch = it },
-                modifier = Modifier.padding(pad),
-            )
+            1 -> {
+                val visit = recipeVisit
+                RecipesScreen(
+                    vm = vm,
+                    search = recipeSearch,
+                    onSearchChange = { recipeSearch = it },
+                    copyVisitCurrent = { rootScope.isActive && tab == 1 && recipeVisit === visit },
+                    modifier = Modifier.padding(pad),
+                )
+            }
             else -> SettingsScreen(
                 vm = vm,
                 modifier = Modifier.padding(pad),

@@ -38,6 +38,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
@@ -55,22 +56,32 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.levanll.stoveside.data.RECIPE_COPY_MAX_STEPS
+import cn.levanll.stoveside.data.RecipeCopyDraft
+import cn.levanll.stoveside.data.RecipeCopyRead
 import cn.levanll.stoveside.data.entity.Recipe
+import cn.levanll.stoveside.data.entity.Step
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.CatalogActionResult
 import cn.levanll.stoveside.ui.RecipeCatalogReadState
 import cn.levanll.stoveside.ui.StoveViewModel
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** A new reference per dialog opening, even if the same recipe is opened again. */
 private class RecipeDeletionTarget(val recipe: Recipe, val namePosition: RecipeNamePosition?)
+private class RecipeEditorEntry(val initialCopy: RecipeCopyDraft?)
 
 @Composable
 fun RecipesScreen(
     vm: StoveViewModel,
     search: String,
     onSearchChange: (String) -> Unit,
+    copyVisitCurrent: () -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val catalog by vm.recipeCatalog.collectAsState()
@@ -81,12 +92,20 @@ fun RecipesScreen(
         RecipeCatalogReadState.InitialReadFailed -> I18n.t("无法读取食谱。", "Could not load recipes.")
         is RecipeCatalogReadState.Loaded -> null
     }
-    var editing by remember { mutableStateOf(false) }
+    var editorEntry by remember { mutableStateOf<RecipeEditorEntry?>(null) }
     var showHiddenSaveNotice by remember { mutableStateOf(false) }
     val currentSearch by rememberUpdatedState(search)
     val actionScope = rememberCoroutineScope()
     val actionMessages = remember { SnackbarHostState() }
     var catalogActionPending by remember { mutableStateOf(false) }
+    val copyOwner = remember { RecipeCopyOwner() }
+    var selectedReader by remember { mutableStateOf<RecipeReaderTarget?>(null) }
+    var copyAttempt by remember { mutableStateOf<RecipeCopyAttempt?>(null) }
+    var copyJob by remember { mutableStateOf<Job?>(null) }
+    var copyFeedback by remember { mutableStateOf<RecipeCopyRead?>(null) }
+    DisposableEffect(copyOwner) {
+        onDispose { copyOwner.dispose() }
+    }
 
     fun actRecipe(operation: ((CatalogActionResult) -> Unit) -> Unit) {
         if (catalogActionPending) return
@@ -95,7 +114,7 @@ fun RecipesScreen(
         operation { result ->
             if (actionScope.isActive) {
                 catalogActionPending = false
-                val message = if (editing) null else catalogActionMessage(result)
+                val message = if (editorEntry != null) null else catalogActionMessage(result)
                 if (message != null) actionScope.launch { actionMessages.showSnackbar(message) }
             }
         }
@@ -110,39 +129,136 @@ fun RecipesScreen(
         recipes.filter { recipeMatchesSearch(it.name, it.note, query) }
     }
 
-    if (editing) {
-        val editorScope = rememberCoroutineScope()
-        RecipeEditorScreen(
-            vm,
-            onClose = { editing = false },
-            onSaved = { recipe ->
-                if (editorScope.isActive && editing) {
-                    showHiddenSaveNotice = !recipeMatchesSearch(recipe.name, recipe.note, currentSearch.trim())
-                    editing = false
-                }
-            },
-        )
+    val entry = editorEntry
+    if (entry != null) {
+        key(entry) {
+            val editorScope = rememberCoroutineScope()
+            RecipeEditorScreen(
+                vm,
+                onClose = {
+                    if (editorEntry === entry) editorEntry = null
+                },
+                onSaved = { recipe ->
+                    if (editorScope.isActive && editorEntry === entry) {
+                        showHiddenSaveNotice = !recipeMatchesSearch(recipe.name, recipe.note, currentSearch.trim())
+                        editorEntry = null
+                    }
+                },
+                initialCopy = entry.initialCopy,
+            )
+        }
         return
     }
 
     var deletionTarget by remember { mutableStateOf<RecipeDeletionTarget?>(null) }
     fun openNewRecipe() {
-        if (deletionTarget == null) {
+        if (copyVisitCurrent() && actionScope.isActive && editorEntry == null && deletionTarget == null &&
+            selectedReader == null && copyAttempt == null
+        ) {
             showHiddenSaveNotice = false
             vm.clearDraft()
-            editing = true
+            editorEntry = RecipeEditorEntry(null)
         }
     }
-    var selectedRecipeId by remember { mutableStateOf<Long?>(null) }
-    val selectedRecipe = selectedRecipeId?.let { id -> recipes.firstOrNull { it.id == id } }
-    LaunchedEffect(selectedRecipeId, selectedRecipe?.id) {
-        if (selectedRecipeId != null && selectedRecipe == null) selectedRecipeId = null
+
+    fun closeReader(reader: RecipeReaderTarget) {
+        if (selectedReader !== reader) return
+        // Revoke ownership before cancellation, including a synchronous
+        // close/reopen of the same recipe ID.
+        copyOwner.close(reader)
+        selectedReader = null
+        copyAttempt = null
+        val oldJob = copyJob
+        copyJob = null
+        copyFeedback = null
+        oldJob?.cancel()
     }
-    selectedRecipe?.let { recipe ->
-        key(recipe.id) {
-            RecipeStepsDialog(recipe, readSteps = vm::readRecipeSteps) {
-                if (selectedRecipeId == recipe.id) selectedRecipeId = null
+
+    fun currentRecipe(reader: RecipeReaderTarget): Recipe? =
+        (vm.recipeCatalog.value as? RecipeCatalogReadState.Loaded)?.recipes
+            ?.singleOrNull { it.id == reader.recipeId }
+
+    fun canApplyCopy(reader: RecipeReaderTarget): Boolean =
+        copyVisitCurrent() && actionScope.isActive && selectedReader === reader &&
+            editorEntry == null && deletionTarget == null && !catalogActionPending
+
+    fun requestCopy(reader: RecipeReaderTarget, displayedRecipe: Recipe, displayedSteps: List<Step>) {
+        if (!canApplyCopy(reader) || copyAttempt != null) return
+        if (currentRecipe(reader) != displayedRecipe) {
+            copyFeedback = RecipeCopyRead.Changed
+            return
+        }
+        if (displayedSteps.size > RECIPE_COPY_MAX_STEPS) {
+            copyFeedback = RecipeCopyRead.TooLarge
+            return
+        }
+        val attempt = copyOwner.begin(reader, displayedRecipe, I18n.lang) ?: return
+        // The reader's displayed list is captured at the event, not a
+        // later catalog selection or a fresh unreviewed step read.
+        val ownedSteps = displayedSteps.toList()
+        copyAttempt = attempt
+        copyFeedback = null
+        val job = actionScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val result = vm.prepareRecipeCopy(attempt.recipe, ownedSteps)
+                currentCoroutineContext().ensureActive()
+                // Check exact parent/modal/current catalog and visit again
+                // before mutating any draft state.
+                if (copyAttempt === attempt) {
+                    val accepted = copyOwner.finish(
+                        attempt,
+                        selectedReader,
+                        currentRecipe(reader),
+                        I18n.lang,
+                        canApplyCopy(reader),
+                    )
+                    copyAttempt = null
+                    copyJob = null
+                    if (accepted) {
+                        if (result is RecipeCopyRead.Ready) {
+                            closeReader(reader)
+                            showHiddenSaveNotice = false
+                            vm.replaceDraft(result.draft.steps)
+                            editorEntry = RecipeEditorEntry(result.draft)
+                        } else {
+                            copyFeedback = result
+                        }
+                    } else if (canApplyCopy(reader)) {
+                        // Same open reader but changed source/language: no
+                        // draft, make the user inspect it again.
+                        copyFeedback = RecipeCopyRead.Changed
+                    }
+                }
+            } finally {
+                // A cancelled/failed request can release only its own slot,
+                // never a new reader or later request.
+                if (copyAttempt === attempt) {
+                    copyOwner.abandon(attempt)
+                    copyAttempt = null
+                    copyJob = null
+                }
             }
+        }
+        copyJob = job
+        job.start()
+    }
+
+    val reader = selectedReader
+    val selectedRecipe = reader?.let { target -> recipes.singleOrNull { it.id == target.recipeId } }
+    LaunchedEffect(reader, selectedRecipe?.id) {
+        if (reader != null && selectedRecipe == null) closeReader(reader)
+    }
+    if (reader != null && selectedRecipe != null) {
+        key(reader) {
+            RecipeStepsDialog(
+                recipe = selectedRecipe,
+                readSteps = vm::readRecipeSteps,
+                copyEnabled = canApplyCopy(reader),
+                copyPending = copyAttempt?.reader === reader,
+                copyFeedback = copyFeedback,
+                onCopy = { recipe, steps -> requestCopy(reader, recipe, steps) },
+                onClose = { closeReader(reader) },
+            )
         }
     }
 
@@ -180,7 +296,7 @@ fun RecipesScreen(
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                         onClick = {
                             if (confirmationScope.isActive && actionScope.isActive && deletionTarget === target &&
-                                !editing && !catalogActionPending
+                                editorEntry == null && !catalogActionPending
                             ) {
                                 deletionTarget = null
                                 // Preserve the immutable recipe from this click. The existing DAO
@@ -300,8 +416,10 @@ fun RecipesScreen(
                                 )
                                 TextButton(
                                     onClick = {
-                                        if (deletionTarget == null && selectedRecipeId == null && recipes.any { it.id == r.id }) {
-                                            selectedRecipeId = r.id
+                                        if (copyVisitCurrent() && actionScope.isActive && deletionTarget == null &&
+                                            selectedReader == null && editorEntry == null && recipes.any { it.id == r.id }
+                                        ) {
+                                            selectedReader = copyOwner.open(r.id)
                                         }
                                     },
                                     modifier = Modifier.semantics { contentDescription = viewStepsLabel },
@@ -315,7 +433,7 @@ fun RecipesScreen(
                                 }
                             }
                             IconButton(
-                                onClick = { if (deletionTarget == null) actRecipe { vm.startCook(r, it) } },
+                                onClick = { if (deletionTarget == null && selectedReader == null && editorEntry == null) actRecipe { vm.startCook(r, it) } },
                                 enabled = !catalogActionPending && deletionTarget == null,
                                 modifier = Modifier.align(Alignment.Top),
                             ) {
@@ -323,7 +441,7 @@ fun RecipesScreen(
                             }
                             IconButton(
                                 onClick = {
-                                    if (deletionTarget == null && selectedRecipeId == null && !catalogActionPending && !editing) {
+                                    if (deletionTarget == null && selectedReader == null && !catalogActionPending && editorEntry == null) {
                                         deletionTarget = RecipeDeletionTarget(r, position)
                                     }
                                 },

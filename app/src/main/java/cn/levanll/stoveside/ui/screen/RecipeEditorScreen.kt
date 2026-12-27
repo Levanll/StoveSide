@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import cn.levanll.stoveside.data.RecipeCopyDraft
 import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.domain.RecipeParser
 import cn.levanll.stoveside.domain.RecipePasteSession
@@ -86,11 +87,12 @@ fun RecipeEditorScreen(
     vm: StoveViewModel,
     onClose: () -> Unit,
     onSaved: (Recipe) -> Unit,
+    initialCopy: RecipeCopyDraft? = null,
 ) {
     val draft by vm.draft.collectAsState()
     val canSaveDraft = hasMeaningfulRecipeStep(draft)
-    var name by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(initialCopy?.name.orEmpty()) }
+    var note by remember { mutableStateOf(initialCopy?.note.orEmpty()) }
     var pasteSession by remember { mutableStateOf<RecipePasteSession?>(null) }
     var appliedPasteGeneration by remember { mutableStateOf(0L) }
     var confirmingDiscard by remember { mutableStateOf(false) }
@@ -188,6 +190,13 @@ fun RecipeEditorScreen(
                         }
                     },
                 )
+                if (initialCopy != null) {
+                    Text(
+                        I18n.t("这是新食谱草稿，原食谱不会被修改。", "This is a new recipe draft. The original will not change."),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    )
+                }
                 if (draft.isNotEmpty() && !canSaveDraft && !saving) {
                     Text(
                         I18n.t(
@@ -465,42 +474,51 @@ private fun StepEditorCard(
             )
             Spacer(Modifier.height(6.dp))
             StepDetailFields {
-                OutlinedTextField(
-                    enabled = enabled,
-                    value = minutes,
-                    onValueChange = { value ->
-                        if (!canEditNow()) return@OutlinedTextField
-                        if (!value.all { it.isDigit() }) return@OutlinedTextField
-                        val durationSec = if (value.isEmpty()) 0 else value.toIntOrNull()
-                            ?.takeIf { it in 0..(Int.MAX_VALUE / 60) }?.times(60)
-                        if (durationSec == null) {
-                            minutesOutOfRange = true
-                            return@OutlinedTextField
-                        }
-                        minutesOutOfRange = false
-                        minutes = value
-                        onChange { it.copy(durationSec = durationSec) }
-                    },
-                    label = { Text(I18n.t("分钟（留空=不计时）", "Minutes (blank = none)")) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = minutesOutOfRange,
-                    supportingText = if (minutesOutOfRange) {
-                        {
-                            Text(I18n.t("分钟数超出范围，已保留原时长。", "Minutes out of range. Previous duration kept."))
-                        }
-                    } else if (step.durationSec > 0 && step.durationSec % 60 != 0) {
-                        {
-                            Text(
-                                I18n.t(
-                                    "当前时长：${step.durationSec} 秒。修改分钟会替换此时长。",
-                                    "Current duration: ${step.durationSec} seconds. Changing minutes replaces it.",
-                                ),
-                            )
-                        }
-                    } else null,
-                    singleLine = true,
-                    modifier = Modifier.scrollIntoViewOnFocus(),
-                )
+                // Keep the precision advisory adjacent to, but outside, the
+                // labeled TextField's merged semantics. The minutes column
+                // and note remain the two measured children across widths.
+                Column {
+                    OutlinedTextField(
+                        enabled = enabled,
+                        value = minutes,
+                        onValueChange = { value ->
+                            if (!canEditNow()) return@OutlinedTextField
+                            if (!value.all { it.isDigit() }) return@OutlinedTextField
+                            val durationSec = if (value.isEmpty()) 0 else value.toIntOrNull()
+                                ?.takeIf { it in 0..(Int.MAX_VALUE / 60) }?.times(60)
+                            if (durationSec == null) {
+                                minutesOutOfRange = true
+                                return@OutlinedTextField
+                            }
+                            minutesOutOfRange = false
+                            minutes = value
+                            onChange { it.copy(durationSec = durationSec) }
+                        },
+                        label = { Text(I18n.t("分钟（留空=不计时）", "Minutes (blank = none)")) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        isError = minutesOutOfRange,
+                        supportingText = if (minutesOutOfRange) {
+                            {
+                                Text(I18n.t("分钟数超出范围，已保留原时长。", "Minutes out of range. Previous duration kept."))
+                            }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().scrollIntoViewOnFocus(),
+                    )
+                    if (!minutesOutOfRange && step.durationSec > 0 && step.durationSec % 60 != 0) {
+                        Text(
+                            I18n.t(
+                                "当前时长：${step.durationSec} 秒。修改分钟会替换此时长。",
+                                "Current duration: ${step.durationSec} seconds. Changing minutes replaces it.",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 16.dp)
+                                .padding(start = 16.dp, top = 4.dp, end = 16.dp),
+                        )
+                    }
+                }
                 OutlinedTextField(
                     enabled = enabled,
                     value = note,
