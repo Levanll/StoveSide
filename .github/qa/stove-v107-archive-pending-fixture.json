@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "app": "stoveside",
+  "exportedAt": 1000,
+  "recipes": [
+    {
+      "id": 101,
+      "name": "Synthetic archived history",
+      "note": "Synthetic recipe note",
+      "createdAt": 100,
+      "steps": [
+        {
+          "id": 501,
+          "orderNo": 0,
+          "title": "Archived null due",
+          "durationSec": 45,
+          "note": "Template A"
+        },
+        {
+          "id": 502,
+          "orderNo": 1,
+          "title": "Archived zero due",
+          "durationSec": 0,
+          "note": "Template B"
+        }
+      ]
+    }
+  ],
+  "cooks": [
+    {
+      "id": 201,
+      "recipeId": 101,
+      "label": "Synthetic archived #1",
+      "status": "archived",
+      "createdAt": 200,
+      "finishedAt": null,
+      "steps": [
+        {
+          "stepId": 501,
+          "orderNo": 0,
+          "title": "Archived null due",
+          "durationSec": 45,
+          "note": "History A",
+          "status": "pending",
+          "startedAt": null,
+          "dueAt": null,
+          "finishedAt": null
+        },
+        {
+          "stepId": 502,
+          "orderNo": 1,
+          "title": "Archived zero due",
+          "durationSec": 0,
+          "note": "History B",
+          "status": "pending",
+          "startedAt": null,
+          "dueAt": 0,
+          "finishedAt": null
+        }
+      ]
+    }
+  ],
+  "settings": {
+    "lang": "zh"
+  }
+}
