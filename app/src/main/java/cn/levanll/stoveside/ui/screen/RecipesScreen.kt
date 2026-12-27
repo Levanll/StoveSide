@@ -106,8 +106,8 @@ fun RecipesScreen(
         onSearchChange(value)
     }
     val visibleRecipes = remember(recipes, search) {
-        val query = search.trim()
-        recipes.filter { recipeMatchesSearch(it.name, it.note, query) }
+        val query = RecipeSearchQuery(search.trim())
+        recipes.filter { query.matches(it.name, it.note) }
     }
 
     if (editing) {
@@ -249,16 +249,23 @@ fun RecipesScreen(
                 }
                 if (isLoadedNonEmpty) {
                     item {
-                        OutlinedTextField(
-                            value = search,
-                            onValueChange = ::changeSearch,
-                            label = { Text(I18n.t("搜索食谱名称或备注", "Search recipe names or notes")) },
-                            singleLine = true,
-                            trailingIcon = if (search.isNotEmpty()) {
-                                { TextButton(onClick = { changeSearch("") }) { Text(I18n.t("清除", "Clear")) } }
-                            } else null,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedTextField(
+                                value = search,
+                                onValueChange = ::changeSearch,
+                                label = { Text(I18n.t("搜索食谱名称或备注", "Search recipe names or notes")) },
+                                singleLine = true,
+                                trailingIcon = if (search.isNotEmpty()) {
+                                    { TextButton(onClick = { changeSearch("") }) { Text(I18n.t("清除", "Clear")) } }
+                                } else null,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                I18n.t("用空格分隔关键词，全部匹配才显示", "Separate keywords with spaces; all must match."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     if (showHiddenSaveNotice && search.isNotBlank()) {
                         item {
