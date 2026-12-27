@@ -49,6 +49,7 @@ internal class BackupImportAdmission {
     )
 
     class SnapshotPermit internal constructor(val baseline: Baseline)
+    class ArchiveAttempt internal constructor()
 
     /**
      * Values are assertions from a future independently verified archive
@@ -88,6 +89,11 @@ internal class BackupImportAdmission {
         var sourceSha256: String? = null
         var review: Review? = null
         var snapshot: SnapshotPermit? = null
+        // Private operation-owned capability and completion witness. A
+        // constructible typed receipt alone is never an archival result.
+        var archiveAttempt: ArchiveAttempt? = null
+        var archiveDrained = false
+        var mintedArchive: SnapshotReceipt? = null
         var archive: SnapshotReceipt? = null
         var commit: CommitPermit? = null
     }
@@ -191,19 +197,71 @@ internal class BackupImportAdmission {
         return permit
     }
 
-    /** Only the exact snapshot reservation may complete. Cancellation drains it before a fresh owner. */
+    /** Claim one archive capability only while the exact snapshot owner is active. */
+    @Synchronized internal fun claimArchiveAttempt(owner: Owner, permit: SnapshotPermit): ArchiveAttempt? {
+        val op = owned(owner, Phase.SNAPSHOT) ?: return null
+        if (op.snapshot !== permit || op.archiveAttempt != null) return null
+        return ArchiveAttempt().also { op.archiveAttempt = it }
+    }
+
+    /** The private writer capability is checked before each new external boundary. */
+    @Synchronized internal fun archiveAttemptStillOwned(
+        owner: Owner,
+        permit: SnapshotPermit,
+        attempt: ArchiveAttempt,
+    ): Boolean {
+        val op = owned(owner, Phase.SNAPSHOT) ?: return false
+        return op.snapshot === permit && op.archiveAttempt === attempt && !op.archiveDrained
+    }
+
+    /**
+     * Only the holder of the exact one-use capability may report writer
+     * drain, after all acquired resources have actually closed. A successful
+     * typed receipt is minted by referential registration; a canceled/failed
+     * attempt drains without minting. The external adapter must additionally
+     * prove its physical IO has drained; this is not filesystem evidence.
+     */
+    @Synchronized internal fun finishArchiveAttempt(
+        owner: Owner,
+        permit: SnapshotPermit,
+        attempt: ArchiveAttempt,
+        receipt: SnapshotReceipt?,
+    ): Boolean {
+        val op = current ?: return false
+        if (op.owner !== owner || op.snapshot !== permit || op.archiveAttempt !== attempt ||
+            op.archiveDrained || (op.phase != Phase.SNAPSHOT && op.phase != Phase.DRAIN_SNAPSHOT)
+        ) return false
+        op.archiveDrained = true
+        val minted = receipt?.takeIf { op.phase == Phase.SNAPSHOT && validReceipt(permit.baseline, it) }
+        op.mintedArchive = minted
+        return minted != null
+    }
+
+    /**
+     * Only the exact drained writer-minted object may prepare a commit.
+     * A constructible equal/copy receipt, unclaimed or still-active attempt
+     * cannot advance or release the owner. A canceled drained result is
+     * discarded; null is a terminal failure only when no worker is active.
+     */
     @Synchronized fun snapshotCompleted(owner: Owner, permit: SnapshotPermit, receipt: SnapshotReceipt?): Boolean {
         val op = current ?: return false
         if (op.owner !== owner || op.snapshot !== permit) return false
+        val inFlight = op.archiveAttempt != null && !op.archiveDrained
+        if (inFlight) return false
         if (op.phase == Phase.DRAIN_SNAPSHOT) {
+            if (receipt != null && op.mintedArchive !== receipt) return false
             current = null
             return false
         }
         if (op.phase != Phase.SNAPSHOT) return false
-        if (receipt == null || !validReceipt(permit.baseline, receipt)) {
+        if (receipt == null) {
             current = null
             return false
         }
+        if (op.archiveAttempt == null || !op.archiveDrained || op.mintedArchive !== receipt ||
+            !validReceipt(permit.baseline, receipt)
+        ) return false
+        op.mintedArchive = null // consume exact minted receipt once
         op.archive = receipt
         op.phase = Phase.PREPARED
         return true

@@ -45,6 +45,18 @@ class BackupImportAdmissionTest {
         return owner
     }
 
+    /** Synthetic receipt model only: emulate an exact claimed and drained writer capability. */
+    private fun syntheticComplete(
+        a: BackupImportAdmission,
+        owner: BackupImportAdmission.Owner,
+        ticket: BackupImportAdmission.SnapshotPermit,
+        receipt: SnapshotReceipt,
+    ): Boolean {
+        val attempt = a.claimArchiveAttempt(owner,ticket) ?: return false
+        val minted = a.finishArchiveAttempt(owner,ticket,attempt,receipt)
+        return a.snapshotCompleted(owner,ticket,if(minted) receipt else null)
+    }
+
     @Test fun selectionReviewAndExplicitEmptyConsentDistinct() {
         val a = BackupImportAdmission()
         val owner = a.beginSelection()!!
@@ -61,7 +73,7 @@ class BackupImportAdmissionTest {
         assertTrue(a.confirm(owner, Choice.CLEAR_EXPLICIT_EMPTY))
         assertFalse(a.confirm(owner, Choice.CLEAR_EXPLICIT_EMPTY))
         val ticket = a.reserveSnapshot(owner, base)!!
-        assertTrue(a.snapshotCompleted(owner, ticket, receipt()))
+        assertTrue(syntheticComplete(a, owner, ticket, receipt()))
         val permit = a.reserveCommit(owner, ticket, base)!!
         assertEquals(Replacement.ExplicitEmpty(4, BackupSettings("en")), permit.replacement)
         assertEquals(CancelResult.COMMIT_ALREADY_RESERVED, a.cancel(owner))
@@ -82,7 +94,7 @@ class BackupImportAdmissionTest {
         assertTrue(a.confirm(owner, Choice.REPLACE_WITH_V1))
         val ticket = a.reserveSnapshot(owner, base)!!
         assertNull(a.reserveSnapshot(owner, base))
-        assertTrue(a.snapshotCompleted(owner, ticket, receipt()))
+        assertTrue(syntheticComplete(a, owner, ticket, receipt()))
         assertFalse(a.snapshotCompleted(owner, ticket, receipt()))
         val permit = a.reserveCommit(owner, ticket, base)!!
         assertEquals(hash, permit.sourceSha256)
@@ -173,12 +185,14 @@ class BackupImportAdmissionTest {
         assertEquals(CancelResult.DRAINING, a.cancel(first))
         assertEquals(CancelResult.DRAINING, a.cancel(first))
         assertNull(a.beginSelection())
-        assertFalse(a.snapshotCompleted(first, ticket, receipt()))
+        assertFalse(a.snapshotCompleted(first, ticket, receipt())) // unclaimed forged receipt cannot drain
+        assertNull(a.beginSelection())
+        assertFalse(a.snapshotCompleted(first, ticket, null)) // actual synthetic terminal no-bytes drain
         val second = confirmed(a)
         val newTicket = a.reserveSnapshot(second, base)!!
         assertFalse(a.snapshotCompleted(first, ticket, receipt()))
         assertFalse(a.snapshotCompleted(second, ticket, receipt()))
-        assertTrue(a.snapshotCompleted(second, newTicket, receipt()))
+        assertTrue(syntheticComplete(a, second, newTicket, receipt()))
         assertNull(a.reserveCommit(second, ticket, base))
         assertNotNull(a.reserveCommit(second, newTicket, base))
     }
@@ -196,7 +210,7 @@ class BackupImportAdmissionTest {
             val a = BackupImportAdmission()
             val owner = confirmed(a)
             val ticket = a.reserveSnapshot(owner, base)!!
-            assertFalse(a.snapshotCompleted(owner, ticket, bad))
+            assertFalse(syntheticComplete(a, owner, ticket, bad))
             assertNull(a.reserveCommit(owner, ticket, base))
             assertNotNull(a.beginSelection())
         }
@@ -209,7 +223,7 @@ class BackupImportAdmissionTest {
             val a = BackupImportAdmission()
             val owner = confirmed(a)
             val ticket = a.reserveSnapshot(owner, base)!!
-            assertTrue(a.snapshotCompleted(owner, ticket, receipt()))
+            assertTrue(syntheticComplete(a, owner, ticket, receipt()))
             assertNull(a.reserveCommit(owner, ticket, fresh))
             assertNull(a.reserveCommit(owner, ticket, base))
             assertNotNull(a.beginSelection())
@@ -229,7 +243,7 @@ class BackupImportAdmissionTest {
             val a = BackupImportAdmission()
             val owner = confirmed(a)
             val ticket = a.reserveSnapshot(owner, base)!!
-            assertTrue(a.snapshotCompleted(owner, ticket, receipt()))
+            assertTrue(syntheticComplete(a, owner, ticket, receipt()))
             val permit = a.reserveCommit(owner, ticket, base)!!
             assertEquals(expected, a.finishCommit(owner, permit, observation, hash))
             assertEquals(FinishResult.STALE, a.finishCommit(owner, permit, observation, hash))
@@ -267,7 +281,7 @@ class BackupImportAdmissionTest {
         assertTrue(a.reviewBytes(owner, wire()) is ReviewResult.Ready)
         assertTrue(a.confirm(owner, Choice.REPLACE_WITH_V1))
         val ticket = a.reserveSnapshot(owner, base)!!
-        assertTrue(a.snapshotCompleted(owner, ticket, receipt()))
+        assertTrue(syntheticComplete(a, owner, ticket, receipt()))
         assertEquals(1, race { a.reserveCommit(owner, ticket, base) != null })
     }
 }
