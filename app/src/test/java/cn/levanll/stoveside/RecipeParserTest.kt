@@ -165,4 +165,73 @@ class RecipeParserTest {
             assertEquals(it, 0, RecipeParser.toSeconds(it, "seconds"))
         }
     }
+
+    @Test
+    fun explicitPastedLineBoundariesProduceTheSameOrderedRecipeAsLf() {
+        val sourceLines = listOf(
+            "酸辣汤",
+            "1. 煮5分钟，盖盖",
+            "2. Rest 30 seconds, then stir",
+            "3. 炒5至10分钟，观察状态",
+            "4. 撒香菜🍲",
+            "5. 蒸1.25分钟后取出",
+        )
+        val expected = RecipeParser.ParsedRecipe(
+            "酸辣汤",
+            listOf(
+                RecipeParser.ParsedStep("煮", 300, "盖盖"),
+                RecipeParser.ParsedStep("Rest", 30, " then stir"),
+                RecipeParser.ParsedStep("炒5至10分钟，观察状态", 0, ""),
+                RecipeParser.ParsedStep("撒香菜🍲", 0, ""),
+                RecipeParser.ParsedStep("蒸", 75, "后取出"),
+            ),
+        )
+        val separators = listOf(
+            "LF" to "\n", "CRLF" to "\r\n", "CR" to "\r",
+            "NEL" to "\u0085", "LS" to "\u2028", "PS" to "\u2029",
+        )
+        separators.forEach { (label, separator) ->
+            assertEquals(label, expected, RecipeParser.parse(sourceLines.joinToString(separator), "fallback"))
+        }
+        val mixed = "\u2029酸辣汤\r\n\r1. 煮5分钟，盖盖\u0085\u00852. Rest 30 seconds, then stir\r" +
+            "3. 炒5至10分钟，观察状态\u20284. 撒香菜🍲\n5. 蒸1.25分钟后取出\r\n"
+        assertEquals(expected, RecipeParser.parse(mixed, "fallback"))
+    }
+
+    @Test
+    fun explicitPastedSeparatorsPreserveLongUntimedUnicodeAndLaterIndependentStep() {
+        val fullBody = "检查" + "🍲".repeat(2050) + "5分钟"
+        val sourceLines = listOf("Long recipe", "1. $fullBody", "2. Rest 59 seconds, keep covered")
+        val lf = RecipeParser.parse(sourceLines.joinToString("\n"), "fallback")
+        assertEquals("Long recipe", lf.name)
+        assertEquals(2, lf.steps.size)
+        assertEquals(0, lf.steps[0].durationSec)
+        assertEquals(60, lf.steps[0].title.codePointCount(0, lf.steps[0].title.length))
+        assertEquals(fullBody, lf.steps[0].title + lf.steps[0].note)
+        assertEquals(RecipeParser.ParsedStep("Rest", 59, " keep covered"), lf.steps[1])
+        listOf("\r\n", "\r", "\u0085", "\u2028", "\u2029").forEach { separator ->
+            assertEquals(lf, RecipeParser.parse(sourceLines.joinToString(separator), "fallback"))
+        }
+    }
+
+    @Test
+    fun punctuationSpacesAndNonLineControlsDoNotBecomeStepBoundaries() {
+        val body = "准备，混合；搅拌\t均匀\u00a0后\u200b放凉\u000b观察\u000c记录"
+        val recipe = RecipeParser.parse("Soup\n1. $body", "fallback")
+        assertEquals("Soup", recipe.name)
+        assertEquals(1, recipe.steps.size)
+        assertEquals(0, recipe.steps.single().durationSec)
+        assertEquals(body, recipe.steps.single().title + recipe.steps.single().note)
+    }
+
+    @Test
+    fun separatorOnlySourceRetainsExistingFallbackShapeWithoutPhantomSteps() {
+        listOf("\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029").forEach { separator ->
+            val source = separator + separator
+            assertEquals(
+                RecipeParser.ParsedRecipe("fallback", listOf(RecipeParser.ParsedStep("fallback", 0, source.trim()))),
+                RecipeParser.parse(source, "fallback"),
+            )
+        }
+    }
 }

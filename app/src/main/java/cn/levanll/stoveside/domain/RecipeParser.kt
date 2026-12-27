@@ -54,6 +54,10 @@ object RecipeParser {
         RegexOption.IGNORE_CASE,
     )
 
+    // Explicit clipboard line separators only. CRLF is one boundary; do
+    // not infer steps from punctuation, spaces, visual wrapping, or controls.
+    private val pastedLineBreak = Regex("\r\n|[\n\r\u0085\u2028\u2029]")
+
     private val noiseLine = Regex("^\\s*(?:小贴士|提示|注意|tips?:?|note:?)\\s*$", RegexOption.IGNORE_CASE)
 
     private val cnDigits = mapOf(
@@ -62,7 +66,7 @@ object RecipeParser {
     )
 
     fun parse(raw: String, fallbackName: String): ParsedRecipe {
-        val lines = raw.replace("\r\n", "\n").split('\n')
+        val lines = raw.split(pastedLineBreak)
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
