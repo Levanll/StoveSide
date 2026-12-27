@@ -16,6 +16,11 @@ internal class BackupProcessFence {
     class Epoch internal constructor()
     class WorkTicket internal constructor(val kind: Work)
     class ServiceTicket internal constructor(val kind: Service)
+    sealed interface RuntimeOrdinary {
+        data class Tracked(val ticket: WorkTicket) : RuntimeOrdinary
+        data object Untracked : RuntimeOrdinary
+        data object ImportBusy : RuntimeOrdinary
+    }
     class ImportOwner internal constructor()
 
     /** Point-in-time external observation, NOT proof supplied by this ledger. */
@@ -36,6 +41,7 @@ internal class BackupProcessFence {
                               var invalidated: Boolean = false)
     private var epoch = Epoch()
     private val work = LinkedHashSet<WorkTicket>()
+    private val uncertainWork = LinkedHashSet<WorkTicket>()
     private val services = LinkedHashMap<ServiceTicket,ServicePhase>()
     private var replacing: Import? = null
     // An untrackable safety event cannot be suppressed by the ledger. Latch
@@ -55,6 +61,21 @@ internal class BackupProcessFence {
     }
 
     /**
+     * Runtime-only admission: capacity uncertainty must not degrade ordinary
+     * actions when no import owns exclusivity. Latch imports/action authority
+     * unknown before returning an untracked ordinary action. Import busy is
+     * distinct and never grants that fallback.
+     */
+    @Synchronized internal fun admitRuntimeOrdinary(kind: Work): RuntimeOrdinary {
+        if (kind == Work.SAFETY || replacing != null) return RuntimeOrdinary.ImportBusy
+        if (!room()) {
+            markUntrackedSafety()
+            return RuntimeOrdinary.Untracked
+        }
+        return RuntimeOrdinary.Tracked(checkNotNull(beginOrdinary(kind)))
+    }
+
+    /**
      * Safety never waits for an import. A null result means the caller must
      * still run its normal safety action, but imports remain unknown/held.
      */
@@ -68,10 +89,36 @@ internal class BackupProcessFence {
     /** False/unknown drain retains the exact ticket, no generic reset. */
     @Synchronized fun finishWork(ticket: WorkTicket, physicallyDrained: Boolean): Boolean {
         if (ticket !in work) return false
-        if (!physicallyDrained) { changed(); return false }
+        if (!physicallyDrained) { uncertainWork.add(ticket); changed(); return false }
         work.remove(ticket)
+        uncertainWork.remove(ticket)
         changed()
         return true
+    }
+
+    /**
+     * The actual coroutine has returned, but its external outcome/drain is
+     * not proven. Retire bookkeeping into sticky unknown, not a drain receipt.
+     */
+    @Synchronized internal fun retireUnconfirmedWork(ticket: WorkTicket): Boolean {
+        if (!work.remove(ticket)) return false
+        uncertainWork.remove(ticket)
+        markUntrackedSafety()
+        return true
+    }
+    @Synchronized internal fun workStillOwned(ticket: WorkTicket, kind: Work): Boolean =
+        ticket.kind == kind && ticket in work && ticket !in uncertainWork
+
+    /** Bookkeeping observation only, never Android/DB quiescence evidence. */
+    data class Accounting(val work: Int, val uncertainWork: Int, val services: Map<ServicePhase,Int>,
+                          val untrackedSafety: Boolean)
+    @Synchronized internal fun accounting() = Accounting(work.size,uncertainWork.size,
+        services.values.groupingBy { it }.eachCount(),untrackedSafety)
+
+    @Synchronized internal fun markUntrackedSafety() {
+        invalidateImport()
+        untrackedSafety = true
+        changed()
     }
 
     private fun newService(kind: Service, phase: ServicePhase): ServiceTicket? {

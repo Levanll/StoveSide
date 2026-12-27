@@ -1,0 +1,231 @@
+package cn.levanll.stoveside.backup
+
+import cn.levanll.stoveside.backup.BackupProcessFence.Service
+import cn.levanll.stoveside.backup.BackupProcessFence.ServiceTicket
+import cn.levanll.stoveside.backup.BackupProcessFence.Work
+import cn.levanll.stoveside.backup.BackupProcessFence.WorkTicket
+import cn.levanll.stoveside.backup.BackupProcessFence.RuntimeOrdinary
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/**
+ * E2b1 process accounting only. No import reservation exposed, no
+ * actual quiescence claim or production restore. Short ledger operations
+ * never hold a monitor across application/Android/Room callbacks.
+ */
+internal class BackupRuntimeBridge {
+    private val ledger = BackupProcessFence()
+    private val writerStamp = Any()
+
+    /** Referenced capability also for overflow work; not an import lease. */
+    class WriterTicket internal constructor(private val stamp: Any, internal val tracked: WorkTicket?) {
+        private val active = AtomicBoolean(true)
+        internal fun belongsTo(expected: Any) = stamp === expected && active.get()
+        internal fun retire(expected: Any) { if (stamp === expected) active.set(false) }
+    }
+
+    fun launchCookWriter(scope: CoroutineScope, busy: () -> Unit,
+                         body: suspend (WriterTicket) -> Unit): Job? {
+        val tracked = when (val admission = ledger.admitRuntimeOrdinary(Work.COOK_OR_RECIPE)) {
+            is RuntimeOrdinary.Tracked -> admission.ticket
+            RuntimeOrdinary.Untracked -> null // ordinary behavior continues, imports sticky HOLD
+            RuntimeOrdinary.ImportBusy -> { busy(); return null }
+        }
+        val ticket=WriterTicket(writerStamp,tracked)
+        return launch(scope,tracked,Work.COOK_OR_RECIPE,{ ticket.retire(writerStamp) }) { body(ticket) }
+    }
+
+    fun launchStartup(scope: CoroutineScope, body: suspend () -> Unit): Job {
+        val ordinary = ledger.beginOrdinary(Work.STARTUP)
+        val ticket = ordinary ?: ledger.beginSafety()
+        return launch(scope,ticket,ticket?.kind ?: Work.SAFETY,{},body)
+    }
+
+    private fun launch(scope: CoroutineScope, ticket: WorkTicket?, kind: Work,
+                       done: () -> Unit, body: suspend () -> Unit): Job {
+        val entered = AtomicBoolean()
+        val returned = AtomicBoolean()
+        return try {
+            scope.launch {
+                entered.set(true)
+                body()
+                returned.set(true)
+            }.also { job ->
+                job.invokeOnCompletion {
+                    done()
+                    if (ticket != null) {
+                        // A canceled-before-start job has no effects. A
+                        // returned uncertain operation retires accounting
+                        // into sticky HOLD, never asserting physical drain.
+                        val known = !entered.get() ||
+                            (returned.get() && ledger.workStillOwned(ticket,kind))
+                        if (known) ledger.finishWork(ticket,true)
+                        else ledger.retireUnconfirmedWork(ticket)
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            // Launch registration itself is uncertain; no writer capability
+            // survives even if the coroutine was already queued.
+            done()
+            if (ticket != null) ledger.retireUnconfirmedWork(ticket)
+            throw t
+        }
+    }
+
+    fun requireCookWriter(ticket: WriterTicket) {
+        check(ticket.belongsTo(writerStamp) &&
+            (ticket.tracked == null || ledger.workStillOwned(ticket.tracked,Work.COOK_OR_RECIPE)))
+    }
+
+    fun writerUnconfirmed(ticket: WriterTicket) {
+        if (!ticket.belongsTo(writerStamp)) return
+        ticket.retire(writerStamp)
+        ticket.tracked?.let { ledger.finishWork(it,false) }
+        ledger.markUntrackedSafety()
+    }
+
+    /** Real safety action always runs, even if no accounting slot remains. */
+    fun <T> safety(body: () -> T): T {
+        val ticket = ledger.beginSafety()
+        var returned = false
+        try {
+            return body().also { returned = true }
+        } finally {
+            if (ticket != null) {
+                if (returned) ledger.finishWork(ticket,true)
+                else ledger.retireUnconfirmedWork(ticket)
+            }
+        }
+    }
+
+    class Request internal constructor(val nonce: String, internal val ticket: ServiceTicket)
+    private val pending = LinkedHashMap<String,Request>()
+    private val serviceTickets = LinkedHashSet<ServiceTicket>()
+
+    data class Accounting(val ledger: BackupProcessFence.Accounting, val pending: Int, val serviceTokens: Int)
+    @Synchronized internal fun accounting() = Accounting(ledger.accounting(),pending.size,serviceTickets.size)
+
+    /** Before handing request to Android. Null means run safety untracked. */
+    @Synchronized fun prepareService(kind: Service): Request? {
+        val ticket = ledger.beginServiceRequest(kind) ?: return null
+        var prepared: Request? = null
+        try {
+            val nonce = UUID.randomUUID().toString()
+            check(!pending.containsKey(nonce))
+            val r = Request(nonce,ticket)
+            prepared = r
+            pending[nonce] = r
+            serviceTickets.add(ticket)
+            return r
+        } catch (t: Throwable) {
+            prepared?.let { if (pending[it.nonce] === it) pending.remove(it.nonce) }
+            ledger.serviceRequestFailed(ticket,true) // no OS request yet
+            serviceTickets.remove(ticket)
+            ledger.markUntrackedSafety()
+            if (t !is Exception || t is java.util.concurrent.CancellationException) throw t
+            return null // ordinary accounting failure cannot suppress safety dispatch
+        }
+    }
+
+    @Synchronized fun requestFailed(request: Request?, definitelyNotEnqueued: Boolean) {
+        if (request == null || pending[request.nonce] !== request) return
+        pending.remove(request.nonce)
+        if (ledger.serviceRequestFailed(request.ticket,definitelyNotEnqueued))
+            serviceTickets.remove(request.ticket)
+        // Unknown enqueue retains ticket; a later callback gets its own
+        // unknown token. Never clear the unresolved request by guess.
+    }
+
+    @Synchronized private fun instanceStart(kind: Service, nonce: String?): ServiceTicket? {
+        val request = nonce?.let { pending[it] }
+        if (request != null && request.ticket.kind == kind) {
+            pending.remove(request.nonce)
+            // A late callback after stop still belongs to this exact token;
+            // it remains stopping/unknown until real instance drain.
+            ledger.serviceStarted(request.ticket)
+            return request.ticket
+        }
+        return ledger.unexpectedService(kind)?.also { serviceTickets.add(it) }
+    }
+
+    @Synchronized fun stopRequested(kind: Service) {
+        for (ticket in serviceTickets) if (ticket.kind == kind) ledger.serviceStopRequested(ticket)
+    }
+
+    @Synchronized private fun instanceDrain(ticket: ServiceTicket, known: Boolean) {
+        if (ledger.serviceDrained(ticket,known)) serviceTickets.remove(ticket)
+    }
+
+    class WorkerToken internal constructor()
+
+    /** Each actual Android Service object owns independent lifecycle tickets. */
+    fun serviceInstance(kind: Service) = Instance(kind)
+
+    inner class Instance internal constructor(private val kind: Service) {
+        private val tickets = LinkedHashSet<ServiceTicket>()
+        private var ended = false
+        private var worker: WorkerToken? = null
+        private var workerEnded = false
+        private var resourcesKnown = true
+        private var reported = false
+
+        @Synchronized fun started(nonce: String?) {
+            // Invalidate even if new safety observation overflows accounting.
+            val afterWorker = ended || workerEnded
+            if (afterWorker) resourcesKnown = false
+            val ticket = instanceStart(kind,nonce) ?: return
+            tickets.add(ticket)
+            // Single worker generation per service object. A new Android
+            // start after completion cannot inherit its old drain receipt.
+            if (afterWorker) instanceDrain(ticket,false)
+        }
+
+        @Synchronized fun stopRequested() {
+            for (ticket in tickets) ledger.serviceStopRequested(ticket)
+        }
+
+        /**
+         * Exactly one worker/lifetime token per instance. A synchronous
+         * service also claims one lifetime token before its real work.
+         * Another worker may still run ordinary safety, but never inherits
+         * positive drain for this instance.
+         */
+        @Synchronized fun workerStarted(): WorkerToken? {
+            if (worker != null || ended) {
+                resourcesKnown = false
+                ledger.markUntrackedSafety()
+                return null
+            }
+            return WorkerToken().also { worker = it }
+        }
+
+        @Synchronized fun workerCompleted(token: WorkerToken, known: Boolean): Boolean {
+            if (worker !== token || workerEnded) return false
+            workerEnded = true
+            resourcesKnown = resourcesKnown && known
+            reportIfDrained()
+            return true
+        }
+
+        @Synchronized fun destroyed(resourcesDrained: Boolean) {
+            ended = true
+            resourcesKnown = resourcesKnown && resourcesDrained
+            reportIfDrained()
+        }
+
+        private fun reportIfDrained() {
+            if (!ended || !workerEnded || reported) return
+            reported = true
+            for (ticket in tickets) instanceDrain(ticket,resourcesKnown)
+        }
+    }
+
+    companion object {
+        // Private process mapping; old/sticky/null callbacks are unknown.
+        const val EXTRA_REQUEST_NONCE = "cn.levanll.stoveside.backup.REQUEST_NONCE"
+    }
+}
