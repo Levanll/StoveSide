@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import cn.levanll.stoveside.data.RecipeCopyDraft
 import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.domain.RecipeParser
 import cn.levanll.stoveside.domain.RecipePasteSession
@@ -86,11 +87,12 @@ fun RecipeEditorScreen(
     vm: StoveViewModel,
     onClose: () -> Unit,
     onSaved: (Recipe) -> Unit,
+    initialCopy: RecipeCopyDraft? = null,
 ) {
     val draft by vm.draft.collectAsState()
     val canSaveDraft = hasMeaningfulRecipeStep(draft)
-    var name by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(initialCopy?.name.orEmpty()) }
+    var note by remember { mutableStateOf(initialCopy?.note.orEmpty()) }
     var pasteSession by remember { mutableStateOf<RecipePasteSession?>(null) }
     var appliedPasteGeneration by remember { mutableStateOf(0L) }
     var confirmingDiscard by remember { mutableStateOf(false) }
@@ -188,6 +190,13 @@ fun RecipeEditorScreen(
                         }
                     },
                 )
+                if (initialCopy != null) {
+                    Text(
+                        I18n.t("这是新食谱草稿，原食谱不会被修改。", "This is a new recipe draft. The original will not change."),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    )
+                }
                 if (draft.isNotEmpty() && !canSaveDraft && !saving) {
                     Text(
                         I18n.t(
