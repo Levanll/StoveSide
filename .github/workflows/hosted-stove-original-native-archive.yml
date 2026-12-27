@@ -1,0 +1,280 @@
+name: StoveSide original-package C3 native archive API24 and API34 debug QA (isolated)
+
+on:
+  push:
+    branches: [qa/stove-original-native-archive-20261227-r1]
+
+permissions: {}
+
+jobs:
+  native-archive:
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-original-native-archive-20261227-r1' && github.run_attempt == '1'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ["24", "34"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Admit first attempt on hosted Linux before any action
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact product parent and isolated QA paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA 4dd166441640385b503fa566aa4f7de9faf32f72"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 931ef66da1674b421ef0b0a5e2d3867eceb5cdc6
+          test "$(git diff --name-status HEAD^1 HEAD)" = "$(printf 'A\t.github/qa/stove-original-native-archive-gate.py\nA\t.github/qa/stove-original-native-archive-hosted.sh\nA\t.github/qa/stove-original-native-archive-oracle.py\nA\t.github/workflows/hosted-stove-original-native-archive.yml\nM\tapp/build.gradle.kts\nA\tapp/src/androidTest/java/cn/levanll/stoveside/update/OriginalNativeArchiveDeviceTest.kt')"
+          test "$(git rev-parse HEAD:app/src/main/java/cn/levanll/stoveside/update/AndroidPrivateApkStore.kt)" = 1555bfa5936216930fedf33bbcb2648418888424
+          test "$(git rev-parse HEAD:app/src/main/java/cn/levanll/stoveside/update/AndroidOriginalArchiveInspector.kt)" = 8e874cd63a88498e719b107c76556533724ee7e5
+          test "$(git rev-parse HEAD:app/src/androidTest/java/cn/levanll/stoveside/update/OriginalNativeArchiveDeviceTest.kt)" = 5c56b5ef9067def46608250fd9978f25a7afcce3
+          test "$(git rev-parse HEAD:.github/qa/stove-original-native-archive-oracle.py)" = 8e6c0ced785248fefa9e00cc9c47390bcc909822
+          test "$(git rev-parse HEAD:.github/qa/stove-original-native-archive-gate.py)" = 381aac126cb8ae4165aa7cd00507a19104efb996
+          test "$(git rev-parse HEAD:.github/qa/stove-original-native-archive-hosted.sh)" = 28fa0ab391c08c758ac7243c76a026abb4b128c1
+          test "$(git rev-parse HEAD:app/build.gradle.kts)" = 407f18feeec85fc8fd3ce122ce5e2c2faa3e79a0
+          test "$(git rev-parse HEAD^1:app/build.gradle.kts)" = 276a5c2b7d16757177e7e86d208b0cb4f518429e
+          test "$(git rev-parse HEAD:app/src/main/java/cn/levanll/stoveside/update/OriginalPrivateApkStage.kt)" = 930cf01ef2433552186044ed2b0f8ed461e46c46
+          test "$(git rev-parse HEAD:app/src/main/java/cn/levanll/stoveside/update/OriginalArchiveEligibility.kt)" = 78bcef3a40f4226ce6e1c051a4690cbd91084ea6
+          test "$(git rev-parse HEAD:app/src/main/AndroidManifest.xml)" = 72b1adaaed35ccdb70065303ffa17a27563dd05d
+          test "$(git rev-parse HEAD:app/src/main/java/cn/levanll/stoveside/StoveApp.kt)" = f3ca8e748dc4fadc8e6d213276cb99b6c1d5c73a
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test ! -e keystore/keystore.properties
+          test ! -L keystore/keystore.properties
+          test ! -e keystore/release.jks
+          test ! -L keystore/release.jks
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          base = subprocess.check_output(["git","show","HEAD^1:app/build.gradle.kts"]).decode("utf-8")
+          assert base.count('        targetSdk = 34\n') == 1
+          assert base.count('    androidTestImplementation(composeBom)\n') == 1
+          expected = base.replace('        targetSdk = 34\n', '        targetSdk = 34\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n').replace(
+              '    androidTestImplementation(composeBom)\n',
+              '    androidTestImplementation(composeBom)\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n'
+          )
+          assert expected == Path("app/build.gradle.kts").read_text()
+          PY
+          echo QA_C3_EXACT_SOURCE=PASS
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Install official Android compile tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK unavailable}}"
+          manager=""
+          for d in "$sdk/cmdline-tools/latest/bin" "$sdk/cmdline-tools/12.0/bin" "$sdk/tools/bin"; do
+            if test -x "$d/sdkmanager" && test -x "$d/avdmanager"; then manager="$d"; break; fi
+          done
+          test -n "$manager"
+          echo "$manager" >> "$GITHUB_PATH"
+          timeout 8m "$manager/sdkmanager" --sdk_root="$sdk" --install 'platforms;android-34' 'build-tools;34.0.0' </dev/null
+      - name: Compile exact debug app and device fixture; verify host tamper oracle
+        shell: bash
+        env:
+          QA_C3_API: ${{ matrix.api }}
+        run: |
+          set -euo pipefail
+          test "$QA_C3_API" = 24 || test "$QA_C3_API" = 34
+          timeout 17m gradle --no-daemon --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest
+          app=app/build/outputs/apk/debug/app-debug.apk
+          testapk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          test -s "$app" && test -s "$testapk"
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
+          tools="$sdk/build-tools/34.0.0"
+          analyzer="$sdk/cmdline-tools/latest/bin/apkanalyzer"
+          test -x "$analyzer"
+          umask 077
+          runner_temp="$(realpath -e -- "$RUNNER_TEMP")"
+          reports="$(mktemp -d "$runner_temp/native-archive-oracle.XXXXXXXX")"
+          reports="$(realpath -e -- "$reports")"
+          reports_id="$(stat -c '%d:%i' -- "$reports")"
+          readonly runner_temp reports reports_id
+          preserve=false
+          own_reports() {
+            [[ -d "$reports" && ! -L "$reports" &&
+               "$(realpath -e -- "$reports")" == "$reports" &&
+               "$(dirname -- "$reports")" == "$runner_temp" &&
+               "$(basename -- "$reports")" == native-archive-oracle.* &&
+               "$(stat -c '%d:%i' -- "$reports")" == "$reports_id" ]]
+          }
+          cleanup_reports() {
+            status=$?
+            trap - EXIT
+            if test "$status" = 0 && test "$preserve" = true; then exit 0; fi
+            if own_reports && links="$(find "$reports" -xdev -type l -print -quit)" &&
+               test -z "$links" && own_reports; then
+              timeout 30s rm -rf --one-file-system -- "$reports" || status=2
+              test ! -e "$reports" && test ! -L "$reports" || status=2
+            else status=2; fi
+            exit "$status"
+          }
+          trap cleanup_reports EXIT
+          signer() {
+            local report digest
+            report="$(timeout 60s "$tools/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$1")"
+            test "$(grep -Fxc 'Number of signers: 1' <<< "$report")" = 1
+            test "$(grep -Fxc 'Verifies' <<< "$report")" = 1
+            digest="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$report")"
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            printf '%s' "$digest"
+          }
+          app_cert="$(signer "$app")"
+          test_cert="$(signer "$testapk")"
+          test "$app_cert" = "$test_cert"
+          test "$app_cert" != c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a
+          printf 'QA_C3_DEBUG_SIGNER=%s;%s\n' "$QA_C3_API" "$app_cert"
+          sha256sum -- "$app" "$testapk"
+          printf 'QA_C3_APK_BYTES=%s;%s;%s\n' "$QA_C3_API" "$(stat -c%s "$app")" "$(stat -c%s "$testapk")"
+          "$tools/aapt" dump badging "$app" > "$reports/app.badging"
+          "$tools/aapt" dump badging "$testapk" > "$reports/test.badging"
+          "$analyzer" manifest print "$app" > "$reports/app.xml"
+          "$analyzer" manifest print "$testapk" > "$reports/test.xml"
+          python3 - "$reports" <<'PY'
+          import pathlib,sys,xml.etree.ElementTree as ET
+          r=pathlib.Path(sys.argv[1]);a="{http://schemas.android.com/apk/res/android}"
+          p="cn.levanll.stoveside.debug";t=p+".test"
+          def unique(lines,prefix):
+              xs=[x for x in lines if x.startswith(prefix)]
+              assert len(xs)==1
+              return xs[0]
+          al=(r/"app.badging").read_text().splitlines()
+          tl=(r/"test.badging").read_text().splitlines()
+          assert unique(al,"package: ").startswith(f"package: name='{p}' versionCode='11' versionName='1.0.10'")
+          assert unique(tl,"package: ").startswith(f"package: name='{t}' ")
+          assert unique(al,"sdkVersion:")=="sdkVersion:'24'"
+          assert unique(al,"targetSdkVersion:")=="targetSdkVersion:'34'"
+          assert unique(tl,"sdkVersion:")=="sdkVersion:'24'"
+          assert unique(tl,"targetSdkVersion:")=="targetSdkVersion:'34'"
+          for role in ("app","test"):
+              for ext in ("xml","badging"):
+                  f=r/(role+"."+ext)
+                  assert 0 < f.stat().st_size <= 1024*1024
+              xml=(r/(role+".xml")).read_text(encoding="utf-8")
+              assert "<!DOCTYPE" not in xml.upper() and "<!ENTITY" not in xml.upper()
+          am=ET.parse(r/"app.xml").getroot();tm=ET.parse(r/"test.xml").getroot()
+          assert am.get("package")==p and tm.get("package")==t
+          assert am.get(a+"sharedUserId") is None and tm.get(a+"sharedUserId") is None
+          aa=am.findall("application");ta=tm.findall("application")
+          assert len(aa)==len(ta)==1 and aa[0].get(a+"debuggable")==ta[0].get(a+"debuggable")=="true"
+          assert aa[0].get(a+"allowBackup")=="true"
+          assert aa[0].get(a+"name")=="cn.levanll.stoveside.StoveApp"
+          assert "application-label:'灶暖'" in al and "application-label-en:'StoveSide'" in al
+          for m in (am,tm):
+              sdk=m.findall("uses-sdk")
+              assert len(sdk)==1 and sdk[0].get(a+"minSdkVersion")=="24" and sdk[0].get(a+"targetSdkVersion")=="34"
+          providers=aa[0].findall("provider")
+          fp=[x for x in providers if x.get(a+"name")=="androidx.core.content.FileProvider"]
+          assert len(fp)==1 and fp[0].get(a+"authorities")==p+".fileprovider"
+          assert fp[0].get(a+"exported")=="false" and fp[0].get(a+"grantUriPermissions")=="true"
+          inst=tm.findall("instrumentation")
+          assert len(inst)==1 and inst[0].get(a+"name")=="androidx.test.runner.AndroidJUnitRunner" and inst[0].get(a+"targetPackage")==p
+          print("QA_C3_APK_PAIR_EXACT=PASS")
+          PY
+          own_reports
+          oracle="$reports/oracle.json"
+          test ! -e "$oracle" && test ! -L "$oracle"
+          PYTHONDONTWRITEBYTECODE=1 timeout 3m python3 .github/qa/stove-original-native-archive-oracle.py "$app" "$reports/tampered.apk" "$tools/apksigner" > "$oracle"
+          python3 - "$oracle" "$app" "$app_cert" "$reports/tampered.apk" "$testapk" <<'PY'
+          import hashlib,json,pathlib,sys
+          q=pathlib.Path(sys.argv[1]);app=pathlib.Path(sys.argv[2])
+          assert q.stat().st_size<=4096 and app.stat().st_size<=64*1024*1024
+          o=json.loads(q.read_text("utf-8"))
+          assert o["oracle"]=="ZIP_STORED_CRC_VALID_APKSIGNER_DIGEST_REJECTED"
+          assert o["debugCert"]==sys.argv[3] and o["appBytes"]==str(app.stat().st_size)
+          assert o["appSha256"]==hashlib.sha256(app.read_bytes()).hexdigest()
+          assert set(o)=={"appBytes","appSha256","debugCert","tamperedSha256","tamperPatch","oracle"}
+          mutated=pathlib.Path(sys.argv[4]);test=pathlib.Path(sys.argv[5])
+          assert mutated.stat().st_size==app.stat().st_size
+          assert 0 < test.stat().st_size <=64*1024*1024
+          assert o["tamperedSha256"]==hashlib.sha256(mutated.read_bytes()).hexdigest()
+          assert o["tamperedSha256"]!=o["appSha256"]
+          print("QA_C3_HOST_ORACLE=PASS;CRC_VALID_DIGEST_REJECTED")
+          PY
+          own_reports
+          for f in tampered.apk app.badging test.badging app.xml test.xml; do
+            test -f "$reports/$f" && test ! -L "$reports/$f"
+            rm -- "$reports/$f"
+          done
+          test ! -e "$reports/tampered.apk"
+          listing="$(find "$reports" -mindepth 1 -maxdepth 1 -printf '%f\n')"
+          test "$listing" = oracle.json
+          test -f "$oracle" && test ! -L "$oracle"
+          echo QA_C3_TAMPER_HOST_ONLY_REMOVED=PASS
+          oracle_id="$(stat -c '%d:%i' -- "$oracle")"
+          oracle_sha="$(sha256sum -- "$oracle")"
+          printf 'QA_C3_ORACLE_ROOT=%s\nQA_C3_ORACLE_ROOT_ID=%s\nQA_C3_ORACLE_FILE=%s\nQA_C3_ORACLE_FILE_ID=%s\nQA_C3_ORACLE_SHA256=%s\n' \
+            "$reports" "$reports_id" "$oracle" "$oracle_id" "${oracle_sha%% *}" >> "$GITHUB_ENV"
+          app_sha="$(sha256sum -- "$app")"
+          test_sha="$(sha256sum -- "$testapk")"
+          printf 'QA_C3_APP_SHA256=%s\nQA_C3_TEST_SHA256=%s\nQA_C3_APP_BYTES=%s\nQA_C3_TEST_BYTES=%s\n' \
+            "${app_sha%% *}" "${test_sha%% *}" "$(stat -c%s -- "$app")" "$(stat -c%s -- "$testapk")" >> "$GITHUB_ENV"
+          preserve=true
+      - name: Install official isolated emulator image after compile gate
+        shell: bash
+        env:
+          QA_C3_API: ${{ matrix.api }}
+        run: |
+          set -euo pipefail
+          test "$QA_C3_API" = 24 || test "$QA_C3_API" = 34
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK unavailable}}"
+          manager=""
+          for d in "$sdk/cmdline-tools/latest/bin" "$sdk/cmdline-tools/12.0/bin" "$sdk/tools/bin"; do
+            if test -x "$d/sdkmanager" && test -x "$d/avdmanager"; then manager="$d"; break; fi
+          done
+          test -n "$manager"
+          timeout 8m "$manager/sdkmanager" --sdk_root="$sdk" --install emulator platform-tools "system-images;android-$QA_C3_API;google_apis;x86_64" </dev/null
+      - name: Run exact owned synthetic API matrix methods
+        shell: bash
+        env:
+          QA_C3_API: ${{ matrix.api }}
+        run: |
+          set -euo pipefail
+          bash .github/qa/stove-original-native-archive-hosted.sh "${QA_C3_API:?}"
+      - name: Remove exact host-only oracle after use
+        if: ${{ always() && env.QA_C3_ORACLE_ROOT != '' }}
+        shell: bash
+        env:
+          QA_C3_API: ${{ matrix.api }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          r="${QA_C3_ORACLE_ROOT:?}"
+          f="${QA_C3_ORACLE_FILE:?}"
+          runner_temp="$(realpath -e -- "$RUNNER_TEMP")"
+          [[ -d "$r" && ! -L "$r" &&
+             "$(realpath -e -- "$r")" == "$r" &&
+             "$(dirname -- "$r")" == "$runner_temp" &&
+             "$(basename -- "$r")" == native-archive-oracle.* &&
+             "$(stat -c '%d:%i' -- "$r")" == "$QA_C3_ORACLE_ROOT_ID" &&
+             "$f" == "$r/oracle.json" && -f "$f" && ! -L "$f" &&
+             "$(stat -c '%d:%i' -- "$f")" == "$QA_C3_ORACLE_FILE_ID" ]]
+          current="$(sha256sum -- "$f")"
+          test "${current%% *}" = "$QA_C3_ORACLE_SHA256"
+          listing="$(find "$r" -mindepth 1 -maxdepth 1 -printf '%f\n')"
+          test "$listing" = oracle.json
+          test "$(stat -c '%d:%i' -- "$r")" = "$QA_C3_ORACLE_ROOT_ID"
+          test "$(stat -c '%d:%i' -- "$f")" = "$QA_C3_ORACLE_FILE_ID"
+          rm -- "$f"
+          rmdir -- "$r"
+          test ! -e "$r" && test ! -L "$r"
+          printf 'QA_C3_HOST_ORACLE_CLEANUP=%s;PASS\n' "$QA_C3_API"
