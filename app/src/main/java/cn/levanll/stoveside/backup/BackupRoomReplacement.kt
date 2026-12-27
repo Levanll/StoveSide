@@ -46,6 +46,8 @@ internal class BackupRoomReplacement(
     sealed interface Outcome {
         data class TargetVerified(val typedSha256: String, val requestedLang: String) : Outcome
         data class PriorVerified(val typedSha256: String) : Outcome
+        data class TrustedTargetVerified(val receipt: BackupImportAdmission.TrustedRoomReceipt) : Outcome
+        data class TrustedPriorVerified(val receipt: BackupImportAdmission.TrustedRoomReceipt) : Outcome
         data class Hold(val reason: Failure) : Outcome
     }
     private class Unconfirmed : RuntimeException()
@@ -94,7 +96,20 @@ internal class BackupRoomReplacement(
                         permit: CommitPermit, prior: Ready): Outcome {
         ownedOutside()
         currentCoroutineContext().ensureActive()
+        val trusted=admission.isTrustedRoomCommit(owner,permit)
+        if (trusted && !admission.trustedRoomInputs(owner,permit,prior)) return Outcome.Hold(Failure.OWNERSHIP)
         val attempt = admission.claimRoomAttempt(owner,permit) ?: return Outcome.Hold(Failure.OWNERSHIP)
+        return try {
+            executeClaimed(admission,owner,permit,prior,attempt,trusted)
+        } finally {
+            // Only the exact actual worker may mark a claimed trusted
+            // attempt unknown. A minted receipt cannot be overwritten.
+            if (trusted) admission.markTrustedRoomUnconfirmed(owner,permit,attempt)
+        }
+    }
+
+    private suspend fun executeClaimed(admission: BackupImportAdmission,owner: Owner,permit: CommitPermit,
+        prior: Ready,attempt: BackupImportAdmission.RoomAttempt,trusted: Boolean): Outcome {
         fun admissionOwned() { requireGate(admission.roomAttemptStillOwned(owner,permit,attempt)) }
         val expectedEpoch = try { epoch() }
         catch (e: CancellationException) { throw e }
@@ -175,20 +190,29 @@ internal class BackupRoomReplacement(
         currentCoroutineContext().ensureActive()
         if (identical) return Outcome.Hold(Failure.IDENTICAL)
         val plan = verifiedPlan ?: return Outcome.Hold(Failure.UNCONFIRMED)
-        return when {
-            failure == null && bodyReturned && matchesTarget(terminal, plan) &&
-                admission.finishRoomAttempt(owner,permit,attempt,TransactionObservation.COMMITTED,terminal.baseline.typedStateSha256) ->
-                Outcome.TargetVerified(terminal.baseline.typedStateSha256, plan.requestedLang)
-            // Exact same in-body error propagated before success, and an
-            // independently observed prior state after transaction unwind.
-            // Do not claim rollback for a lost success/close response or
-            // merely seeing the target after a thrown transaction.
-            failure != null && failure === enteredFailure && !bodyReturned && destructiveStarted &&
-                terminal.baseline == permit.baseline && terminal.detail == verifiedBefore &&
-                admission.finishRoomAttempt(owner,permit,attempt,TransactionObservation.ROLLED_BACK,terminal.baseline.typedStateSha256) ->
-                Outcome.PriorVerified(terminal.baseline.typedStateSha256)
-            else -> Outcome.Hold(Failure.UNCONFIRMED)
+        if (failure == null && bodyReturned && matchesTarget(terminal,plan)) {
+            if (trusted) {
+                val receipt=admission.mintTrustedRoomTerminal(owner,permit,attempt,TransactionObservation.COMMITTED,terminal)
+                    ?: return Outcome.Hold(Failure.UNCONFIRMED)
+                return Outcome.TrustedTargetVerified(receipt)
+            }
+            if (admission.finishRoomAttempt(owner,permit,attempt,TransactionObservation.COMMITTED,terminal.baseline.typedStateSha256))
+                return Outcome.TargetVerified(terminal.baseline.typedStateSha256,plan.requestedLang)
         }
+        // Exact same in-body error propagated before success, and an
+        // independently observed prior state after transaction unwind.
+        // Lost response or merely seeing target after a throw is not rollback.
+        if (failure != null && failure === enteredFailure && !bodyReturned && destructiveStarted &&
+            terminal.baseline == permit.baseline && terminal.detail == verifiedBefore) {
+            if (trusted) {
+                val receipt=admission.mintTrustedRoomTerminal(owner,permit,attempt,TransactionObservation.ROLLED_BACK,terminal)
+                    ?: return Outcome.Hold(Failure.UNCONFIRMED)
+                return Outcome.TrustedPriorVerified(receipt)
+            }
+            if (admission.finishRoomAttempt(owner,permit,attempt,TransactionObservation.ROLLED_BACK,terminal.baseline.typedStateSha256))
+                return Outcome.PriorVerified(terminal.baseline.typedStateSha256)
+        }
+        return Outcome.Hold(Failure.UNCONFIRMED)
     }
 
     private fun rank(t: Throwable) = when {

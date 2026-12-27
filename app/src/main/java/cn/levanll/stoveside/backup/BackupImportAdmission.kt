@@ -345,6 +345,18 @@ internal class BackupImportAdmission {
         return commit
     }
 
+    /** Exact trusted mode and preimage identity for the inactive Room adapter. */
+    @Synchronized internal fun isTrustedRoomCommit(owner: Owner,permit: CommitPermit): Boolean {
+        val op=owned(owner,Phase.COMMIT) ?: return false
+        return op.trusted && op.commit === permit
+    }
+
+    @Synchronized internal fun trustedRoomInputs(owner: Owner,permit: CommitPermit,prior: Ready): Boolean {
+        val op=owned(owner,Phase.COMMIT) ?: return false
+        return op.trusted && op.commit === permit && op.trustedPrior === prior &&
+            op.trustedFresh != null && op.roomAttempt == null
+    }
+
     /** One exact inactive Room attempt; no new attempt after failure or rollback. */
     @Synchronized internal fun claimRoomAttempt(owner: Owner, permit: CommitPermit): RoomAttempt? {
         val op = owned(owner, Phase.COMMIT) ?: return null
@@ -384,6 +396,16 @@ internal class BackupImportAdmission {
             op.roomObservation != null || op.trustedTerminalAttempted || op.mintedTrustedRoom != null ||
             op.acceptedTrustedTarget != null) return false
         current=null
+        return true
+    }
+
+    /** Exact claimed native attempt ended without verified physical terminal evidence. */
+    @Synchronized internal fun markTrustedRoomUnconfirmed(owner: Owner,permit: CommitPermit,
+                                                          attempt: RoomAttempt): Boolean {
+        val op=owned(owner,Phase.COMMIT) ?: return false
+        if (!op.trusted || !roomAttemptStillOwned(owner,permit,attempt)) return false
+        op.trustedTerminalAttempted=true
+        op.phase=Phase.COMMIT_HOLD
         return true
     }
 

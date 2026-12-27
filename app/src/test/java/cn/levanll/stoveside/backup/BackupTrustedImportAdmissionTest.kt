@@ -121,6 +121,24 @@ class BackupTrustedImportAdmissionTest {
         assertNull(y.protocol.beginTrustedSelection())
     }
 
+    @Test fun exactTrustedRoomInputAndClaimedUnknownTerminalCannotAdvance() {
+        val x=prepared()
+        val a=x.protocol
+        assertTrue(a.isTrustedRoomCommit(x.owner,x.permit))
+        assertFalse(a.trustedRoomInputs(x.owner,x.permit,x.prior.copy()))
+        assertTrue(a.trustedRoomInputs(x.owner,x.permit,x.prior))
+        val attempt=checkNotNull(a.claimRoomAttempt(x.owner,x.permit))
+        assertFalse(a.trustedRoomInputs(x.owner,x.permit,x.prior))
+        val other=prepared()
+        val foreign=checkNotNull(other.protocol.claimRoomAttempt(other.owner,other.permit))
+        assertFalse(a.markTrustedRoomUnconfirmed(x.owner,x.permit,foreign))
+        assertTrue(a.roomAttemptStillOwned(x.owner,x.permit,attempt))
+        assertTrue(a.markTrustedRoomUnconfirmed(x.owner,x.permit,attempt))
+        assertFalse(a.markTrustedRoomUnconfirmed(x.owner,x.permit,attempt))
+        assertNull(a.mintTrustedRoomTerminal(x.owner,x.permit,attempt,TransactionObservation.COMMITTED,target()))
+        assertNull(a.beginTrustedSelection())
+    }
+
     @Test fun unknownPrecommitReuseOrWrongTargetCannotMintLaterReceipt() {
         val cases=listOf<(Prepared)->Pair<TransactionObservation,Ready>>(
             { x -> TransactionObservation.ROLLED_BACK to x.fresh },
