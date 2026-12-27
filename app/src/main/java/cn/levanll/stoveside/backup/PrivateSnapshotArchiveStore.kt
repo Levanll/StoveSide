@@ -1,6 +1,7 @@
 package cn.levanll.stoveside.backup
 
 import android.content.Context
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.system.ErrnoException
@@ -86,13 +87,13 @@ internal class PrivateSnapshotArchiveStore(private val context: Context) :
         val path = directoryPath() + "/" + archiveId + ".json"
         entryPath = path
         val fd = Os.open(path, OsConstants.O_WRONLY or OsConstants.O_CREAT or
-            OsConstants.O_EXCL or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, FILE_MODE)
+            OsConstants.O_EXCL or OsConstants.O_NOFOLLOW or closeOnExecFlag(), FILE_MODE)
         writer = fd
         fileIdentity = checkedFile(Os.fstat(fd), 0)
         verifyEntry(0)
         // Keep a separate read-only reference while writer is live, so an
         // unlink/recreate cannot reuse the still-open inode.
-        val held = Os.open(path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0)
+        val held = Os.open(path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK or closeOnExecFlag(), 0)
         anchor = held
         verifyLive(0, fd)
         return BackupSnapshotArchive.CreatedArchive(outputStream()) { openIndependentRead() }
@@ -121,7 +122,7 @@ internal class PrivateSnapshotArchiveStore(private val context: Context) :
         requireState(OsConstants.S_ISDIR(first.st_mode) && first.st_uid == Process.myUid())
         parentIdentity = identity(first)
         requireState(identity(lexical) == parentIdentity && identity(Os.stat(path)) == parentIdentity)
-        val p = Os.open(path, directoryFlags, 0)
+        val p = Os.open(path, directoryFlags(), 0)
         parentRaw = p
         requireState(identity(Os.fstat(p)) == parentIdentity)
         parent = ParcelFileDescriptor.dup(p)
@@ -138,7 +139,7 @@ internal class PrivateSnapshotArchiveStore(private val context: Context) :
         }
         directoryIdentity = checkedDirectory(Os.lstat(root))
         requireState(identity(Os.stat(root)) == directoryIdentity)
-        val dir = Os.open(root, directoryFlags, 0)
+        val dir = Os.open(root, directoryFlags(), 0)
         directoryRaw = dir
         requireState(checkedDirectory(Os.fstat(dir)) == directoryIdentity)
         directory = ParcelFileDescriptor.dup(dir)
@@ -241,7 +242,7 @@ internal class PrivateSnapshotArchiveStore(private val context: Context) :
         readerOpened = true
         verifyLive(written, checkNotNull(anchor))
         val fd = Os.open(checkNotNull(entryPath),
-            OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0)
+            OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK or closeOnExecFlag(), 0)
         reader = fd
         verifyLive(written, fd)
         return object : InputStream() {
@@ -349,8 +350,16 @@ internal class PrivateSnapshotArchiveStore(private val context: Context) :
         private const val DIRECTORY_MODE = 448 // 0700
         private const val FILE_MODE = 384 // 0600
         private const val MODE_MASK = 4095
-        private val directoryFlags = OsConstants.O_RDONLY or OsConstants.O_DIRECTORY or
-            OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC
+        // O_DIRECTORY is not public in SDK34. Pre/post exact directory
+        // identity is mandatory before retaining or using the descriptor;
+        // O_NONBLOCK avoids blocking if an entry becomes a FIFO at open.
+        private fun directoryFlags() = OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or
+            OsConstants.O_NONBLOCK or closeOnExecFlag()
+
+        // Public O_CLOEXEC is API27+. No hidden numeric flag or reflection.
+        // This inactive adapter never executes processes or hands off FDs.
+        private fun closeOnExecFlag() =
+            if (Build.VERSION.SDK_INT >= 27) OsConstants.O_CLOEXEC else 0
         private val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     }
 }

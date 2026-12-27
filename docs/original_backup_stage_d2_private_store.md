@@ -30,14 +30,27 @@ directory descriptor fstat and own proc-fd stat identity must agree.
 Public ParcelFileDescriptor.dup owns a separate descriptor; its borrowed
 integer is used only for the literal in-process /proc/self/fd path while
 that PFD stays open, never adopted, detached or closed as an integer.
-Use directory-relative fixed child names and public Android Os APIs
-(API21+); reject unsupported/denied proc/self/fd without a less safe
-path fallback. See:
+Use directory-relative fixed child names and public Android Os APIs.
+O_DIRECTORY is not public in SDK34. A directory open uses O_RDONLY,
+O_NOFOLLOW and O_NONBLOCK (public API21), plus the API-guarded close-on-exec
+flag. Exact directory identity/type is verified before open and again
+with fstat before any use; this is not an atomic directory-only open.
+O_NONBLOCK also prevents a FIFO substituted at a read-only archive
+open from making the open wait; unexpected object types/identities
+still fail closed. Reject unsupported/denied proc/self/fd without a
+less safe path fallback. O_CLOEXEC is public API27+, so on API24–26
+there is no public atomic close-on-exec flag in these opens (no hidden
+numeric constant, reflection or fallback). The inactive adapter does
+not execute subprocesses or hand off descriptors; any future bridge
+must exclude concurrent exec/FD exposure or hold on older platforms.
+The API34 fixture does not establish API24–26 compatibility. See:
 https://developer.android.com/reference/android/system/Os
+https://developer.android.com/reference/android/system/OsConstants
 https://developer.android.com/reference/android/os/ParcelFileDescriptor
 
 Archives are a validated lowercase UUID plus .json. Atomic
-O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC write open at mode0600 never truncates
+O_CREAT|O_EXCL|O_NOFOLLOW (plus O_CLOEXEC on API27+) write open at
+mode0600 never truncates
 or opens an existing name for writing. The actual created file must be
 regular, own UID, exact private mode, single link and matching entry/
 descriptor dev+inode+size. Before writer close, separately open and
