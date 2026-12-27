@@ -1,12 +1,14 @@
 package cn.levanll.stoveside.update
 
 import java.io.IOException
+import java.net.URI
+import java.net.URISyntaxException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 
 /**
- * Original updater Stage B1. Internal pure protocol and bounded fakeable response seam.
+ * Original updater Stage B2 fake-only redirect policy. Internal pure protocol and bounded fakeable response seam.
  * No production HTTPS adapter, user UI, persistence, APK download or install wiring.
  */
 internal object OriginalUpdateCheckProtocol {
@@ -16,6 +18,9 @@ internal object OriginalUpdateCheckProtocol {
     private val number = Regex("(?:0|[1-9][0-9]{0,18})")
     private val localVersion = Regex("(?:0|[1-9][0-9]{0,9})\\.(?:0|[1-9][0-9]{0,9})\\.(?:0|[1-9][0-9]{0,9})")
     private val headerName = Regex("[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+    private const val CHECKSUM_CDN = "release-assets.githubusercontent.com"
+    // Deliberately narrow local path grammar; actual GitHub path compatibility is not evidenced.
+    private val checksumCdnPath = Regex("/github-production-release-asset/1454296509/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
     sealed class Request(val url: String, val accept: String, val version: String) {
         class Latest internal constructor(version: String) : Request("$BASE/latest", "application/vnd.github+json", version)
@@ -25,6 +30,9 @@ internal object OriginalUpdateCheckProtocol {
         val acceptEncoding = "identity"
         val userAgent: String get() = "StoveSide/$version"
     }
+
+    // Never exposed as a caller-constructible request; only exact current checksum 302 can create it.
+    private class RedirectedChecksum(url: String, version: String) : Request(url, "application/octet-stream", version)
 
     /** The future real adapter must disable redirects/cache, keep default TLS and honor timeout budget. */
     fun interface Transport {
@@ -114,15 +122,15 @@ internal object OriginalUpdateCheckProtocol {
         return 0
     }
 
-    private fun validatedLength(headers: List<Pair<String, String>>, cap: Int, expected: Int?, budget: Budget): Int? {
+    private fun boundedHeaders(response: Response, budget: Budget): List<Pair<String, String>> {
         budget.check()
+        val headers = try { response.headers } catch (e: CancellationException) { throw e }
+        catch (_: RuntimeException) { throw Refusal(Failure.InvalidHeaders) }
         val declared = try { headers.size } catch (e: CancellationException) { throw e }
         catch (_: RuntimeException) { throw Refusal(Failure.InvalidHeaders) }
         if (declared !in 0..128) throw Refusal(Failure.InvalidHeaders)
-        var length: Int? = null
-        var seenEncoding = false
-        // Bound iteration by the reported count (<=128), then one exhaustion probe.
-        // A lying/growing collection is rejected, not silently truncated.
+        val copy = ArrayList<Pair<String,String>>(declared)
+        // Same bounded iteration/exhaustion/checkpoint rule as B1; never re-read live header list.
         try {
             val iterator = headers.iterator()
             repeat(declared) {
@@ -132,24 +140,7 @@ internal object OriginalUpdateCheckProtocol {
                 if (name.length > 128 || !headerName.matches(name) || value.length > 8192 ||
                     value.any { it.code < 0x20 && it != '\t' || it.code == 0x7f }
                 ) throw Refusal(Failure.InvalidHeaders)
-                when {
-                    name.equals("Content-Length", ignoreCase = true) -> {
-                        if (length != null || !number.matches(value)) throw Refusal(Failure.InvalidHeaders)
-                        val count = value.toLongOrNull() ?: throw Refusal(Failure.InvalidHeaders)
-                        if (count <= 0 || count > cap || (expected != null && count != expected.toLong())) {
-                            throw Refusal(Failure.InvalidHeaders)
-                        }
-                        length = count.toInt()
-                    }
-                    name.equals("Content-Encoding", ignoreCase = true) -> {
-                        if (seenEncoding || !value.equals("identity", ignoreCase = true)) throw Refusal(Failure.InvalidHeaders)
-                        seenEncoding = true
-                    }
-                    name.equals("Transfer-Encoding", ignoreCase = true) -> {
-                        // B2 must review de-framed bytes and explicit framing policy.
-                        throw Refusal(Failure.InvalidHeaders)
-                    }
-                }
+                copy.add(name to value)
             }
             budget.check()
             if (iterator.hasNext() || headers.size != declared) throw Refusal(Failure.InvalidHeaders)
@@ -161,42 +152,127 @@ internal object OriginalUpdateCheckProtocol {
         } catch (_: RuntimeException) {
             throw Refusal(Failure.InvalidHeaders)
         }
+        return copy
+    }
+
+    private fun validatedLength(headers: List<Pair<String, String>>, cap: Int, expected: Int?, budget: Budget): Int? {
+        var length: Int? = null
+        var seenEncoding = false
+        for ((name,value) in headers) {
+            budget.check()
+            when {
+                name.equals("Content-Length", ignoreCase = true) -> {
+                    if (length != null || !number.matches(value)) throw Refusal(Failure.InvalidHeaders)
+                    val count = value.toLongOrNull() ?: throw Refusal(Failure.InvalidHeaders)
+                    if (count <= 0 || count > cap || (expected != null && count != expected.toLong())) {
+                        throw Refusal(Failure.InvalidHeaders)
+                    }
+                    length = count.toInt()
+                }
+                name.equals("Content-Encoding", ignoreCase = true) -> {
+                    if (seenEncoding || !value.equals("identity", ignoreCase = true)) throw Refusal(Failure.InvalidHeaders)
+                    seenEncoding = true
+                }
+                name.equals("Transfer-Encoding", ignoreCase = true) -> {
+                    // Remains conservative; future actual adapter/framing review is separate.
+                    throw Refusal(Failure.InvalidHeaders)
+                }
+            }
+        }
         return length
     }
 
+    /** No raw Location in typed failures, receipt, or logs. Never normalize/rewrite signed query. */
+    private fun checksumRedirect(headers: List<Pair<String,String>>, budget: Budget): String {
+        var location: String? = null
+        for ((name,value) in headers) {
+            budget.check()
+            if (name.equals("Location", ignoreCase = true)) {
+                if (location != null) throw Refusal(Failure.InvalidHeaders)
+                location = value
+            }
+        }
+        val raw = location ?: throw Refusal(Failure.UnsupportedRedirect)
+        if (raw.length !in 1..8192 || raw.any { it.code !in 0x21..0x7e || it == '\\' }) {
+            throw Refusal(Failure.UnsupportedRedirect)
+        }
+        val uri = try { URI(raw) } catch (_: URISyntaxException) { throw Refusal(Failure.UnsupportedRedirect) }
+        if (!uri.isAbsolute || uri.isOpaque || uri.scheme != "https" ||
+            uri.rawAuthority != CHECKSUM_CDN || uri.host != CHECKSUM_CDN ||
+            uri.port != -1 || uri.rawUserInfo != null || uri.rawFragment != null ||
+            !checksumCdnPath.matches(uri.rawPath ?: "")
+        ) throw Refusal(Failure.UnsupportedRedirect)
+        val query = uri.rawQuery?.takeIf { it.isNotEmpty() } ?: throw Refusal(Failure.UnsupportedRedirect)
+        // URI validates escape syntax. Reject encoded control bytes and backslash without decoding
+        // or rewriting query. Signed query remains opaque; it is not treated as metadata authority.
+        var at = 0
+        while (at < query.length) {
+            if (query[at] == '%') {
+                val byte = query.substring(at + 1, at + 3).toInt(16)
+                if (byte < 0x20 || byte == 0x7f || byte == 0x5c) throw Refusal(Failure.UnsupportedRedirect)
+                at += 3
+            } else {
+                at++
+            }
+        }
+        budget.check()
+        return raw
+    }
+
+    private sealed interface Exchange {
+        class Body(val bytes: ByteArray) : Exchange
+        class Redirect(val url: String) : Exchange
+    }
+
     private fun body(request: Request, cap: Int, expected: Int?, transport: Transport, budget: Budget): ByteArray {
+        val first = exchange(request, cap, expected, transport, budget)
+        return when (first) {
+            is Exchange.Body -> first.bytes
+            is Exchange.Redirect -> {
+                // Only exact current checksum can produce Redirect. First response is already closed.
+                if (request !is Request.Checksum) throw Refusal(Failure.UnsupportedRedirect)
+                budget.check()
+                val second = exchange(RedirectedChecksum(first.url, request.version), cap, expected, transport, budget)
+                (second as? Exchange.Body)?.bytes ?: throw Refusal(Failure.UnsupportedRedirect)
+            }
+        }
+    }
+
+    private fun exchange(request: Request, cap: Int, expected: Int?, transport: Transport, budget: Budget): Exchange {
         val response = transport.open(request, budget.check())
-        var result: ByteArray? = null
+        var result: Exchange? = null
         var failure: Throwable? = null
         try {
             budget.check()
             val status = response.status
-            if (status in 300..399) throw Refusal(Failure.UnsupportedRedirect)
-            if (status != 200) throw Refusal(Failure.HttpStatus)
-            val headers = try { response.headers } catch (e: CancellationException) { throw e }
-            catch (_: RuntimeException) { throw Refusal(Failure.InvalidHeaders) }
-            val length = validatedLength(headers, cap, expected, budget)
-            // Read at most the tightest known bound + one sentinel byte, once; no growth/retry.
-            val limit = min(cap, min(expected ?: cap, length ?: cap))
-            val bytes = ByteArray(limit + 1)
-            val chunk = ByteArray(min(8192, bytes.size))
-            var offset = 0
-            while (offset < bytes.size) {
-                val available = min(8192, bytes.size - offset)
-                // The response receives only a scratch chunk, never accumulated payload.
-                // Trusted adapter must write exactly the returned range of length <= available.
-                val count = response.read(chunk, 0, available, budget.check())
-                budget.check()
-                if (count == -1) break
-                if (count <= 0 || count > available) throw Refusal(Failure.Transport)
-                chunk.copyInto(bytes, offset, 0, count)
-                offset += count
+            if (status == 302 && request is Request.Checksum) {
+                result = Exchange.Redirect(checksumRedirect(boundedHeaders(response, budget), budget))
+            } else {
+                if (status in 300..399) throw Refusal(Failure.UnsupportedRedirect)
+                if (status != 200) throw Refusal(Failure.HttpStatus)
+                val length = validatedLength(boundedHeaders(response, budget), cap, expected, budget)
+                // Read at most the tightest known bound + one sentinel byte, once; no growth/retry.
+                val limit = min(cap, min(expected ?: cap, length ?: cap))
+                val bytes = ByteArray(limit + 1)
+                val chunk = ByteArray(min(8192, bytes.size))
+                var offset = 0
+                while (offset < bytes.size) {
+                    val available = min(8192, bytes.size - offset)
+                    // The response receives only a scratch chunk, never accumulated payload.
+                    // Trusted adapter must write exactly the returned range of length <= available.
+                    val count = response.read(chunk, 0, available, budget.check())
+                    budget.check()
+                    if (count == -1) break
+                    if (count <= 0 || count > available) throw Refusal(Failure.Transport)
+                    chunk.copyInto(bytes, offset, 0, count)
+                    offset += count
+                }
+                if (offset > limit) throw Refusal(Failure.BodyLimit)
+                if (offset == 0 || (expected != null && offset != expected) || (length != null && offset != length)) {
+                    throw Refusal(Failure.InvalidHeaders)
+                }
+                result = Exchange.Body(bytes.copyOf(offset))
             }
-            if (offset > limit) throw Refusal(Failure.BodyLimit)
-            if (offset == 0 || (expected != null && offset != expected) || (length != null && offset != length)) {
-                throw Refusal(Failure.InvalidHeaders)
-            }
-            result = bytes.copyOf(offset)
             budget.check()
         } catch (e: Throwable) {
             failure = e

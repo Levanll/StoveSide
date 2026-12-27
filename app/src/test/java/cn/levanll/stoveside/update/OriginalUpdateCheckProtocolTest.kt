@@ -66,10 +66,12 @@ class OriginalUpdateCheckProtocolTest {
     private class Harness(vararg responses: FakeResponse) {
         val queue = ArrayDeque(responses.toList())
         val requests = ArrayList<Request>()
+        val timeouts = ArrayList<Int>()
         var now = 0L
         val transport = OriginalUpdateCheckProtocol.Transport { req,timeout ->
             assertTrue(timeout in 1..10000)
             requests.add(req)
+            timeouts.add(timeout)
             check(queue.isNotEmpty()) { "Unexpected extra request" }
             queue.removeFirst()
         }
@@ -345,6 +347,177 @@ class OriginalUpdateCheckProtocolTest {
         try { Harness(canceled).run(); fail("Expected close fatal") } catch (e: AssertionError) { assertSame(closeFatal,e) }
         assertEquals(listOf(primaryCancel),closeFatal.suppressed.toList())
         assertEquals(1,canceled.closes)
+    }
+
+    private val cdn = "https://release-assets.githubusercontent.com"
+    private val cdnPath = "/github-production-release-asset/1454296509/01234567-89ab-cdef-0123-456789abcdef"
+    // Entirely synthetic opaque query, not a fetched signed Location.
+    private val redirectUrl = "$cdn$cdnPath?synthetic=a%2Fb%3D&x=1+2"
+
+    @Test fun onlyExactChecksum302FollowsAfterCloseWithSameBudget() {
+        lateinit var h: Harness
+        val latest=FakeResponse(metadata(),onClose={h.now=13_000_000_000L})
+        val redirect=FakeResponse(byteArrayOf(1,2,3),status=302,headers=listOf("lOcAtIoN" to redirectUrl),
+            onClose={
+                assertEquals(2,h.requests.size)
+                h.now=25_000_000_000L
+            })
+        val final=FakeResponse(checkBytes,beforeRead={
+            assertEquals(1,latest.closes)
+            assertEquals(1,redirect.closes)
+            assertEquals(3,h.requests.size)
+        })
+        h=Harness(latest,redirect,final)
+        val result=h.run()
+        assertTrue(result is Result.Verified)
+        assertEquals(listOf("$api/latest","$api/assets/33",redirectUrl),h.requests.map{it.url})
+        assertEquals(listOf("application/vnd.github+json","application/octet-stream","application/octet-stream"),h.requests.map{it.accept})
+        assertEquals(listOf("identity","identity","identity"),h.requests.map{it.acceptEncoding})
+        assertEquals(listOf("StoveSide/1.0.6","StoveSide/1.0.6","StoveSide/1.0.6"),h.requests.map{it.userAgent})
+        assertEquals(listOf(10000,10000,5000),h.timeouts)
+        assertEquals(0,redirect.reads)
+        assertEquals(1,latest.closes); assertEquals(1,redirect.closes); assertEquals(1,final.closes)
+        assertTrue(h.queue.isEmpty())
+    }
+
+    @Test fun strictRedirectEligibilityAndOpaqueQuerySyntax() {
+        val invalid=listOf(
+            "http://release-assets.githubusercontent.com$cdnPath?x=1",
+            "HTTPS://release-assets.githubusercontent.com$cdnPath?x=1",
+            "https://Release-assets.githubusercontent.com$cdnPath?x=1",
+            "https://release-assets.githubusercontent.com.$cdnPath?x=1",
+            "https://release-assets.githubusercontent.com:443$cdnPath?x=1",
+            "https://user@release-assets.githubusercontent.com$cdnPath?x=1",
+            "https://release-assets.githubusercontent.com@example.invalid$cdnPath?x=1",
+            "https://release-assets.githubusercontent.com.example.invalid$cdnPath?x=1",
+            "https://objects.githubusercontent.com$cdnPath?x=1",
+            "https://127.0.0.1$cdnPath?x=1",
+            "//$cdnPath?x=1",
+            "$cdn$cdnPath",
+            "$cdn$cdnPath?",
+            "$cdn$cdnPath?x=1#fragment",
+            "$cdn$cdnPath?x=%",
+            "$cdn$cdnPath?x=%0d",
+            "$cdn$cdnPath?x=%00",
+            "$cdn$cdnPath?x=%7F",
+            "$cdn$cdnPath?x=%5c",
+            "$cdn$cdnPath?x=\\",
+            "$cdn$cdnPath?x=中",
+            "$cdn$cdnPath?x=a b",
+            "$cdn$cdnPath?x=\t",
+            redirectUrl.replace("1454296509","1454296510"),
+            redirectUrl.replace("/github-production-release-asset/","/github-production-release-asset-extra/"),
+            redirectUrl.replace("/1454296509/","/1454296509/../1454296509/"),
+            redirectUrl.replace("01234567","%30%31%32%33%34%35%36%37"),
+            redirectUrl.replace("89ab","89AB"),
+        )
+        for ((index,url) in invalid.withIndex()) {
+            val r=FakeResponse(byteArrayOf(0),status=302,headers=listOf("Location" to url))
+            val h=Harness(FakeResponse(metadata()),r)
+            assertEquals("invalid redirect index $index",Result.Failed(Failure.UnsupportedRedirect),h.run())
+            assertEquals(2,h.requests.size); assertEquals(0,r.reads); assertEquals(1,r.closes)
+        }
+        val missing=FakeResponse(byteArrayOf(0),status=302)
+        assertEquals(Result.Failed(Failure.UnsupportedRedirect),Harness(FakeResponse(metadata()),missing).run())
+        assertEquals(0,missing.reads); assertEquals(1,missing.closes)
+        val atCap=redirectUrl+"a".repeat(8192-redirectUrl.length)
+        val capped=FakeResponse(byteArrayOf(0),status=302,headers=listOf("Location" to atCap))
+        val capHarness=Harness(FakeResponse(metadata()),capped,FakeResponse(checkBytes))
+        assertTrue(capHarness.run() is Result.Verified)
+        assertEquals(atCap,capHarness.requests.last().url)
+        assertEquals(0,capped.reads); assertEquals(1,capped.closes)
+        val oversized=FakeResponse(byteArrayOf(0),status=302,headers=listOf("Location" to (atCap+"a")))
+        assertEquals(Result.Failed(Failure.InvalidHeaders),Harness(FakeResponse(metadata()),oversized).run())
+        assertEquals(0,oversized.reads); assertEquals(1,oversized.closes)
+        val duplicate=FakeResponse(byteArrayOf(0),status=302,headers=listOf("Location" to redirectUrl,"location" to redirectUrl))
+        assertEquals(Result.Failed(Failure.InvalidHeaders),Harness(FakeResponse(metadata()),duplicate).run())
+        assertEquals(0,duplicate.reads); assertEquals(1,duplicate.closes)
+        val control=FakeResponse(byteArrayOf(0),status=302,headers=listOf("Location" to (redirectUrl+"\r\nX:evil")))
+        assertEquals(Result.Failed(Failure.InvalidHeaders),Harness(FakeResponse(metadata()),control).run())
+        assertEquals(0,control.reads); assertEquals(1,control.closes)
+    }
+
+    @Test fun redirectHeaderCollectionIsBoundedAndNoBodyOrFollowOnMalformed() {
+        val entry="X-Synthetic" to "ok"
+        val actual=listOf("Location" to redirectUrl)+List(128){entry}
+        var count=0
+        val growing=object : List<Pair<String,String>> by actual {
+            override val size=128
+            override fun iterator(): Iterator<Pair<String,String>> {
+                val i=actual.iterator()
+                return object : Iterator<Pair<String,String>> {
+                    override fun hasNext()=i.hasNext()
+                    override fun next(): Pair<String,String> { count++; return i.next() }
+                }
+            }
+        }
+        val lying=FakeResponse(byteArrayOf(0),status=302,headers=growing)
+        val h=Harness(FakeResponse(metadata()),lying)
+        assertEquals(Result.Failed(Failure.InvalidHeaders),h.run())
+        assertEquals(128,count); assertEquals(2,h.requests.size)
+        assertEquals(0,lying.reads); assertEquals(1,lying.closes)
+        val throws=object : List<Pair<String,String>> by listOf("Location" to redirectUrl) {
+            override fun iterator(): Iterator<Pair<String,String>> = throw IllegalStateException("synthetic iterator")
+        }
+        val broken=FakeResponse(byteArrayOf(0),status=302,headers=throws)
+        assertEquals(Result.Failed(Failure.InvalidHeaders),Harness(FakeResponse(metadata()),broken).run())
+        assertEquals(0,broken.reads); assertEquals(1,broken.closes)
+    }
+
+    @Test fun latestRedirectOtherStatusSecondRedirectAndBadChecksumRemainClosed() {
+        val first=FakeResponse(byteArrayOf(0),status=302,headers=listOf("Location" to redirectUrl))
+        val latest=Harness(first)
+        assertEquals(Result.Failed(Failure.UnsupportedRedirect),latest.run())
+        assertEquals(1,latest.requests.size); assertEquals(0,first.reads); assertEquals(1,first.closes)
+        for (status in listOf(301,303,307,308)) {
+            val r=FakeResponse(byteArrayOf(0),status=status,headers=listOf("Location" to redirectUrl))
+            val h=Harness(FakeResponse(metadata()),r)
+            assertEquals(Result.Failed(Failure.UnsupportedRedirect),h.run())
+            assertEquals(2,h.requests.size); assertEquals(0,r.reads); assertEquals(1,r.closes)
+        }
+        fun redirect()=FakeResponse(byteArrayOf(0),status=302,headers=listOf("Location" to redirectUrl))
+        val second=redirect()
+        val loop=Harness(FakeResponse(metadata()),redirect(),second)
+        assertEquals(Result.Failed(Failure.UnsupportedRedirect),loop.run())
+        assertEquals(3,loop.requests.size); assertEquals(0,second.reads); assertEquals(1,second.closes)
+        val error=FakeResponse(byteArrayOf(0),status=404)
+        assertEquals(Result.Failed(Failure.HttpStatus),Harness(FakeResponse(metadata()),redirect(),error).run())
+        assertEquals(0,error.reads); assertEquals(1,error.closes)
+        val bad=FakeResponse(checkBytes.copyOf().apply { this[0]='a'.code.toByte() })
+        assertEquals(Result.Failed(Failure.InvalidChecksum),Harness(FakeResponse(metadata()),redirect(),bad).run())
+        assertEquals(1,bad.closes)
+        val extra=FakeResponse(checkBytes+byteArrayOf(10))
+        assertEquals(Result.Failed(Failure.BodyLimit),Harness(FakeResponse(metadata()),redirect(),extra).run())
+        assertEquals(checkBytes.size+1,extra.at); assertEquals(1,extra.closes)
+    }
+
+    @Test fun redirectCloseFailureDeadlineAndStaleOwnerNeverOpenCdn() {
+        val closeFail=FakeResponse(byteArrayOf(0),status=302,headers=listOf("Location" to redirectUrl),closeFailure=true)
+        val failed=Harness(FakeResponse(metadata()),closeFail)
+        assertEquals(Result.Failed(Failure.Transport),failed.run())
+        assertEquals(2,failed.requests.size); assertEquals(0,closeFail.reads); assertEquals(1,closeFail.closes)
+        lateinit var expired: Harness
+        val late=FakeResponse(byteArrayOf(0),status=302,headers=listOf("Location" to redirectUrl),
+            onClose={expired.now=30_000_000_000L})
+        expired=Harness(FakeResponse(metadata()),late)
+        assertEquals(Result.Failed(Failure.Deadline),expired.run())
+        assertEquals(2,expired.requests.size); assertEquals(1,late.closes)
+        val owner=OriginalUpdateCheckOwner {}
+        val ticket=checkNotNull(owner.begin())
+        val stale=FakeResponse(byteArrayOf(0),status=302,headers=listOf("Location" to redirectUrl),
+            onClose={owner.invalidate(); assertNull(owner.begin())})
+        val h=Harness(FakeResponse(metadata()),stale)
+        try { h.run(checkpoint=ticket::checkpoint); fail("Expected redirect close cancellation") }
+        catch (_: CancellationException) { }
+        assertEquals(2,h.requests.size); assertEquals(1,stale.closes)
+        assertNull(owner.begin())
+        assertFalse(owner.complete(ticket,Result.UpToDate))
+        assertNull(owner.visible)
+        val fatal=AssertionError("synthetic fatal close")
+        val fatalR=FakeResponse(byteArrayOf(0),status=302,headers=listOf("Location" to redirectUrl),onClose={throw fatal})
+        val fatalH=Harness(FakeResponse(metadata()),fatalR)
+        try { fatalH.run(); fail("Expected fatal") } catch (e: AssertionError) { assertSame(fatal,e) }
+        assertEquals(2,fatalH.requests.size); assertEquals(1,fatalR.closes)
     }
 
     @Test fun ownerTransitionsEnforceProvidedSerializedContext() {
