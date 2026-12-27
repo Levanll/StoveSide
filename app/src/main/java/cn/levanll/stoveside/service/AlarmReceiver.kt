@@ -3,6 +3,7 @@ package cn.levanll.stoveside.service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import cn.levanll.stoveside.StoveApp
 
 /**
  * 预留：系统闹钟触发的到点提醒。
@@ -11,6 +12,8 @@ import android.content.Intent
  */
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        TimerService.start(context)
+        val runtime = StoveApp.backupRuntimeOrNull()
+        if (runtime == null) TimerService.start(context)
+        else runtime.safety { TimerService.start(context) }
     }
 }

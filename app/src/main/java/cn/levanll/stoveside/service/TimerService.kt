@@ -8,6 +8,9 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import cn.levanll.stoveside.R
 import cn.levanll.stoveside.StoveApp
+import cn.levanll.stoveside.backup.BackupProcessFence
+import cn.levanll.stoveside.backup.BackupRuntimeBridge
+import java.util.concurrent.CancellationException
 import cn.levanll.stoveside.data.entity.CookStep
 import cn.levanll.stoveside.domain.TimeText
 import cn.levanll.stoveside.i18n.I18n
@@ -26,20 +29,49 @@ import kotlinx.coroutines.launch
  */
 class TimerService : Service() {
 
+    private val ownership by lazy {
+        StoveApp.backupRuntimeOrNull()?.serviceInstance(BackupProcessFence.Service.TIMER)
+    }
+    private var workerToken: BackupRuntimeBridge.WorkerToken? = null
+    private var launchAttempted = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
     private val notified = mutableSetOf<Pair<Long, Long?>>()
     private var idleTicks = 0
 
+    override fun onCreate() {
+        super.onCreate()
+        ownership?.created()
+        workerToken = ownership?.workerStarted()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val requestNonce = try { intent?.getStringExtra(BackupRuntimeBridge.EXTRA_REQUEST_NONCE) }
+        catch (_: Exception) { null }
+        ownership?.started(requestNonce)
         if (intent?.action == ACTION_STOP) {
+            ownership?.stopRequested()
             stopSelf()
             return START_NOT_STICKY
         }
-        startForeground(NOTIFICATION_ID, buildForeground(null, null))
-        if (job == null) job = scope.launch { tickLoop() }
+        try {
+            startForeground(NOTIFICATION_ID, buildForeground(null, null))
+        } catch (t: Throwable) {
+            // The OS may have partly activated foreground resources before throwing.
+            ownership?.markResourcesUnconfirmed()
+            throw t
+        }
+        if (job == null) {
+            launchAttempted = true
+            val exactWorker = workerToken
+            job = scope.launch { tickLoop() }.also { launched ->
+                launched.invokeOnCompletion { cause ->
+                    exactWorker?.let { ownership?.workerCompleted(it,cause == null || cause is CancellationException) }
+                }
+            }
+        }
         return START_STICKY
     }
 
@@ -71,6 +103,7 @@ class TimerService : Service() {
             if (running.isEmpty()) {
                 idleTicks++
                 if (idleTicks >= 3) {
+                    ownership?.stopRequested()
                     stopForeground(true)
                     stopSelf()
                     return
@@ -105,8 +138,13 @@ class TimerService : Service() {
     }
 
     override fun onDestroy() {
-        scope.cancel()
-        super.onDestroy()
+        var clean = false
+        try {
+            scope.cancel()
+            if (!launchAttempted) workerToken?.let { ownership?.workerCompleted(it,true) }
+            super.onDestroy()
+            clean = true
+        } finally { ownership?.destroyed(clean) }
     }
 
     companion object {
@@ -114,15 +152,23 @@ class TimerService : Service() {
         const val ACTION_STOP = "cn.levanll.stoveside.STOP_TIMERS"
 
         fun start(ctx: Context) {
-            val i = Intent(ctx, TimerService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ctx.startForegroundService(i)
-            } else {
-                ctx.startService(i)
+            val runtime = StoveApp.backupRuntimeOrNull()
+            val request = runtime?.prepareService(BackupProcessFence.Service.TIMER)
+            var dispatched = false
+            try {
+                val i = Intent(ctx, TimerService::class.java)
+                request?.let { i.putExtra(BackupRuntimeBridge.EXTRA_REQUEST_NONCE,it.nonce) }
+                dispatched = true
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i)
+                else ctx.startService(i)
+            } catch (t: Throwable) {
+                if (runtime != null) runtime.rethrowServiceFailure(request,!dispatched,t)
+                throw t
             }
         }
 
         fun stop(ctx: Context) {
+            StoveApp.backupRuntimeOrNull()?.stopRequested(BackupProcessFence.Service.TIMER)
             ctx.stopService(Intent(ctx, TimerService::class.java))
         }
     }

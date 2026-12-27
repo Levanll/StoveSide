@@ -144,6 +144,17 @@ internal class BackupRuntimeBridge {
         // unknown token. Never clear the unresolved request by guess.
     }
 
+    /** Preserve the original dispatch error unless a stronger terminal accounting failure occurs. */
+    fun rethrowServiceFailure(request: Request?, definitelyNotEnqueued: Boolean, original: Throwable): Nothing {
+        val failure = runCatching { requestFailed(request,definitelyNotEnqueued) }.exceptionOrNull()
+        fun rank(t:Throwable) = when {
+            t !is Exception -> 3
+            t is java.util.concurrent.CancellationException -> 2
+            else -> 1
+        }
+        throw if (failure != null && rank(failure) > rank(original)) failure else original
+    }
+
     @Synchronized private fun instanceStart(kind: Service, nonce: String?): ServiceTicket? {
         val request = nonce?.let { pending[it] }
         if (request != null && request.ticket.kind == kind) {
@@ -171,11 +182,23 @@ internal class BackupRuntimeBridge {
 
     inner class Instance internal constructor(private val kind: Service) {
         private val tickets = LinkedHashSet<ServiceTicket>()
+        private var created = false
         private var ended = false
         private var worker: WorkerToken? = null
         private var workerEnded = false
         private var resourcesKnown = true
         private var reported = false
+
+        /** Actual onCreate can arrive before any identifiable start callback. */
+        @Synchronized fun created() {
+            if (created) {
+                resourcesKnown = false
+                ledger.markUntrackedSafety()
+                return
+            }
+            created = true
+            started(null) // unknown instance lifecycle is held until exact physical drain
+        }
 
         @Synchronized fun started(nonce: String?) {
             // Invalidate even if new safety observation overflows accounting.
@@ -186,6 +209,14 @@ internal class BackupRuntimeBridge {
             // Single worker generation per service object. A new Android
             // start after completion cannot inherit its old drain receipt.
             if (afterWorker) instanceDrain(ticket,false)
+        }
+
+        /** Native setup can partly succeed before throwing; no later clean callback clears this. */
+        @Synchronized fun markResourcesUnconfirmed() {
+            resourcesKnown = false
+            // A late observation after positive terminal accounting cannot
+            // resurrect retired tokens; permanently deny import/read authority.
+            ledger.markUntrackedSafety()
         }
 
         @Synchronized fun stopRequested() {

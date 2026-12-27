@@ -14,6 +14,9 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationManagerCompat
 import cn.levanll.stoveside.i18n.I18n
+import cn.levanll.stoveside.StoveApp
+import cn.levanll.stoveside.backup.BackupProcessFence
+import cn.levanll.stoveside.backup.BackupRuntimeBridge
 
 /**
  * 到点后的持续提醒。用户点「知道了」才停，没有超时。
@@ -25,6 +28,10 @@ import cn.levanll.stoveside.i18n.I18n
  */
 class AlarmService : Service() {
 
+    private val ownership by lazy {
+        StoveApp.backupRuntimeOrNull()?.serviceInstance(BackupProcessFence.Service.ALARM)
+    }
+    private var workerToken: BackupRuntimeBridge.WorkerToken? = null
     private var player: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -34,9 +41,18 @@ class AlarmService : Service() {
     private var currentStepId = -1L
     private var currentDueAt = 0L
 
+    override fun onCreate() {
+        super.onCreate()
+        ownership?.created()
+        workerToken = ownership?.workerStarted() // synchronous service lifetime
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val requestNonce = try { intent?.getStringExtra(BackupRuntimeBridge.EXTRA_REQUEST_NONCE) }
+        catch (_: Exception) { null }
+        ownership?.started(requestNonce)
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: I18n.t("到点了", "Timer done")
         val text = intent?.getStringExtra(EXTRA_TEXT) ?: ""
         // 把步骤身份带进通知，通知栏的「知道了」才能把确认写回 App
@@ -48,12 +64,22 @@ class AlarmService : Service() {
         // 多个步骤同时到点时只保留一个响铃实例：重复 start 会让
         // MediaPlayer 层层叠加，用户点一次「知道了」只停掉最上面一层。
         if (ringing) {
-            NotificationManagerCompat.from(this)
-                .notify(Notifier.ID_ALARM, buildNotification(title, text))
+            try {
+                NotificationManagerCompat.from(this)
+                    .notify(Notifier.ID_ALARM, buildNotification(title, text))
+            } catch (t: Throwable) {
+                ownership?.markResourcesUnconfirmed()
+                throw t
+            }
             return START_STICKY
         }
 
-        startForeground(Notifier.ID_ALARM, buildNotification(title, text))
+        try {
+            startForeground(Notifier.ID_ALARM, buildNotification(title, text))
+        } catch (t: Throwable) {
+            ownership?.markResourcesUnconfirmed()
+            throw t
+        }
 
         // 息屏后 CPU 会休眠，MediaPlayer 与 Vibrator 都需要保持唤醒才能持续
         acquireWakeLock()
@@ -94,7 +120,7 @@ class AlarmService : Service() {
                     prepare()
                     start()
                 }
-            }
+            }.onFailure { ownership?.markResourcesUnconfirmed() }
         }
 
         runCatching {
@@ -112,7 +138,7 @@ class AlarmService : Service() {
                 @Suppress("DEPRECATION")
                 v.vibrate(pattern, 0)
             }
-        }
+        }.onFailure { ownership?.markResourcesUnconfirmed() }
     }
 
     private fun acquireWakeLock() {
@@ -122,24 +148,32 @@ class AlarmService : Service() {
                 setReferenceCounted(false)
                 acquire()
             }
-        }
+        }.onFailure { ownership?.markResourcesUnconfirmed() }
     }
 
-    private fun releaseAll() {
+    private fun releaseAll(): Boolean {
         ringing = false
-        runCatching { player?.stop() }
-        runCatching { player?.release() }
+        val stopped = runCatching { player?.stop() }.isSuccess
+        val released = runCatching { player?.release() }.isSuccess
         player = null
-        runCatching { vibrator?.cancel() }
+        val vibrationStopped = runCatching { vibrator?.cancel() }.isSuccess
         vibrator = null
-        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        val wakeReleased = runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }.isSuccess
         wakeLock = null
+        return stopped && released && vibrationStopped && wakeReleased
     }
 
     override fun onDestroy() {
-        releaseAll()
-        NotificationManagerCompat.from(this).cancel(Notifier.ID_ALARM)
-        super.onDestroy()
+        var clean = false
+        try {
+            val resources = releaseAll()
+            NotificationManagerCompat.from(this).cancel(Notifier.ID_ALARM)
+            super.onDestroy()
+            clean = resources
+        } finally {
+            workerToken?.let { ownership?.workerCompleted(it,true) } // no detached alarm coroutine
+            ownership?.destroyed(clean)
+        }
     }
 
     companion object {
@@ -155,19 +189,27 @@ class AlarmService : Service() {
             stepId: Long = -1L,
             dueAt: Long = 0L,
         ) {
-            val i = Intent(ctx, AlarmService::class.java)
-                .putExtra(EXTRA_TITLE, title)
-                .putExtra(EXTRA_TEXT, text)
-                .putExtra(EXTRA_STEP_ID, stepId)
-                .putExtra(EXTRA_DUE_AT, dueAt)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ctx.startForegroundService(i)
-            } else {
-                ctx.startService(i)
+            val runtime = StoveApp.backupRuntimeOrNull()
+            val request = runtime?.prepareService(BackupProcessFence.Service.ALARM)
+            var dispatched = false
+            try {
+                val i = Intent(ctx, AlarmService::class.java)
+                    .putExtra(EXTRA_TITLE, title)
+                    .putExtra(EXTRA_TEXT, text)
+                    .putExtra(EXTRA_STEP_ID, stepId)
+                    .putExtra(EXTRA_DUE_AT, dueAt)
+                request?.let { i.putExtra(BackupRuntimeBridge.EXTRA_REQUEST_NONCE,it.nonce) }
+                dispatched = true
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i)
+                else ctx.startService(i)
+            } catch (t: Throwable) {
+                if (runtime != null) runtime.rethrowServiceFailure(request,!dispatched,t)
+                throw t
             }
         }
 
         fun stop(ctx: Context) {
+            StoveApp.backupRuntimeOrNull()?.stopRequested(BackupProcessFence.Service.ALARM)
             ctx.stopService(Intent(ctx, AlarmService::class.java))
         }
     }

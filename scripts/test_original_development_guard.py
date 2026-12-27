@@ -52,6 +52,23 @@ REVIEWED_B1_RUNTIME = {
     ),
 }
 
+# B2 independently source-reviewed service lifecycle accounting only;
+# actual original runtime/timer behavior parity remains separately required.
+REVIEWED_B2_RUNTIME = {
+    "app/src/main/java/cn/levanll/stoveside/service/TimerService.kt": (
+        "899bf35ab531e4feaea1124064663fd51d8a2f9d", "e2dc7d68ed6ec295f8d7f7bc3c1c3fbcd8c5f709",
+    ),
+    "app/src/main/java/cn/levanll/stoveside/service/AlarmService.kt": (
+        "dad323cbc94771be8d1002133a550e862352ca21", "89f06dd774b5dab48c3e9aebfe04f09c5c2e1df1",
+    ),
+    "app/src/main/java/cn/levanll/stoveside/service/AlarmReceiver.kt": (
+        "346e4ed911d539567b0d5f5cebafe861d4997328", "28488c78e5a02adfde49ed45bfa276f26e593b15",
+    ),
+    "app/src/main/java/cn/levanll/stoveside/service/AlarmDismissReceiver.kt": (
+        "c3c8933e056fe6b0e4c5243e8d098f2c6c6855aa", "a5244fcfcf3671a05fddda08839c2469594bff8d",
+    ),
+}
+
 def git_blob(path):
     raw = path.read_bytes()
     return hashlib.sha1(f"blob {len(raw)}\0".encode("ascii") + raw).hexdigest()
@@ -111,9 +128,17 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
             "app/src/main/java/cn/levanll/stoveside/data/StoveRepository.kt",
             "app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt",
         })
+        self.assertEqual(set(REVIEWED_B2_RUNTIME), {
+            "app/src/main/java/cn/levanll/stoveside/service/TimerService.kt",
+            "app/src/main/java/cn/levanll/stoveside/service/AlarmService.kt",
+            "app/src/main/java/cn/levanll/stoveside/service/AlarmReceiver.kt",
+            "app/src/main/java/cn/levanll/stoveside/service/AlarmDismissReceiver.kt",
+        })
+        self.assertFalse(set(REVIEWED_B1_RUNTIME) & set(REVIEWED_B2_RUNTIME))
+        reviewed_runtime = {**REVIEWED_B1_RUNTIME, **REVIEWED_B2_RUNTIME}
         for name, expected in PRESERVED.items():
-            if name in REVIEWED_B1_RUNTIME:
-                historical, reviewed = REVIEWED_B1_RUNTIME[name]
+            if name in reviewed_runtime:
+                historical, reviewed = reviewed_runtime[name]
                 self.assertEqual(expected, historical, name)
                 self.assertEqual(git_blob(ROOT / name), reviewed, name)
             else:

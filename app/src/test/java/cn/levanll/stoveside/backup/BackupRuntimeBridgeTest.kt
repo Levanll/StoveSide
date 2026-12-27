@@ -169,6 +169,66 @@ class BackupRuntimeBridgeTest {
         assertTrue(b.accounting().ledger.untrackedSafety)
     }
 
+    @Test fun instanceCreationBeforeStartIsUnknownAndBothTokensDrainOnlyWithExactWorker() {
+        val b=BackupRuntimeBridge()
+        val request=checkNotNull(b.prepareService(Service.TIMER))
+        val instance=b.serviceInstance(Service.TIMER)
+        instance.created()
+        assertEquals(1,b.accounting().ledger.services[ServicePhase.UNKNOWN])
+        assertEquals(1,b.accounting().ledger.services[ServicePhase.PENDING])
+        val worker=checkNotNull(instance.workerStarted())
+        instance.started(request.nonce)
+        assertEquals(1,b.accounting().ledger.services[ServicePhase.LIVE])
+        instance.destroyed(true)
+        assertEquals(2,b.accounting().serviceTokens)
+        assertTrue(instance.workerCompleted(worker,true))
+        assertEquals(0,b.accounting().serviceTokens)
+    }
+
+    @Test fun ambiguousResourceSetupRemainsUnknownDespiteLaterCleanWorkerAndDestroy() {
+        val b=BackupRuntimeBridge()
+        val request=checkNotNull(b.prepareService(Service.ALARM))
+        val instance=b.serviceInstance(Service.ALARM)
+        instance.created()
+        instance.started(request.nonce)
+        val worker=checkNotNull(instance.workerStarted())
+        instance.markResourcesUnconfirmed()
+        assertTrue(instance.workerCompleted(worker,true))
+        instance.destroyed(true)
+        assertFalse(instance.workerCompleted(worker,true))
+        instance.destroyed(true)
+        assertEquals(2,b.accounting().serviceTokens)
+        assertEquals(2,b.accounting().ledger.services[ServicePhase.UNKNOWN])
+        assertTrue(b.accounting().ledger.untrackedSafety)
+
+        val late=BackupRuntimeBridge()
+        val clean=late.serviceInstance(Service.ALARM)
+        clean.created()
+        val cleanWorker=checkNotNull(clean.workerStarted())
+        assertTrue(clean.workerCompleted(cleanWorker,true))
+        clean.destroyed(true)
+        assertEquals(0,late.accounting().serviceTokens)
+        clean.markResourcesUnconfirmed() // late evidence must still prevent new authority
+        assertTrue(late.accounting().ledger.untrackedSafety)
+        clean.destroyed(true)
+        assertTrue(late.accounting().ledger.untrackedSafety)
+    }
+
+    @Test fun timerForegroundSetupFailureBeforeLaunchCannotClaimNoJobDrain() {
+        val b=BackupRuntimeBridge()
+        val request=checkNotNull(b.prepareService(Service.TIMER))
+        val instance=b.serviceInstance(Service.TIMER)
+        instance.created()
+        val worker=checkNotNull(instance.workerStarted())
+        instance.started(request.nonce)
+        instance.markResourcesUnconfirmed() // native startForeground threw before job creation
+        assertTrue(instance.workerCompleted(worker,true)) // known no coroutine launched
+        instance.destroyed(true)
+        assertEquals(2,b.accounting().ledger.services[ServicePhase.UNKNOWN])
+        assertEquals(2,b.accounting().serviceTokens)
+        assertTrue(b.accounting().ledger.untrackedSafety)
+    }
+
     @Test fun stopBeforeStartRetainsExactPendingServiceUntilActualDrain() {
         val b=BackupRuntimeBridge()
         val request=checkNotNull(b.prepareService(Service.ALARM))

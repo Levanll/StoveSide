@@ -3,6 +3,7 @@ package cn.levanll.stoveside.service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import cn.levanll.stoveside.StoveApp
 
 /**
  * 通知栏「知道了」按钮的接收器。
@@ -16,9 +17,13 @@ import android.content.Intent
  */
 class AlarmDismissReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        val stepId = intent?.getLongExtra(AlarmService.EXTRA_STEP_ID, -1L) ?: -1L
-        val dueAt = intent?.getLongExtra(AlarmService.EXTRA_DUE_AT, 0L) ?: 0L
-        if (stepId >= 0L) AlarmAck.mark(stepId, dueAt)
-        AlarmService.stop(context)
+        val runtime = StoveApp.backupRuntimeOrNull()
+        val action = {
+            val stepId = intent?.getLongExtra(AlarmService.EXTRA_STEP_ID, -1L) ?: -1L
+            val dueAt = intent?.getLongExtra(AlarmService.EXTRA_DUE_AT, 0L) ?: 0L
+            if (stepId >= 0L) AlarmAck.mark(stepId, dueAt)
+            AlarmService.stop(context)
+        }
+        if (runtime == null) action() else runtime.safety(action)
     }
 }

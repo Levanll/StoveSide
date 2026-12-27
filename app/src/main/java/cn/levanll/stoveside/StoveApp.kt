@@ -25,5 +25,8 @@ class StoveApp : Application() {
     companion object {
         lateinit var instance: StoveApp
             private set
+
+        internal fun backupRuntimeOrNull(): BackupRuntimeBridge? =
+            if (::instance.isInitialized) instance.backupRuntime else null
     }
 }
