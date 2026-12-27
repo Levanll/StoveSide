@@ -29,15 +29,17 @@ object TimeText {
     }
 
     /** 步骤时长 → 「1 分 30 秒」 */
-    fun duration(seconds: Int): String {
-        if (seconds <= 0) return I18n.t("不计时", "No timer")
+    fun duration(seconds: Int): String = durationWithTranslation(seconds, I18n::t)
+
+    internal fun durationWithTranslation(seconds: Int, translate: (String, String) -> String): String {
+        if (seconds <= 0) return translate("不计时", "No timer")
         val h = seconds / 3600
         val m = (seconds % 3600) / 60
         val s = seconds % 60
         val parts = mutableListOf<String>()
-        if (h > 0) parts += I18n.t("${h} 小时", "${h}h")
-        if (m > 0) parts += I18n.t("${m} 分", "${m}m")
-        if (s > 0) parts += I18n.t("${s} 秒", "${s}s")
+        if (h > 0) parts += translate("${h} 小时", "${h}h")
+        if (m > 0) parts += translate("${m} 分", "${m}m")
+        if (s > 0) parts += translate("${s} 秒", "${s}s")
         return parts.joinToString(" ")
     }
 }
