@@ -7,7 +7,13 @@ import cn.levanll.stoveside.backup.BackupProcessFence.WorkTicket
 import cn.levanll.stoveside.backup.BackupProcessFence.RuntimeOrdinary
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -19,6 +25,8 @@ import kotlinx.coroutines.launch
 internal class BackupRuntimeBridge {
     private val ledger = BackupProcessFence()
     private val writerStamp = Any()
+    private val preferenceStamp = Any()
+    private val preferenceWrites = Mutex()
 
     /** Referenced capability also for overflow work; not an import lease. */
     class WriterTicket internal constructor(private val stamp: Any, internal val tracked: WorkTicket?) {
@@ -36,6 +44,86 @@ internal class BackupRuntimeBridge {
         }
         val ticket=WriterTicket(writerStamp,tracked)
         return launch(scope,tracked,Work.COOK_OR_RECIPE,{ ticket.retire(writerStamp) }) { body(ticket) }
+    }
+
+    /** Inactive exact capability for one physical preference callback only. */
+    class PreferenceTicket internal constructor(private val stamp: Any, internal val tracked: WorkTicket?) {
+        private val active = AtomicBoolean(false)
+        internal fun activate(expected: Any) { check(stamp === expected && active.compareAndSet(false,true)) }
+        internal fun belongsTo(expected: Any) = stamp === expected && active.get()
+        internal fun retire(expected: Any) { if (stamp === expected) active.set(false) }
+    }
+
+    fun requirePreferenceWriter(ticket: PreferenceTicket) {
+        check(ticket.belongsTo(preferenceStamp) &&
+            (ticket.tracked == null || ledger.workStillOwned(ticket.tracked,Work.PREFERENCE)))
+    }
+
+    /**
+     * Inactive until an app-owned, Main-only caller and trusted physical
+     * commit/readback adapter exist. No actual preference or import entry.
+     * Queue before publishing, including reentrant UI publication, so
+     * immediate logical state does not reorder the shared disk writer.
+     */
+    fun launchPreferenceWriter(scope: CoroutineScope, busy: () -> Unit,
+                               publish: () -> Unit,
+                               persist: suspend (PreferenceTicket) -> Boolean,
+                               onResult: (Boolean) -> Unit): Job? {
+        val tracked = when (val admission = ledger.admitRuntimeOrdinary(Work.PREFERENCE)) {
+            is RuntimeOrdinary.Tracked -> admission.ticket
+            RuntimeOrdinary.Untracked -> null
+            RuntimeOrdinary.ImportBusy -> { busy(); return null }
+        }
+        val ticket = PreferenceTicket(preferenceStamp,tracked)
+        val published = CompletableDeferred<Boolean>()
+        val verified = AtomicBoolean(false)
+        val job = try {
+            // The first caller owns/waits for the mutex before running any
+            // application callback. Later Main/reentrant callers queue FIFO.
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                preferenceWrites.withLock {
+                    if (!published.await()) return@withLock
+                    currentCoroutineContext().ensureActive()
+                    ticket.activate(preferenceStamp)
+                    val known = try { persist(ticket) }
+                    finally { ticket.retire(preferenceStamp) }
+                    currentCoroutineContext().ensureActive()
+                    onResult(known) // status only; future UI never rewrites old effective state
+                    currentCoroutineContext().ensureActive()
+                    verified.set(known)
+                }
+            }.also { worker ->
+                worker.invokeOnCompletion { cause ->
+                    ticket.retire(preferenceStamp)
+                    if (tracked != null) {
+                        if (cause == null && verified.get() && ledger.workStillOwned(tracked,Work.PREFERENCE))
+                            ledger.finishWork(tracked,true)
+                        else ledger.retireUnconfirmedWork(tracked)
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            published.complete(false)
+            ticket.retire(preferenceStamp)
+            if (tracked != null) ledger.retireUnconfirmedWork(tracked)
+            ledger.markUntrackedSafety()
+            throw t
+        }
+        try {
+            // Process-owned scope must not depend on an Activity. Any
+            // canceled/failed admission conservatively holds import/read
+            // authority even if no physical commit occurred.
+            if (!job.isActive) {
+                published.complete(false)
+                return job
+            }
+            publish()
+            published.complete(true)
+            return job
+        } catch (t: Throwable) {
+            published.complete(false)
+            throw t
+        }
     }
 
     fun launchStartup(scope: CoroutineScope, body: suspend () -> Unit): Job {
