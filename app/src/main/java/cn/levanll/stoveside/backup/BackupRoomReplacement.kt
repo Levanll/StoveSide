@@ -28,7 +28,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
- * Inactive Stage E1. Only an owned in-memory Room database is admitted.
+ * Inactive Stage E1/E2b2. Only an owned in-memory Room database or the
+ * exact debug-only named synthetic fixture lease is admitted.
  * No production call site, timer/service, preference write, archive read or
  * retry. A future app-wide ownership and physical drain bridge is separate.
  */
@@ -38,6 +39,7 @@ internal class BackupRoomReplacement(
     private val prefs: () -> Prefs,
     // Synthetic-only fault seam; must never enter production wiring.
     private val checkpoint: (Checkpoint) -> Unit = {},
+    private val syntheticDisk: NamedSyntheticRoomLease? = null,
 ) {
     enum class Checkpoint { CLEARED, RECIPES, STEPS, COOKS, COOK_STEPS, BEFORE_COMMIT }
     enum class Failure { OWNERSHIP, UNSUPPORTED, IDENTICAL, UNCONFIRMED }
@@ -57,17 +59,25 @@ internal class BackupRoomReplacement(
     }
     private fun own(expected: Any) { requireGate(epoch() === expected) }
 
-    private fun memoryOnly() { requireGate(db.openHelper.databaseName == null && !db.inTransaction()) }
+    private fun ownedOutside() {
+        val disk = syntheticDisk
+        if (disk == null) requireGate(db.openHelper.databaseName == null && !db.inTransaction())
+        else {
+            disk.verifyDatabase(db) // refuse a foreign named DB before opening it
+            requireGate(!db.inTransaction())
+            disk.verify(db,db.openHelper.writableDatabase)
+        }
+    }
 
     /** First or fresh terminal read: its own Room transaction has returned. */
     suspend fun capturePrior(): Ready {
-        memoryOnly()
+        ownedOutside()
         val expected = epoch()
         return readTransaction(expected)
     }
 
     private suspend fun readTransaction(expected: Any): Ready {
-        memoryOnly()
+        ownedOutside()
         own(expected)
         val observed = db.withTransaction {
             val session = Session(expected)
@@ -75,14 +85,14 @@ internal class BackupRoomReplacement(
             session.capture()
         }
         own(expected)
-        memoryOnly()
+        ownedOutside()
         return observed
     }
 
     /** One attempt claimed by exact Stage B owner+permit, not caller-supplied receipt. */
     suspend fun execute(admission: BackupImportAdmission, owner: Owner,
                         permit: CommitPermit, prior: Ready): Outcome {
-        memoryOnly()
+        ownedOutside()
         currentCoroutineContext().ensureActive()
         val attempt = admission.claimRoomAttempt(owner,permit) ?: return Outcome.Hold(Failure.OWNERSHIP)
         fun admissionOwned() { requireGate(admission.roomAttemptStillOwned(owner,permit,attempt)) }
@@ -199,8 +209,9 @@ internal class BackupRoomReplacement(
         fun owned() {
             own(expected)
             requireGate(Thread.currentThread() === thread && db.inTransaction() &&
-                sql.inTransaction() && sql.path == ":memory:" &&
-                db.openHelper.writableDatabase === sql)
+                sql.inTransaction() && db.openHelper.writableDatabase === sql)
+            val disk = syntheticDisk
+            if (disk == null) requireGate(sql.path == ":memory:") else disk.verify(db,sql)
         }
         fun capture(): Ready {
             owned()
