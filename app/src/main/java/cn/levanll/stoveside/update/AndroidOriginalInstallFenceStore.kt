@@ -52,6 +52,19 @@ internal class AndroidOriginalInstallFenceStore(
         }
     }
 
+    /** Referential actual current Claim lease admission. This report is not
+     * standalone authority: every effect verifies the Lease's private exact
+     * admission, worker and latest receipt. Known ID is retained before disk
+     * write and is never guessed, overwritten or retried. */
+    internal class AllocationAdmission internal constructor(
+        internal val owner:Lease,internal val worker:OriginalUpdateProcessSession.Worker,
+        internal val receipt:Receipt,internal val claim:OriginalInstallFenceWire.Claim,
+    ) {
+        internal fun beforeCreate(bytes:Long):Boolean=owner.claimAllocationCreate(this,bytes)
+        internal fun recordKnown(id:Int):Receipt=owner.writeKnownAfterAllocation(this,id)
+        internal fun knownReceipt(id:Int):Receipt=owner.allocationKnownReceipt(this,id)
+    }
+
     internal data class Node(val dev:Long,val ino:Long)
     internal class Record(val node:Node,bytes:ByteArray) {
         private val raw=bytes.copyOf()
@@ -74,6 +87,11 @@ internal class AndroidOriginalInstallFenceStore(
         @Volatile private var uncertain=false
         private var preexisting=false
         private var claimWritten=false
+        private var allocationAttempted=false
+        private var allocationAdmission:AllocationAdmission?=null
+        private var allocationCreateClaimed=false
+        private var allocationKnownId:Int?=null
+        private var allocationKnown:Receipt?=null
         private var commitAdmissionAttempted=false
         private var last:Receipt?=null
         @Volatile private var consumed=false
@@ -323,10 +341,19 @@ internal class AndroidOriginalInstallFenceStore(
             }
         }
 
-        private fun append(worker:OriginalUpdateProcessSession.Worker,expected:Receipt,slot:Slot,bytes:ByteArray?):Receipt =
-            effect(worker,false) {
+        private fun append(worker:OriginalUpdateProcessSession.Worker,expected:Receipt,slot:Slot,bytes:ByteArray?,
+            allocation:AllocationAdmission?=null,knownId:Int?=null):Receipt =
+            effect(worker,allocation!=null) {
+                // Exact Known identity must be recorded even if cancellation
+                // arrived after actual create; this does not authorize new allocation.
                 safe(expected===last&&expected.owner===this&&!preexisting&&bytes!=null)
                 val exact=checkNotNull(bytes)
+                if(slot==Slot.Known&&allocationAttempted) {
+                    safe(allocation!=null&&allocationAdmission===allocation&&allocation.worker===worker&&
+                        allocation.owner===this&&allocation.receipt===expected&&allocationCreateClaimed&&
+                        allocationKnownId==null&&knownId!=null&&knownId>0)
+                    allocationKnownId=checkNotNull(knownId) // exact actual positive ID before disk write
+                } else safe(allocation==null&&knownId==null)
                 safe(if(slot==Slot.Claim)!claimWritten&&
                     expected.observation==OriginalInstallFenceWire.Observation.NoSlotsObserved
                     else claimWritten)
@@ -355,7 +382,9 @@ internal class AndroidOriginalInstallFenceStore(
                     }
                     after
                 }
-                last=result;result
+                last=result
+                if(allocation!=null)allocationKnown=result
+                result
             }
 
         fun writeClaim(worker:OriginalUpdateProcessSession.Worker,expected:Receipt,value:OriginalInstallFenceWire.Claim)=
@@ -366,6 +395,52 @@ internal class AndroidOriginalInstallFenceStore(
             append(worker,expected,Slot.Ready,OriginalInstallFenceWire.encodeReady(value))
         fun writeCommitAttempted(worker:OriginalUpdateProcessSession.Worker,expected:Receipt,value:OriginalInstallFenceWire.CommitAttempted)=
             append(worker,expected,Slot.Commit,OriginalInstallFenceWire.encodeCommit(value))
+
+        /** Admit exact live ClaimOnly receipt against actual fixed-slot readback
+         * before any Session allocation. Never use a preexisting disk marker. */
+        internal fun beginSessionAllocation(worker:OriginalUpdateProcessSession.Worker,expected:Receipt,
+            claim:OriginalInstallFenceWire.Claim):AllocationAdmission =
+            effect(worker,false) {
+                safe(!allocationAttempted&&claimWritten&&!preexisting&&expected===last&&expected.owner===this)
+                allocationAttempted=true
+                val held=expected.observation as? OriginalInstallFenceWire.Observation.Held
+                safe(held!=null&&held.stage==OriginalInstallFenceWire.Stage.ClaimOnly&&held.claim==claim&&held.known==null)
+                withRoots(false) { dirs,root->safe(same(snapshot(dirs,checkNotNull(root)),expected)) }
+                ownerCheck()
+                AllocationAdmission(this,worker,expected,claim).also { allocationAdmission=it }
+            }
+
+        /** The concrete production port consumes this immediately before its
+         * one createSession call. A forged/replayed admission cannot allocate. */
+        internal fun claimAllocationCreate(admission:AllocationAdmission,bytes:Long):Boolean =
+            effect(admission.worker,false) {
+                safe(allocationAdmission===admission&&admission.owner===this&&
+                    !allocationCreateClaimed&&allocationKnownId==null&&
+                    admission.receipt===last&&bytes==admission.claim.size)
+                allocationCreateClaimed=true
+                withRoots(false) { dirs,root->safe(same(snapshot(dirs,checkNotNull(root)),admission.receipt)) }
+                ownerCheck()
+                true
+            }
+
+        /** Actual returned positive Session ID only, then durable exact Known.
+         * A generic writeKnown cannot bypass a live production allocation. */
+        internal fun writeKnownAfterAllocation(admission:AllocationAdmission,id:Int):Receipt =
+            append(admission.worker,admission.receipt,Slot.Known,
+                OriginalInstallFenceWire.encodeKnown(OriginalInstallFenceWire.Known(admission.claim.token,id)),
+                allocation=admission,knownId=id)
+
+        /** Referential report for the exact original actor, not standalone
+         * mutation/cleanup authority. Only successful Known readback is returned. */
+        internal fun allocationKnownReceipt(admission:AllocationAdmission,id:Int):Receipt =
+            effect(admission.worker,false) {
+                safe(allocationAdmission===admission&&admission.owner===this&&allocationKnownId==id)
+                val result=checkNotNull(allocationKnown)
+                safe(result===last)
+                withRoots(false) { dirs,root->safe(same(snapshot(dirs,checkNotNull(root)),result)) }
+                ownerCheck()
+                result
+            }
 
         /** Exact live receipt and durable readback, consumed once before final reservation.
          * No disk mutation or terminal/installer authority. A copied receipt is not admitted. */

@@ -375,7 +375,9 @@ internal class OriginalPackageSessionStage(
  * C3 acceptance still requires exact original package/signature/nondebug.
  * Exact native commit is dormant behind the reviewed final stage gate.
  */
-internal class AndroidOriginalPackageSessionPort(context:Context): OriginalPackageSessionStage.Port {
+internal class AndroidOriginalPackageSessionPort(context:Context,
+    private val productionAllocation:AndroidOriginalInstallFenceStore.AllocationAdmission?=null,
+): OriginalPackageSessionStage.Port {
     private val app=context.applicationContext
     private val installer=app.packageManager.packageInstaller
     private var attempted=false
@@ -411,6 +413,9 @@ internal class AndroidOriginalPackageSessionPort(context:Context): OriginalPacka
             app.applicationInfo.uid==android.os.Process.myUid() &&
             bytes in 1L..OriginalReleaseMetadata.MAX_APK_BYTES)
         attempted=true
+        val original=app.packageName=="cn.levanll.stoveside"
+        if(original)check(Build.VERSION.SDK_INT==34&&productionAllocation!=null)
+        else check(app.packageName=="cn.levanll.stoveside.debug"&&productionAllocation==null)
         val params=PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(app.packageName)
             setSize(bytes)
@@ -419,10 +424,22 @@ internal class AndroidOriginalPackageSessionPort(context:Context): OriginalPacka
         }
         // No hidden downgrade flag, preapproval, silent installer/device-owner
         // or multi-package configuration. Future commit separately reviewed.
+        // Exact durable production Claim readback is consumed immediately before
+        // the sole allocation. Debug diagnostic port retains its prior behavior.
+        if(original)check(checkNotNull(productionAllocation).beforeCreate(bytes))
         val id=installer.createSession(params)
         check(id>0)
-        ownedId=id
+        ownedId=id // retain positive actual ID BEFORE any marker/witness callback
         expectedBytes=bytes
+        if(original) {
+            try { checkNotNull(productionAllocation).recordKnown(id) }
+            catch(t:Throwable) {
+                // Return the exact created ID to the stage even when durable Known
+                // cannot be confirmed. No native witness/open or guessed abandon.
+                witnessFailure=t
+                return id
+            }
+        }
         if(Build.VERSION.SDK_INT>=34) {
             // Keep exact allocated ID visible to the stage even if this
             // subsequent observation throws. No open or guessed abandon when

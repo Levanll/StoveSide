@@ -36,6 +36,7 @@ internal class AndroidOriginalArchiveInspector(
     private var stagedSource:OriginalPrivateApkStage.Receipt?=null
     private var stagedVerified:VerifiedInputs?=null
     private var stagedAccepted:OriginalArchiveEligibilityOwner.Accepted?=null
+    private var stagedKnownReceipt:AndroidOriginalInstallFenceStore.Receipt?=null
     private var finalCommitAttempted=false
     private var finalCommitWorker:OriginalUpdateProcessSession.Worker?=null
     private var finalCommitFresh:OriginalPackageSessionStage.FreshReadback?=null
@@ -275,26 +276,45 @@ internal class AndroidOriginalArchiveInspector(
     internal fun prepareInstallSession(
         accepted: OriginalArchiveEligibilityOwner.Accepted,
         receipt: OriginalPrivateApkStage.Receipt,
+        worker:OriginalUpdateProcessSession.Worker,
+        lease:AndroidOriginalInstallFenceStore.Lease,
+        claimReceipt:AndroidOriginalInstallFenceStore.Receipt,
     ): PreparedInstallSession? = serialized<PreparedInstallSession?>(null) {
         safe {
             if (stagedInstall != null || accepted.download !== ticket ||
-                accepted.file != receipt.file || app.packageName != PACKAGE) return@safe null
+                accepted.file != receipt.file || app.packageName != PACKAGE||Build.VERSION.SDK_INT!=34||
+                worker.kind!=OriginalUpdateProcessSession.Kind.Operation||commitBinding?.exactCommitWorker(worker)!=true)
+                return@safe null
             // Read-only permission gate. No permission request/setting/automatic continuation.
             if (Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) return@safe null
             val verified = verifyExact(receipt) ?: return@safe null
             if (accepted.archive != verified.archive || accepted.file != verified.file) return@safe null
             val bytes = verified.file.length ?: return@safe null
             val digest = verified.file.sha256 ?: return@safe null
+            val held=claimReceipt.observation as? OriginalInstallFenceWire.Observation.Held ?:return@safe null
+            val claim=OriginalInstallFenceWire.Claim(held.claim.token,
+                verified.installed.versionName?:return@safe null,verified.installed.versionCode?:return@safe null,
+                verified.archive.versionName?:return@safe null,verified.archive.versionCode?:return@safe null,
+                bytes,digest)
+            if(held.stage!=OriginalInstallFenceWire.Stage.ClaimOnly||held.claim!=claim||held.known!=null)return@safe null
+            checkpoint();worker.checkpoint();worker.beforePossibleResource()
+            // Concrete actual same-Lease Claim readback, not a caller assertion.
+            val allocation=lease.beginSessionAllocation(worker,claimReceipt,claim)
             val target = OriginalPackageSessionStage(bytes,digest,checkpoint,
                 source = { checkpoint();store.openExactSealedRead(ticket.fileToken) },
                 onUnconfirmed = onUnconfirmedCleanup,
-                port = AndroidOriginalPackageSessionPort(app),
+                port = AndroidOriginalPackageSessionPort(app,allocation),
                 commitInspector=this@AndroidOriginalArchiveInspector)
             val ready = (target.prepare() as? OriginalPackageSessionStage.Result.Ready)?.prepared ?: return@safe null
             var keep = false
             var terminal: Throwable? = null
             try {
-                if (current(receipt) && installed() == verified.installed) {
+                // Positive OS ID was durably recorded before native open/write.
+                // Re-read its exact current marker before exposing Prepared.
+                val known=allocation.knownReceipt(ready.sessionId)
+                val knownHeld=known.observation as? OriginalInstallFenceWire.Observation.Held
+                if (knownHeld!=null&&knownHeld.stage==OriginalInstallFenceWire.Stage.Known&&knownHeld.claim==claim&&
+                    knownHeld.known?.sessionId==ready.sessionId&&current(receipt)&&installed()==verified.installed) {
                     checkpoint()
                     val prepared = PreparedInstallSession()
                     stagedTarget = target
@@ -302,6 +322,7 @@ internal class AndroidOriginalArchiveInspector(
                     stagedSource=receipt
                     stagedVerified=verified
                     stagedAccepted=accepted
+                    stagedKnownReceipt=known
                     finalCommitAttempted=false
                     sourceRetirementAttempted=false
                     retiredSource=null
@@ -322,6 +343,14 @@ internal class AndroidOriginalArchiveInspector(
             }
         }
     }
+
+    /** Exact referential Known receipt for the same retained prepared Session.
+     * Report only; actual same-Lease append and physical source retirement are
+     * independent prerequisites for Ready. No caller can synthesize a Known. */
+    internal fun preparedKnownReceipt(current:PreparedInstallSession):AndroidOriginalInstallFenceStore.Receipt? =
+        serialized<AndroidOriginalInstallFenceStore.Receipt?>(null) {
+            if(stagedInstall!==current)null else {checkpoint();stagedKnownReceipt}
+        }
 
     /** Exact prepared+source identity only. Generic discard and generic
      * physicalDisposition remain blocked while any Session is retained. */
@@ -442,12 +471,16 @@ internal class AndroidOriginalArchiveInspector(
             if(actual!=current.verified.installed||current.verified.archive!=accepted.archive||
                 current.verified.file!=accepted.file||
                 stage.physicalDisposition(source)!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return refused
+            val known=stagedKnownReceipt?:return refused
+            val knownHeld=known.observation as? OriginalInstallFenceWire.Observation.Held ?:return refused
+            if(known.owner!==lease||knownHeld.stage!=OriginalInstallFenceWire.Stage.Known||
+                knownHeld.known?.sessionId!=ready.sessionId)return refused
             val held=receipt.observation as? OriginalInstallFenceWire.Observation.Held ?:return refused
             val claim=OriginalInstallFenceWire.Claim(held.claim.token,
                 actual.versionName?:return refused,actual.versionCode?:return refused,
                 accepted.archive.versionName?:return refused,accepted.archive.versionCode?:return refused,
                 accepted.file.length?:return refused,accepted.file.sha256?:return refused)
-            if(held.stage!=OriginalInstallFenceWire.Stage.CommitAttempted||held.claim!=claim||
+            if(held.stage!=OriginalInstallFenceWire.Stage.CommitAttempted||held.claim!=claim||knownHeld.claim!=claim||
                 held.known?.sessionId!=ready.sessionId||claim.size!=ready.bytes||claim.sha256!=ready.sha256)return refused
             val address=OriginalInstallCallbackParser.Address.create(app.packageName,ready.sessionId,claim.token)
                 ?:return refused
@@ -467,7 +500,7 @@ internal class AndroidOriginalArchiveInspector(
                 finalCommitWorker=null;finalCommitFresh=null;finalCommitSender=null
                 if(worker.hasCommitReservation()) {
                     stagedInstall=null;stagedTarget=null;stagedReceipt=null;stagedSource=null
-                    stagedVerified=null;stagedAccepted=null;retiredSource=null;retiredStageWitness=null
+                    stagedVerified=null;stagedAccepted=null;stagedKnownReceipt=null;retiredSource=null;retiredStageWitness=null
                 }
             }
         } finally { gate.set(false) }
