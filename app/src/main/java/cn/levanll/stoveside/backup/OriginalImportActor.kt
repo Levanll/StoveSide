@@ -8,7 +8,7 @@ import cn.levanll.stoveside.ui.StoveViewModel
 /**
  * Inactive exact current Settings route and confirmed document handoff.
  * Final AppRoot/Settings cutover supplies the real active route; until then
- * no route registers and OriginalRoomBinding refuses all-writer proof.
+ * no route registers and original read preflight refuses all-writer proof.
  */
 internal object OriginalImportActor {
     private val routeStamp=Any()
