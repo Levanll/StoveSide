@@ -221,9 +221,25 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         self.assertNotIn(".execSQL(", source)
         self.assertNotIn(".dao()", source)
         for path in source_root.rglob("*.kt"):
-            if path == binding:
+            if path in (binding, source_root / "backup/BackupRuntimeBridge.kt"):
                 continue
             self.assertNotIn("OriginalRoomBinding", path.read_text(encoding="utf-8"), str(path))
+        bridge = (source_root / "backup/BackupRuntimeBridge.kt").read_text(encoding="utf-8")
+        self.assertIn("OriginalRoomBinding.verifyPreflight(observed,this)", bridge)
+        self.assertIn("OriginalRoomBinding.verifyOwnedExternal(lease.observation,this)", bridge)
+        actor = source_root / "backup/OriginalImportActor.kt"
+        actor_source = actor.read_text(encoding="utf-8")
+        self.assertIn("OriginalBackupSafReview.cancelRoute(route)", actor_source)
+        self.assertIn("OriginalBackupSafReview.claimConfirmed(route,picker)", actor_source)
+        self.assertIn("private data class HeldClaim", actor_source)
+        self.assertIn("class Claim internal constructor(internal val route: Route)", actor_source)
+        gate_source = (source_root / "backup/BackupDocumentReviewGate.kt").read_text(encoding="utf-8")
+        self.assertIn("class Handoff internal constructor()", gate_source)
+        self.assertNotIn("class Handoff internal constructor(val admission", gate_source)
+        for path in source_root.rglob("*.kt"):
+            if path in (actor, binding, source_root / "backup/OriginalBackupSafReview.kt"):
+                continue
+            self.assertNotIn("OriginalImportActor.", path.read_text(encoding="utf-8"), str(path))
 
     def test_original_preference_binding_remains_inactive_and_reference_only(self):
         source_root = ROOT / "app/src/main/java/cn/levanll/stoveside"

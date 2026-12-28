@@ -263,4 +263,46 @@ class BackupDocumentReviewGateTest {
         assertFalse(g.confirm(old,Choice.REPLACE_WITH_V1))
         assertTrue(g.confirm(new,Choice.CLEAR_EXPLICIT_EMPTY))
     }
+    @Test fun confirmedHandoffIsExactOneShotAndRouteCancelCannotReleaseClaimedWorker() {
+        val g=BackupDocumentReviewGate()
+        val p=checkNotNull(g.begin())
+        assertNull(g.claimConfirmed(p))
+        val r=g.read(checkNotNull(g.selected(p,true)),{}) { Stream(bytes(sample)) }
+        assertTrue(r is Result.Ready)
+        assertNull(g.claimConfirmed(p))
+        assertTrue(g.confirm(p,Choice.REPLACE_WITH_V1))
+        val h=checkNotNull(g.claimConfirmed(p))
+        assertTrue(g.isHandedOff(h))
+        assertFalse(g.isHandedOff(BackupDocumentReviewGate.Handoff()))
+        assertNull(g.claimConfirmed(p))
+        g.cancel(p)
+        assertTrue(g.isHandedOff(h))
+        assertNull(g.begin())
+    }
+    @Test fun disposedRouteCannotTransferConfirmedPickerToNewRouteOrReleaseItsOwner() {
+        val g=BackupDocumentReviewGate()
+        val routeA=Any()
+        val routeB=Any()
+        val old=checkNotNull(g.beginForRoute(routeA))
+        val review=g.read(checkNotNull(g.selected(old,true)),{}) { Stream(bytes(sample)) }
+        assertTrue(review is Result.Ready)
+        assertTrue(g.confirm(old,Choice.REPLACE_WITH_V1))
+        assertFalse(g.routeOwns(routeB,old))
+        assertNull(g.claimConfirmedForRoute(routeB,old))
+        g.cancelRoute(routeB) // foreign route cannot clear A's review
+        assertTrue(g.routeOwns(routeA,old))
+        g.cancelRoute(routeA) // actual preclaim route disposal
+        val fresh=checkNotNull(g.beginForRoute(routeB))
+        assertFalse(g.routeOwns(routeB,old))
+        assertNull(g.claimConfirmedForRoute(routeB,old))
+        assertNull(g.claimConfirmedForRoute(routeA,fresh))
+        g.cancelRoute(routeA)
+        assertTrue(g.routeOwns(routeB,fresh))
+        assertTrue(g.read(checkNotNull(g.selected(fresh,true)),{}) { Stream(bytes(BackupFile(exportedAt=100))) } is Result.Ready)
+        assertTrue(g.confirm(fresh,Choice.CLEAR_EXPLICIT_EMPTY))
+        val handed=checkNotNull(g.claimConfirmedForRoute(routeB,fresh))
+        g.cancelRoute(routeB)
+        assertTrue(g.isHandedOff(handed))
+        assertNull(g.beginForRoute(routeA))
+    }
 }

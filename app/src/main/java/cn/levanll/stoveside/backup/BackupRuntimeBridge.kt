@@ -39,6 +39,54 @@ internal class BackupRuntimeBridge {
     internal fun importPreflightStillValid(probe: ImportPreflight): Boolean =
         probe.belongsTo(importReadStamp) && ledger.canUseImportPreflight(probe.epoch)
 
+    private val originalImportStamp=Any()
+    class OriginalProcessOwner internal constructor(private val stamp: Any,
+        internal val observation: OriginalRoomBinding.ReadObservation,
+        internal val owner: BackupProcessFence.ImportOwner,
+        internal val epoch: BackupProcessFence.Epoch) {
+        internal fun belongsTo(expected: Any)=stamp===expected
+    }
+    private val originalOwner=AtomicReference<OriginalProcessOwner?>(null)
+    private fun facts(state: BackupImportAdmission.LiveState)=BackupProcessFence.RuntimeFacts(
+        state,state,state,state,state,state,state)
+
+    /**
+     * Actual original observation is minted by the fixed binding; no raw
+     * RuntimeFacts/caller epoch can acquire this exclusive process owner.
+     * Current inactive reader refuses until all competing old writers retire.
+     */
+    internal fun claimOriginalImport(observed: OriginalRoomBinding.ReadObservation): OriginalProcessOwner? {
+        if(originalOwner.get()!=null || !OriginalRoomBinding.verifyPreflight(observed,this)) return null
+        val owner=ledger.beginImport(observed.epoch.epoch,facts(BackupImportAdmission.LiveState.QUIESCENT)) ?: return null
+        val epoch=ledger.importEpoch(owner)
+        if(epoch==null) {
+            ledger.finishPrecommit(owner,true) // no physical worker ever admitted
+            return null
+        }
+        val lease=OriginalProcessOwner(originalImportStamp,observed,owner,epoch)
+        check(originalOwner.compareAndSet(null,lease))
+        if(!originalImportStillOwned(lease)) {
+            // Only this immediate admission refusal has no physical worker.
+            if(ledger.finishPrecommit(owner,true)) check(originalOwner.compareAndSet(lease,null))
+            return null
+        }
+        return lease
+    }
+
+    internal fun originalImportStillOwned(lease: OriginalProcessOwner): Boolean {
+        if(originalOwner.get()!==lease || !lease.belongsTo(originalImportStamp)) return false
+        val clear=try { OriginalRoomBinding.verifyOwnedExternal(lease.observation,this) }
+        catch(t:Throwable) {
+            ledger.importStillOwned(lease.owner,lease.epoch,facts(BackupImportAdmission.LiveState.UNKNOWN))
+            throw t
+        }
+        return ledger.importStillOwned(lease.owner,lease.epoch,
+            facts(if(clear) BackupImportAdmission.LiveState.QUIESCENT else BackupImportAdmission.LiveState.UNKNOWN))
+    }
+
+    // Later concrete archive/Room/language actor owns terminal drain; no generic
+    // caller-supplied completion Boolean or terminal release exposed here.
+
     /** Referenced capability also for overflow work; not an import lease. */
     class WriterTicket internal constructor(private val stamp: Any, internal val tracked: WorkTicket?) {
         private val active = AtomicBoolean(true)

@@ -12,8 +12,12 @@ import kotlinx.coroutines.ensureActive
  * ticket. No Room, preference, archive, restore or UI effects here.
  */
 internal class BackupDocumentReviewGate {
-    class Picker internal constructor()
+    class Picker internal constructor(private val route: Any? = null) {
+        internal fun belongsTo(expected: Any)=route===expected
+    }
     class Reader internal constructor()
+    /** Opaque exact handoff; the gate retains the raw admission and its owner. */
+    class Handoff internal constructor()
     sealed interface Result {
         data class Ready(val review: BackupImportAdmission.Review) : Result
         data class Rejected(val reason: BackupV1Decoder.Rejection) : Result
@@ -22,17 +26,30 @@ internal class BackupDocumentReviewGate {
         data object Unconfirmed : Result
         data object Stale : Result
     }
-    private enum class Phase { PICKING, QUEUED, READING, DECODING, REVIEW, CONFIRMED, DRAIN, HOLD }
+    private enum class Phase { PICKING, QUEUED, READING, DECODING, REVIEW, CONFIRMED, HANDED_OFF, DRAIN, HOLD }
     private data class Operation(val picker: Picker, val owner: BackupImportAdmission.Owner,
         var phase: Phase = Phase.PICKING, var reader: Reader? = null,
-        var published: Result.Ready? = null)
+        var published: Result.Ready? = null,var handoff: Handoff? = null)
     private val admission = BackupImportAdmission()
     private var current: Operation? = null
 
-    @Synchronized fun begin(): Picker? {
+    @Synchronized fun begin(): Picker? = beginFor(null) // synthetic model tests only
+
+    @Synchronized internal fun beginForRoute(route: Any): Picker? = beginFor(route)
+
+    private fun beginFor(route: Any?): Picker? {
         if (current != null) return null
         val owner = admission.beginTrustedSelection() ?: return null
-        return Picker().also { current = Operation(it,owner) }
+        return Picker(route).also { current = Operation(it,owner) }
+    }
+
+    @Synchronized internal fun routeOwns(route: Any,picker: Picker): Boolean =
+        current?.picker===picker && picker.belongsTo(route)
+
+    /** Exact preclaim route disposal; handed-off physical owner stays held. */
+    @Synchronized internal fun cancelRoute(route: Any) {
+        val picker=current?.picker ?: return
+        if(picker.belongsTo(route)) cancel(picker)
     }
 
     /** Null/denied/cancelled result never opens the provider. */
@@ -66,7 +83,7 @@ internal class BackupDocumentReviewGate {
                 admission.cancel(op.owner)
                 current = null
             }
-            Phase.DRAIN, Phase.HOLD -> Unit
+            Phase.HANDED_OFF, Phase.DRAIN, Phase.HOLD -> Unit
         }
     }
 
@@ -226,6 +243,18 @@ internal class BackupDocumentReviewGate {
         op.phase = Phase.CONFIRMED // no commit or handoff exposed here
         return true
     }
+
+    @Synchronized internal fun claimConfirmedForRoute(route: Any,picker: Picker): Handoff? =
+        if(routeOwns(route,picker)) claimConfirmed(picker) else null
+
+    /** Exactly one confirmed document moves to the process actor, not the route lifetime. */
+    @Synchronized internal fun claimConfirmed(picker: Picker): Handoff? {
+        val op=current?.takeIf { it.picker===picker && it.phase==Phase.CONFIRMED } ?: return null
+        return Handoff().also { op.handoff=it; op.phase=Phase.HANDED_OFF }
+    }
+
+    @Synchronized internal fun isHandedOff(handoff: Handoff): Boolean =
+        current?.let { it.phase==Phase.HANDED_OFF && it.handoff===handoff } == true
 
     private fun rank(t: Throwable) = when {
         t !is Exception -> 3

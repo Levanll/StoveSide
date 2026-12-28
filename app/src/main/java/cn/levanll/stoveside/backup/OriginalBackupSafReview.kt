@@ -17,10 +17,16 @@ import java.util.concurrent.CancellationException
 internal object OriginalBackupSafReview {
     private val gate = BackupDocumentReviewGate()
 
-    fun begin(): BackupDocumentReviewGate.Picker? = gate.begin()
-    fun cancel(picker: BackupDocumentReviewGate.Picker) = gate.cancel(picker)
+    internal fun begin(route: OriginalImportActor.Route): BackupDocumentReviewGate.Picker? =
+        gate.beginForRoute(route)
+    internal fun cancelRoute(route: OriginalImportActor.Route) = gate.cancelRoute(route)
+    internal fun cancel(route: OriginalImportActor.Route,picker: BackupDocumentReviewGate.Picker) {
+        if(gate.routeOwns(route,picker)) gate.cancel(picker)
+    }
 
-    suspend fun result(picker: BackupDocumentReviewGate.Picker, uri: Uri?): BackupDocumentReviewGate.Result {
+    internal suspend fun result(route: OriginalImportActor.Route,picker: BackupDocumentReviewGate.Picker,
+        uri: Uri?): BackupDocumentReviewGate.Result {
+        if(!gate.routeOwns(route,picker)) return BackupDocumentReviewGate.Result.Stale
         if (uri == null) return gate.declined(picker,false)
         if (uri.scheme != "content" || uri.authority.isNullOrBlank())
             return gate.declined(picker,true)
@@ -49,6 +55,11 @@ internal object OriginalBackupSafReview {
     }
 
     // Selecting a document alone is never replacement / empty-clear consent.
-    fun confirm(picker: BackupDocumentReviewGate.Picker,choice: BackupImportAdmission.Choice): Boolean =
-        gate.confirm(picker,choice)
+    internal fun confirm(route: OriginalImportActor.Route,picker: BackupDocumentReviewGate.Picker,
+        choice: BackupImportAdmission.Choice): Boolean =
+        gate.routeOwns(route,picker) && gate.confirm(picker,choice)
+
+    internal fun claimConfirmed(route: OriginalImportActor.Route,picker: BackupDocumentReviewGate.Picker): BackupDocumentReviewGate.Handoff? =
+        gate.claimConfirmedForRoute(route,picker)
+    internal fun isHandedOff(handoff: BackupDocumentReviewGate.Handoff): Boolean = gate.isHandedOff(handoff)
 }

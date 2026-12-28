@@ -49,19 +49,30 @@ internal class OriginalRoomBinding private constructor(
     internal class ReadObservation internal constructor(
         val ready: BackupStateWitness.Result.Ready,
         internal val epoch: BackupRuntimeBridge.ImportPreflight,
-    )
+        internal val claim: OriginalImportActor.Claim,
+        private val stamp: Any,
+        internal val binding: OriginalRoomBinding,
+        internal val probe: Any,
+    ) {
+        internal fun belongsTo(expected: Any)=stamp===expected
+    }
 
-    private class ReadProbe(val app: StoveApp,val vm: StoveViewModel,
+    private class ReadProbe(val app: StoveApp,val vm: StoveViewModel,val claim: OriginalImportActor.Claim,
         val epoch: BackupRuntimeBridge.ImportPreflight,val writer: AndroidBackupPreferenceWriter,
         val lang: String,val alarm: String) {
-        fun own() {
+        fun ownExternal() {
             check(allWriterCutoverProven()) // cannot manufacture mutation exclusion yet
-            check(app.backupRuntime.importPreflightStillValid(epoch) && vm.importPromptClear(app) &&
+            check(OriginalImportActor.currentClaim(claim) && vm.importPromptClear(app) &&
                 writer.originalStillOwnedBy(app))
             val manager=checkNotNull(app.getSystemService(NotificationManager::class.java))
             // Any own notification is conservative activity/unknown. Never cancel it.
             check(manager.activeNotifications.isEmpty())
-            check(app.backupRuntime.importPreflightStillValid(epoch) && vm.importPromptClear(app))
+            check(OriginalImportActor.currentClaim(claim) && vm.importPromptClear(app))
+        }
+        fun own() {
+            check(app.backupRuntime.importPreflightStillValid(epoch))
+            ownExternal()
+            check(app.backupRuntime.importPreflightStillValid(epoch))
         }
         fun prefs(): Prefs {
             own()
@@ -162,6 +173,7 @@ internal class OriginalRoomBinding private constructor(
     private data class Paths(val root: Entry, val directory: Entry, val file: Entry)
 
     companion object {
+        private val readStamp=Any()
         private const val ORIGINAL = "cn.levanll.stoveside"
 
         private inline fun <T> bounded(body: () -> T): T? = try { body() }
@@ -202,11 +214,13 @@ internal class OriginalRoomBinding private constructor(
         private fun allWriterCutoverProven(): Boolean = false
 
         /** Actual bounded read-only preflight; no URI/Room write, no process owner exposed. */
-        internal suspend fun capturePreflight(vm:StoveViewModel): ReadObservation? {
+        internal suspend fun capturePreflight(claim:OriginalImportActor.Claim): ReadObservation? {
             check(Looper.myLooper() === Looper.getMainLooper())
             if (!allWriterCutoverProven()) return null // no C1 Ready while legacy direct writers exist
             return try {
                 val app=currentApp() ?: return null
+                if(!OriginalImportActor.currentClaim(claim) || claim.route.app!==app) return null
+                val vm=claim.route.vm
                 val binding=capture() ?: return null
                 val writer=AndroidBackupPreferenceWriter.originalOwned() ?: return null
                 val epoch=app.backupRuntime.beginImportPreflight() ?: return null
@@ -216,7 +230,7 @@ internal class OriginalRoomBinding private constructor(
                     AlarmPrefs.Mode.VIBRATE_ONLY -> "vibrate"
                     AlarmPrefs.Mode.NOTIFICATION_ONLY -> "notification"
                 }
-                val probe=ReadProbe(app,vm,epoch,writer,lang,alarm)
+                val probe=ReadProbe(app,vm,claim,epoch,writer,lang,alarm)
                 val result=withContext(Dispatchers.IO) { binding.readOnly(probe) }
                 currentCoroutineContext().ensureActive()
                 probe.own()
@@ -226,9 +240,35 @@ internal class OriginalRoomBinding private constructor(
                         AlarmPrefs.Mode.VIBRATE_ONLY -> "vibrate"
                         AlarmPrefs.Mode.NOTIFICATION_ONLY -> "notification"
                     })
-                ReadObservation(result,epoch)
+                ReadObservation(result,epoch,claim,readStamp,binding,probe)
             } catch(e:CancellationException) { throw e }
             catch(_:Exception) { null }
+        }
+
+        /** Only the exact original read minted above can reach process owner admission. */
+        internal fun verifyPreflight(observed: ReadObservation,bridge: BackupRuntimeBridge): Boolean {
+            return try {
+                if(!observed.belongsTo(readStamp) || observed.claim.route.app.backupRuntime!==bridge ||
+                    !observed.binding.stillSameOpenedRoom()) return false
+                val probe=observed.probe as? ReadProbe ?: return false
+                if(probe.claim!==observed.claim || probe.epoch!==observed.epoch) return false
+                probe.own()
+                true
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) { false }
+        }
+
+        /** Re-observe actual external state after exclusive owner changed the preflight epoch. */
+        internal fun verifyOwnedExternal(observed: ReadObservation,bridge: BackupRuntimeBridge): Boolean {
+            return try {
+                if(!observed.belongsTo(readStamp) || observed.claim.route.app.backupRuntime!==bridge ||
+                    !observed.binding.stillSameOpenedRoom()) return false
+                val probe=observed.probe as? ReadProbe ?: return false
+                if(probe.claim!==observed.claim || probe.epoch!==observed.epoch) return false
+                probe.ownExternal()
+                true
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) { false }
         }
 
         private fun identity(s: StructStat) = Identity(s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_nlink)
