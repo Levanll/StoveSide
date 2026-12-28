@@ -1,0 +1,857 @@
+name: StoveSide original backup trusted Room API34 runtime QA
+on:
+  push:
+    branches: [qa/stove-original-backup-trusted-room-runtime-20261228]
+permissions:
+  contents: read
+concurrency:
+  group: stove-original-backup-trusted-room-runtime
+  cancel-in-progress: false
+jobs:
+  runtime:
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-original-backup-trusted-room-runtime-20261228' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Admit exact first hosted attempt before any action
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_REF" == refs/heads/qa/stove-original-backup-trusted-room-runtime-20261228 && "$GITHUB_REPOSITORY" == Levanll/StoveSide ]]
+      - name: Check out exact original-only QA source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: fixture
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Verify source and minimal original-only instrumentation overlay
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          product=804fa02bce9a56d819c40eb240d49059e004fc81
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git cat-file -p HEAD | sed -n 's/^parent //p')" == "$product" ]]
+          [[ "$(git rev-parse "$product^{tree}")" == 539aacd311f848ee8a6efa5da9bcd8cbb35d83d9 ]]
+          diff -u <(printf '%s\n' .github/workflows/qa-stove-original-backup-trusted-room-runtime.yml app/build.gradle.kts app/src/androidTest/java/cn/levanll/stoveside/backup/OriginalBackupTrustedDiskRoomTest.kt) <(git diff --name-only "$product" HEAD | sort)
+          [[ "$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/backup/OriginalBackupTrustedDiskRoomTest.kt)" == 9265c4dcacfe1ec384fd210eebf542cd8a8430c4 ]]
+          [[ "$(git hash-object app/build.gradle.kts)" == 407f18feeec85fc8fd3ce122ce5e2c2faa3e79a0 ]]
+          [[ "$(git rev-parse "$product:app/build.gradle.kts")" == 276a5c2b7d16757177e7e86d208b0cb4f518429e ]]
+          [[ "$(git hash-object app/src/main/AndroidManifest.xml)" == 72b1adaaed35ccdb70065303ffa17a27563dd05d ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/MainActivity.kt)" == bd7d875ac67d21560cfb4fed5e9503ca07d2dfd5 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/StoveApp.kt)" == 14d87ed82f561342b9dd64eddc672f49f29d0821 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/backup/BackupImportAdmission.kt)" == 8e9b8f32751d7e71b0c2c16e2e12c7923387cffe ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/backup/BackupModels.kt)" == d219e10909aa4f461994df75eae05ea136db473e ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/backup/BackupService.kt)" == 9a8c9930e4387b55d159ca6688b13bbe818ed645 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/backup/BackupStateWitness.kt)" == 00318ff914fb70b436f66eace60394b12368d30f ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/backup/BackupRoomReplacement.kt)" == ad9fde4d51c5b92f4d1e442a65bfc3f710fa5c6b ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/backup/NamedSyntheticRoomLease.kt)" == 539e3d72115f9adeb95385f533dba747a4ea21f7 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/backup/BackupSnapshotArchive.kt)" == ce3ee275aa4f269a902d4d3f4fda27cf25c55b70 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/backup/PrivateSnapshotArchiveStore.kt)" == 499c71d72c8b87a6c28c6bac44d9c84f423de165 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/backup/BackupV1Decoder.kt)" == d4c859ca6ea6d4259ee0c20db033af1ce07fc5b2 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/StoveDatabase.kt)" == b171e968b0e1eaf2b3abc59c7d48050b3884cf88 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/StoveRepository.kt)" == 4971cb518a4fea2b29be3289248d6bc1b19412d1 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/dao/StoveDao.kt)" == 9b72a584237f4ab3e870529a83f61d08b1837ad4 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/data/entity/Entities.kt)" == 31981b46d8ff1d0e0da46c7faaa17546909d6cbb ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/i18n/I18n.kt)" == 8f50794a11a5a99cc9a5bd100124b7fb6b2e99dc ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/service/AlarmAck.kt)" == 429cb6e6e394ad5d5ca3f4a9a3a64de57d40d80a ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/service/AlarmPrefs.kt)" == 20c39b2210d9e9534ab8a5e949574485a38b3f76 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/service/AlarmService.kt)" == 89f06dd774b5dab48c3e9aebfe04f09c5c2e1df1 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/service/Notifier.kt)" == a6e33740e5a0627dc9a67e8a4f723f72797dd859 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/service/TimerService.kt)" == e2dc7d68ed6ec295f8d7f7bc3c1c3fbcd8c5f709 ]]
+          [[ "$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt)" == 71951d8b89a55c734df157947c56ffa0b48235fb ]]
+          [[ "$(git status --porcelain)" == "" ]]
+          test ! -e keystore/keystore.properties
+          test ! -e keystore/release.jks
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          base = subprocess.check_output(["git","show","804fa02bce9a56d819c40eb240d49059e004fc81:app/build.gradle.kts"]).decode("utf-8")
+          assert base.count('        targetSdk = 34\n') == 1
+          assert base.count('    androidTestImplementation(composeBom)\n') == 1
+          assert 'applicationId = "cn.levanll.stoveside"' in base
+          expected = base.replace('        targetSdk = 34\n', '        targetSdk = 34\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n').replace(
+              '    androidTestImplementation(composeBom)\n',
+              '    androidTestImplementation(composeBom)\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n'
+          )
+          assert expected == Path("app/build.gradle.kts").read_text()
+          print("ORIGINAL_BACKUP_TRUSTED_ROOM_MINIMAL_OVERLAY=verified")
+          PY
+      - name: Build original debug app and instrumentation APKs
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -x "$sdk_root/build-tools/34.0.0/aapt"
+          test -x "$sdk_root/build-tools/34.0.0/apksigner"
+          test -x "$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          timeout 17m gradle --no-daemon --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify exact debug app and test APK identities before runtime
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          tools="$sdk_root/build-tools/34.0.0"
+          analyzer="$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          umask 077
+          runner_temp="$(realpath -e -- "$RUNNER_TEMP")" || exit 2
+          dir="$(mktemp -d "$runner_temp/stove-original-room-metadata.XXXXXXXX")" || exit 2
+          dir="$(realpath -e -- "$dir")" || exit 2
+          dir_id="$(stat -c '%d:%i' -- "$dir")" || exit 2
+          readonly runner_temp dir dir_id
+          own_reports() {
+              local actual parent leaf identity
+              test -d "$dir" && test ! -L "$dir" || return 1
+              actual="$(realpath -e -- "$dir")" || return 1
+              parent="$(dirname -- "$dir")" || return 1
+              leaf="$(basename -- "$dir")" || return 1
+              identity="$(stat -c '%d:%i' -- "$dir")" || return 1
+              [[ "$actual" == "$dir" && "$parent" == "$runner_temp" &&
+                 "$leaf" == stove-original-room-metadata.* && "$identity" == "$dir_id" ]]
+          }
+          cleanup_reports() {
+              local status=$? links
+              trap - EXIT
+              if own_reports && links="$(find "$dir" -xdev -type l -print -quit)" &&
+                 test -z "$links" && own_reports; then
+                  timeout 30s rm -rf --one-file-system -- "$dir" || status=2
+                  test ! -e "$dir" && test ! -L "$dir" || status=2
+              else status=2; fi
+              if test "$status" = 0; then echo ORIGINAL_BACKUP_TRUSTED_ROOM_METADATA_CLEANUP=PASS
+              else echo ORIGINAL_BACKUP_TRUSTED_ROOM_METADATA_CLEANUP=HOLD; fi
+              exit "$status"
+          }
+          trap cleanup_reports EXIT
+          own_reports
+          app=app/build/outputs/apk/debug/app-debug.apk
+          test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          test -f "$app" && test ! -L "$app" || exit 2
+          test -f "$test_apk" && test ! -L "$test_apk" || exit 2
+          app_sha="$(sha256sum -- "$app")" || exit 2
+          app_sha="${app_sha%% *}"
+          test_sha="$(sha256sum -- "$test_apk")" || exit 2
+          test_sha="${test_sha%% *}"
+          app_bytes="$(stat -c%s -- "$app")" || exit 2
+          test_bytes="$(stat -c%s -- "$test_apk")" || exit 2
+          [[ "$app_sha" =~ ^[0-9a-f]{64}$ && "$test_sha" =~ ^[0-9a-f]{64}$ &&
+             "$app_bytes" =~ ^[1-9][0-9]{0,8}$ && "$test_bytes" =~ ^[1-9][0-9]{0,8}$ ]]
+          verify_input() {
+              local file="$1" sha="$2" bytes="$3" now size
+              test -f "$file" && test ! -L "$file" || return 1
+              size="$(stat -c%s -- "$file")" || return 1
+              now="$(sha256sum -- "$file")" || return 1
+              test "${now%% *}" = "$sha" && test "$size" = "$bytes" &&
+                 test -f "$file" && test ! -L "$file" || return 1
+          }
+          verify_built_pair() {
+              verify_input "$app" "$app_sha" "$app_bytes" &&
+              verify_input "$test_apk" "$test_sha" "$test_bytes"
+          }
+          verify_built_pair
+          for role in app test; do
+            file="$app"
+            [[ "$role" != test ]] || file="$test_apk"
+            own_reports && verify_built_pair || exit 2
+            timeout 30s "$tools/aapt" dump badging "$file" > "$dir/$role.badging"
+            timeout 30s "$analyzer" manifest print "$file" > "$dir/$role.xml"
+            timeout 30s "$tools/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$file" > "$dir/$role.signer"
+            own_reports && verify_built_pair || exit 2
+          done
+          python3 - "$dir" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          A='{http://schemas.android.com/apk/res/android}'
+          pkg="cn.levanll.stoveside.debug"
+          def read(role, ext):
+              path=root/(role+"."+ext)
+              assert path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= 1024*1024
+              return path.read_text(encoding="utf-8")
+          def manifest(role):
+              raw=read(role,"xml")
+              assert "<!DOCTYPE" not in raw.upper() and "<!ENTITY" not in raw.upper()
+              m=ET.fromstring(raw)
+              assert m.tag=="manifest"
+              return m
+          def signer(role):
+              lines=read(role,"signer").splitlines()
+              assert lines.count("Verifies")==1
+              assert [x for x in lines if x.startswith("Number of signers:")]==["Number of signers: 1"]
+              digests=[x.split(": ",1)[1] for x in lines if re.match(r"Signer #[0-9]+ certificate SHA-256 digest:",x)]
+              assert len(digests)==1 and re.fullmatch(r"[0-9a-f]{64}",digests[0])
+              return digests[0]
+          for role, expected in [("app",pkg),("test",pkg+".test")]:
+              badging=read(role,"badging").splitlines()
+              packages=[x for x in badging if x.startswith("package:")]
+              assert len(packages)==1 and packages[0].startswith("package: name='"+expected+"' ")
+              assert [x for x in badging if x.startswith("sdkVersion:")]==["sdkVersion:'24'"]
+              assert [x for x in badging if x.startswith("targetSdkVersion:")]==["targetSdkVersion:'34'"]
+              manifest_xml=manifest(role)
+              assert manifest_xml.get("package")==expected
+              sdk=manifest_xml.findall("uses-sdk")
+              assert len(sdk)==1 and sdk[0].get(A+"minSdkVersion")=="24" and sdk[0].get(A+"targetSdkVersion")=="34"
+              if role=="app":
+                  assert "versionCode='11' versionName='1.0.10'" in packages[0]
+                  assert "application-debuggable" in badging
+                  assert "application-label:'灶暖'" in badging
+                  assert "application-label-en:'StoveSide'" in badging
+                  apps=manifest_xml.findall("application")
+                  assert len(apps)==1
+                  a=apps[0]
+                  assert a.get(A+"name")=="cn.levanll.stoveside.StoveApp" and a.get(A+"debuggable")=="true"
+                  assert a.get(A+"allowBackup")=="true"
+                  launch=[x for x in a.findall("activity") if x.get(A+"name")=="cn.levanll.stoveside.MainActivity"]
+                  assert len(launch)==1 and launch[0].get(A+"exported")=="true"
+                  providers=[x for x in a.findall("provider") if x.get(A+"name")=="androidx.core.content.FileProvider"]
+                  assert len(providers)==1 and providers[0].get(A+"authorities")==pkg+".fileprovider"
+                  assert providers[0].get(A+"exported")=="false"
+              else:
+                  ins=manifest_xml.findall("instrumentation")
+                  assert len(ins)==1 and ins[0].get(A+"name")=="androidx.test.runner.AndroidJUnitRunner" and ins[0].get(A+"targetPackage")==pkg
+              print("QA_DEBUG_APK="+expected)
+          cert=signer("app")
+          assert signer("test")==cert
+          assert cert!="c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a"
+          cert_path=root/"validated-debug-cert.txt"
+          assert not cert_path.exists() and not cert_path.is_symlink()
+          with cert_path.open("x",encoding="ascii") as out: out.write(cert+"\n")
+          print("QA_DEBUG_SIGNER_SHA256="+cert)
+          PY
+          own_reports && verify_built_pair || exit 2
+          test -f "$dir/validated-debug-cert.txt" && test ! -L "$dir/validated-debug-cert.txt" || exit 2
+          cert="$(cat -- "$dir/validated-debug-cert.txt")" || exit 2
+          [[ "$cert" =~ ^[0-9a-f]{64}$ && "$cert" != c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a ]]
+          printf 'QA_DEBUG_APK_SHA256=%s;%s\nQA_DEBUG_APK_BYTES=%s;%s\n' "$app_sha" "$test_sha" "$app_bytes" "$test_bytes"
+          printf 'STOVE_QA_APP_SHA256=%s\nSTOVE_QA_TEST_SHA256=%s\nSTOVE_QA_APP_BYTES=%s\nSTOVE_QA_TEST_BYTES=%s\nSTOVE_QA_DEBUG_CERT=%s\n' \
+            "$app_sha" "$test_sha" "$app_bytes" "$test_bytes" "$cert" >> "$GITHUB_ENV"
+          echo ORIGINAL_BACKUP_TRUSTED_ROOM_RUNTIME_BUILD_ACCEPTANCE=passed
+      - name: Install official Android emulator and API 34 SDK system image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          sdkmanager=""
+          for d in "$sdk_root/cmdline-tools/latest/bin" "$sdk_root/cmdline-tools/12.0/bin" "$sdk_root/tools/bin"; do
+            if [[ -x "$d/sdkmanager" && -x "$d/avdmanager" ]]; then sdkmanager="$d/sdkmanager"; break; fi
+          done
+          if [[ -z "$sdkmanager" ]]; then echo ANDROID_CMDLINE_TOOLS_MISSING; exit 1; fi
+          dirname -- "$sdkmanager" >> "$GITHUB_PATH"
+          timeout 8m "$sdkmanager" --sdk_root="$sdk_root" --install emulator platform-tools 'system-images;android-34;google_apis;x86_64' </dev/null
+      - name: Validate one pinned original backup disk replacement method on fresh disposable original-only API34 emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          adb="$sdk_root/platform-tools/adb"
+          emulator="$sdk_root/emulator/emulator"
+          [[ -c /dev/kvm && -x "$adb" && -x "$emulator" ]]
+          command -v setfacl >/dev/null
+          command -v getfacl >/dev/null
+          runner_user="$(id -un)"
+          [[ "$(id -u)" != 0 ]]
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+          test ! -L /dev/kvm
+          umask 077
+          scratch="$(mktemp -d "$RUNNER_TEMP/stove-original-room.XXXXXXXX")"
+          runner_temp="$(realpath -e -- "$RUNNER_TEMP")"
+          scratch="$(realpath -e -- "$scratch")"
+          scratch_id="$(stat -c "%d:%i" -- "$scratch")"
+          kvm_id="$(stat -Lc "%d:%i:%t:%T" -- /dev/kvm)"
+          [[ -n "$kvm_id" && "$(realpath -e -- /dev/kvm)" == /dev/kvm && ! -L /dev/kvm ]]
+          acl="$(getfacl --absolute-names /dev/kvm)"
+          # Exact device header; no path-based restore.
+          [[ "$(grep -Fxc '# file: /dev/kvm' <<< "$acl")" == 1 ]]
+          [[ "$(grep -c '^# file:' <<< "$acl")" == 1 ]]
+          [[ -c /dev/kvm && ! -L /dev/kvm && "$(realpath -e -- /dev/kvm)" == /dev/kvm && "$(stat -Lc "%d:%i:%t:%T" -- /dev/kvm)" == "$kvm_id" ]]
+          readonly kvm_id acl runner_temp scratch scratch_id
+          proc=""
+          identity=""
+          owned=false
+          serial=emulator-5582
+          name="github_original_room_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
+          proc_identity() {
+            awk '{print $22}' "/proc/$proc/stat" 2>/dev/null
+          }
+          same_process() {
+            local actual
+            [[ -n "$proc" && -n "$identity" ]] || return 1
+            actual="$(proc_identity)" || return 1
+            [[ "$actual" == "$identity" ]]
+          }
+          own_scratch() {
+            local actual parent leaf ident
+            [[ -d "$scratch" && ! -L "$scratch" ]] || return 1
+            actual="$(realpath -e -- "$scratch")" || return 1
+            parent="$(dirname -- "$scratch")" || return 1
+            leaf="$(basename -- "$scratch")" || return 1
+            ident="$(stat -c "%d:%i" -- "$scratch")" || return 1
+            [[ "$actual" == "$scratch" && "$parent" == "$runner_temp" &&
+               "$leaf" == stove-original-room.* && "$ident" == "$scratch_id" ]]
+          }
+          ports_free() {
+            timeout 10s python3 - <<'PY'
+          import socket
+          for port in (5582, 5583):
+              with socket.socket() as sock:
+                  sock.bind(("127.0.0.1", port))
+          PY
+          }
+          own_kvm() {
+            local actual ident
+            [[ -c /dev/kvm && ! -L /dev/kvm ]] || return 1
+            actual="$(realpath -e -- /dev/kvm)" || return 1
+            ident="$(stat -Lc "%d:%i:%t:%T" -- /dev/kvm)" || return 1
+            [[ "$actual" == /dev/kvm && "$ident" == "$kvm_id" ]]
+          }
+          diagnostic() { printf 'ORIGINAL_ROOM_CLEANUP_DIAGNOSTIC_%s=%s\n' "$1" "$2"; }
+          wait_ports_free() {
+            timeout 90s python3 - <<'PY'
+          import re, socket, time
+          from contextlib import ExitStack
+
+          ports = (5582, 5583)
+          deadline = time.monotonic() + 85
+          cap = 2 * 1024 * 1024
+
+          # Passive local ports only; no endpoints, PIDs, inode or raw table.
+          def port_states():
+              states = {port: set() for port in ports}
+              try:
+                  for path, address_len in (("/proc/net/tcp", 8), ("/proc/net/tcp6", 32)):
+                      with open(path, "rb") as table:
+                          data = table.read(cap + 1)
+                      if len(data) > cap:
+                          raise ValueError
+                      lines = data.decode("ascii", errors="strict").splitlines()
+                      if not lines or "local_address" not in lines[0].split() or "st" not in lines[0].split():
+                          raise ValueError
+                      for line in lines[1:]:
+                          cols = line.split()
+                          if len(cols) < 4:
+                              raise ValueError
+                          local = cols[1]
+                          if re.fullmatch(r"[0-9A-Fa-f]{" + str(address_len) + r"}:[0-9A-Fa-f]{4}", local) is None:
+                              raise ValueError
+                          port = int(local[-4:], 16)
+                          if port not in states:
+                              continue
+                          state = cols[3].upper()
+                          if re.fullmatch(r"[0-9A-F]{2}", state) is None:
+                              raise ValueError
+                          states[port].add(state)
+              except (OSError, UnicodeError, ValueError):
+                  return {port:"UNKNOWN" for port in ports}
+              result = {}
+              for port, values in states.items():
+                  if "0A" in values:
+                      result[port] = "LISTEN_PRESENT"
+                  elif values - {"06"}:
+                      result[port] = "OTHER_PRESENT"
+                  elif values:
+                      result[port] = "TIME_WAIT_ONLY"
+                  else:
+                      result[port] = "NONE"
+              return result
+
+          # Hold both loopback binds; no reuse, connect, listen or signal.
+          def exclusive_bind():
+              result = {port: False for port in ports}
+              with ExitStack() as stack:
+                  for port in ports:
+                      try:
+                          sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+                          sock.bind(("127.0.0.1", port))
+                          result[port] = True
+                      except OSError:
+                          pass
+              return result
+
+          def emit(label, states, bound):
+              for port in ports:
+                  print(f"ORIGINAL_ROOM_CLEANUP_DIAGNOSTIC_PORT_{port}_{label}_STATE={states[port]}", flush=True)
+                  print(f"ORIGINAL_ROOM_CLEANUP_DIAGNOSTIC_PORT_{port}_{label}_BIND={'YES' if bound[port] else 'NO'}", flush=True)
+
+          first = True
+          while True:
+              states = port_states()
+              bound = exclusive_bind()
+              if first:
+                  emit("INITIAL", states, bound)
+                  first = False
+              now = time.monotonic()
+              # UNKNOWN/listener/active connection remains HOLD despite bind.
+              passed = all(bound[p] and states[p] in {"NONE", "TIME_WAIT_ONLY"} for p in ports)
+              if passed and now < deadline:
+                  emit("TERMINAL", states, bound)
+                  print("ORIGINAL_ROOM_CLEANUP_DIAGNOSTIC_PORT_WAIT=YES", flush=True)
+                  raise SystemExit(0)
+              if now >= deadline:
+                  emit("TERMINAL", states, bound)
+                  print("ORIGINAL_ROOM_CLEANUP_DIAGNOSTIC_PORT_WAIT=NO", flush=True)
+                  raise SystemExit(2)
+              time.sleep(min(1, deadline - now))
+          PY
+          }
+          cleanup() {
+            status=$?
+            trap - EXIT
+            set +e
+            clean=true
+            kill_gate=NOT_RUN
+            wait_gate=NOT_RUN
+            term_gate=NOT_RUN
+            kill_signal_gate=NOT_RUN
+            serial_after_process_gate=NOT_RUN
+            scratch_recheck_gate=NOT_RUN
+            serial_gate=NOT_RUN
+            scratch_gate=NOT_RUN
+            kvm_before_gate=NOT_RUN
+            acl_restore_gate=NOT_RUN
+            kvm_after_gate=NOT_RUN
+            acl_equal_gate=NOT_RUN
+            ports_wait_gate=NOT_RUN
+            after_wait_owner_gate=NOT_RUN
+            scratch_remove_gate=NOT_RUN
+            scratch_absent_gate=NOT_RUN
+            if [[ -n "$proc" ]]; then
+              if [[ "$owned" == true ]] && same_process; then
+                observed="$(timeout 10s "$adb" -s "$serial" emu avd name 2>/dev/null | head -n1 | tr -d '\r')"
+                if [[ "$observed" == "$name" ]]; then
+                  if timeout 10s "$adb" -s "$serial" emu kill >/dev/null 2>&1; then kill_gate=YES
+                  else kill_gate=NO; clean=false; fi
+                else kill_gate=NO; clean=false; fi
+              fi
+              for _ in $(seq 1 10); do same_process || break; sleep 1; done
+              if same_process; then
+                if kill -TERM "$proc" 2>/dev/null; then term_gate=YES; else term_gate=NO; clean=false; fi
+              fi
+              for _ in $(seq 1 10); do same_process || break; sleep 1; done
+              if same_process; then
+                if kill -KILL "$proc" 2>/dev/null; then kill_signal_gate=YES; else kill_signal_gate=NO; clean=false; fi
+              fi
+              for _ in $(seq 1 5); do same_process || break; sleep 1; done
+              if ! same_process || [[ "$(awk '{print $3}' "/proc/$proc/stat" 2>/dev/null)" == Z ]]; then
+                wait "$proc" 2>/dev/null || true
+              else clean=false; fi
+              for _ in $(seq 1 10); do
+                listing="$(timeout 3s "$adb" devices 2>/dev/null)" || { clean=false; break; }
+                if ! awk 'NR>1 {print $1}' <<< "$listing" | grep -Fxq "$serial"; then break; fi
+                sleep 1
+              done
+              if listing="$(timeout 3s "$adb" devices 2>/dev/null)" &&
+                  ! awk 'NR>1 {print $1}' <<< "$listing" | grep -Fxq "$serial"; then serial_after_process_gate=YES
+              else serial_after_process_gate=NO; clean=false; fi
+              if same_process; then wait_gate=NO; clean=false; else wait_gate=YES; fi
+            fi
+            if own_scratch; then scratch_gate=YES; else scratch_gate=NO; clean=false; fi
+            if own_kvm; then
+              kvm_before_gate=YES
+              if sudo -n setfacl --restore=- <<< "$acl" >/dev/null 2>&1; then acl_restore_gate=YES
+              else acl_restore_gate=NO; clean=false; fi
+              if own_kvm; then
+                kvm_after_gate=YES
+                if after_acl="$(getfacl --absolute-names /dev/kvm 2>/dev/null)" && [[ "$after_acl" == "$acl" ]]; then acl_equal_gate=YES
+                else acl_equal_gate=NO; clean=false; fi
+              else kvm_after_gate=NO; clean=false; fi
+            else kvm_before_gate=NO; clean=false; fi
+            if listing="$(timeout 3s "$adb" devices 2>/dev/null)" &&
+                ! awk 'NR>1 {print $1}' <<< "$listing" | grep -Fxq "$serial"; then
+              serial_gate=YES
+            else serial_gate=NO; clean=false; fi
+            # Wait only after owner/process/ACL checks; touch no other process.
+            if [[ "$clean" == true ]]; then
+              if wait_ports_free 2>/dev/null; then ports_wait_gate=YES
+              else ports_wait_gate=NO; clean=false; fi
+            else clean=false; fi
+            # Recheck old process/serial and ACL; waiting grants no new ownership.
+            if [[ "$ports_wait_gate" == YES ]]; then
+              if ! same_process && listing="$(timeout 3s "$adb" devices 2>/dev/null)" &&
+                  ! awk 'NR>1 {print $1}' <<< "$listing" | grep -Fxq "$serial" &&
+                  own_kvm && after_acl="$(getfacl --absolute-names /dev/kvm 2>/dev/null)" &&
+                  [[ "$after_acl" == "$acl" ]]; then
+                after_wait_owner_gate=YES
+              else after_wait_owner_gate=NO; clean=false; fi
+            fi
+            if own_scratch; then scratch_recheck_gate=YES; else scratch_recheck_gate=NO; clean=false; fi
+            if [[ "$clean" == true ]] && [[ "$scratch_recheck_gate" == YES ]]; then
+              if timeout 30s rm -rf --one-file-system -- "$scratch" >/dev/null 2>&1; then scratch_remove_gate=YES
+              else scratch_remove_gate=NO; clean=false; fi
+              if [[ ! -e "$scratch" && ! -L "$scratch" ]]; then scratch_absent_gate=YES
+              else scratch_absent_gate=NO; clean=false; fi
+            else clean=false; fi
+            diagnostic EMU_KILL "$kill_gate"
+            diagnostic TERM_SIGNAL "$term_gate"
+            diagnostic KILL_SIGNAL "$kill_signal_gate"
+            diagnostic PROCESS_GONE "$wait_gate"
+            diagnostic SERIAL_AFTER_PROCESS "$serial_after_process_gate"
+            diagnostic SERIAL_ABSENT "$serial_gate"
+            diagnostic SCRATCH_IDENTITY "$scratch_gate"
+            diagnostic KVM_BEFORE "$kvm_before_gate"
+            diagnostic ACL_RESTORE "$acl_restore_gate"
+            diagnostic KVM_AFTER "$kvm_after_gate"
+            diagnostic ACL_EQUAL "$acl_equal_gate"
+            diagnostic PORT_WAIT_RESULT "$ports_wait_gate"
+            diagnostic AFTER_WAIT_OWNER "$after_wait_owner_gate"
+            diagnostic SCRATCH_RECHECK "$scratch_recheck_gate"
+            diagnostic SCRATCH_REMOVE "$scratch_remove_gate"
+            diagnostic SCRATCH_ABSENT "$scratch_absent_gate"
+            if [[ "$clean" == true ]]; then
+              diagnostic CLEANUP YES
+              echo ORIGINAL_BACKUP_TRUSTED_ROOM_CLEANUP=passed
+            else
+              diagnostic CLEANUP NO
+              echo ORIGINAL_BACKUP_TRUSTED_ROOM_CLEANUP=HOLD
+              status=1
+            fi
+            if [[ "$status" == 0 && "$clean" == true ]]; then
+              diagnostic FINAL_GATE YES
+              echo ORIGINAL_BACKUP_TRUSTED_ROOM_FINAL_GATE=passed
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          own_scratch
+          own_kvm
+          sudo -n setfacl -m "u:$runner_user:rw" /dev/kvm >/dev/null 2>&1
+          own_kvm
+          [[ -r /dev/kvm && -w /dev/kvm ]]
+          timeout 30s "$emulator" -accel-check
+          echo EMULATOR_ACCEL_CHECK=passed
+          export ANDROID_USER_HOME="$scratch/user"
+          export ANDROID_AVD_HOME="$scratch/avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          [[ "$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" == "" ]]
+          ports_free
+          timeout 90s avdmanager create avd --name "$name" --package 'system-images;android-34;google_apis;x86_64' <<< no
+          "$emulator" -avd "$name" -port 5582 -accel on -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$scratch/emulator.log" 2>&1 &
+          proc=$!
+          identity="$(proc_identity)"
+          [[ -n "$identity" ]]
+          booted=0
+          deadline=$((SECONDS + 360))
+          while (( SECONDS < deadline )); do
+            if ! same_process; then echo AVD_PROCESS_EXITED; exit 1; fi
+            ready="$(timeout 8s "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [[ "$ready" == 1 ]] && timeout 8s "$adb" -s "$serial" shell pm path android >/dev/null 2>&1; then
+              details="$(timeout 8s "$adb" -s "$serial" emu avd name | tr -d '\r')"
+              [[ "$(printf '%s\n' "$details" | sed -n '1p')" == "$name" ]]
+              owned=true
+              booted=1
+              break
+            fi
+            sleep 3
+          done
+          [[ "$booted" == 1 ]]
+          [[ "$(timeout 15s "$adb" devices | tr -d '\r' | sed '/^List of devices attached$/d;/^[[:space:]]*$/d')" == "$serial"$'\t'device ]]
+          api="$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')"
+          fingerprint="$(timeout 8s "$adb" -s "$serial" shell getprop ro.build.fingerprint | tr -d '\r')"
+          hardware="$(timeout 8s "$adb" -s "$serial" shell getprop ro.hardware | tr -d '\r')"
+          model="$(timeout 8s "$adb" -s "$serial" shell getprop ro.product.model | tr -d '\r')"
+          printf 'QA_ANDROID_API=%s\nQA_ANDROID_HARDWARE=%s\nQA_ANDROID_MODEL=%s\nQA_ANDROID_FINGERPRINT=%s\n' "$api" "$hardware" "$model" "$fingerprint"
+          [[ "$api" == 34 && "$hardware" == ranchu && "$model" == sdk_gphone64_x86_64 ]]
+          [[ "$fingerprint" == google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys ]]
+          echo ANDROID_API34_BOOT=passed
+
+          stage() { printf 'ORIGINAL_BACKUP_TRUSTED_ROOM_PREFLIGHT=%s\n' "$1"; }
+          shell() { timeout 20s "$adb" -s "$serial" shell "$@" 2>/dev/null | tr -d '\r'; }
+          owned_now() {
+              local found header devices prop
+              [[ "$owned" == true ]] && same_process || return 1
+              found="$(timeout 8s "$adb" -s "$serial" emu avd name | tr -d '\r')" || return 1
+              [[ "$found" == "$name"$'\nOK' ]] || return 1
+              found="$(timeout 10s "$adb" devices | tr -d '\r')" || return 1
+              header="$(printf '%s\n' "$found" | head -n1)" || return 1
+              devices="$(printf '%s\n' "$found" | sed '1d;/^[[:space:]]*$/d')" || return 1
+              [[ "$header" == 'List of devices attached' && "$devices" == "$serial"$'\t'device ]] || return 1
+              prop="$(shell getprop sys.boot_completed)" || return 1
+              [[ "$prop" == 1 ]] || return 1
+              prop="$(shell getprop ro.build.version.sdk)" || return 1
+              [[ "$prop" == 34 ]] || return 1
+              prop="$(shell getprop ro.hardware)" || return 1
+              [[ "$prop" == ranchu ]] || return 1
+              prop="$(shell getprop ro.product.model)" || return 1
+              [[ "$prop" == sdk_gphone64_x86_64 ]] || return 1
+              prop="$(shell getprop ro.build.fingerprint)" || return 1
+              [[ "$prop" == google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys ]] || return 1
+              prop="$(shell getprop ro.build.type)" || return 1
+              [[ "$prop" == userdebug ]] || return 1
+              same_process
+          }
+          owned_now
+          stage AIRPLANE_ENABLE
+          shell cmd connectivity airplane-mode enable >/dev/null
+          stage WIFI_DISABLE
+          owned_now
+          shell svc wifi disable >/dev/null
+          stage MOBILE_DATA_DISABLE
+          owned_now
+          shell svc data disable >/dev/null
+          # Separate API34 no-app diagnostic proved this setting; no weaker gate.
+          stage MOBILE_DATA_GLOBAL_DISABLE
+          owned_now
+          shell settings put global mobile_data 0 >/dev/null
+          owned_now
+          global_mobile_data="$(shell settings get global mobile_data)"
+          [[ "$global_mobile_data" == 0 ]]
+          echo ORIGINAL_BACKUP_TRUSTED_ROOM_GLOBAL_MOBILE_DATA_READBACK=ZERO
+          owned_now
+          offline() {
+              local a m w d
+              a="$(shell settings get global airplane_mode_on)" || return 1
+              m="$(shell settings get global mobile_data)" || return 1
+              w="$(shell cmd wifi status)" || return 1
+              d="$(shell dumpsys connectivity | sed 's/^[[:space:]]*//')" || return 1
+              [[ "$a" == 1 && "$m" == 0 ]] &&
+              grep -qi 'Wifi is disabled' <<< "$w" &&
+              grep -Fxq 'Active default network: none' <<< "$d"
+          }
+          # One configuration; bounded read-only owned convergence.
+          stage OFFLINE_STABLE
+          end=$((SECONDS+45))
+          bounded_read() {
+              local max="$1" limit
+              shift
+              limit=$((end-SECONDS))
+              test "$limit" -gt 0 || return 2
+              if test "$limit" -gt "$max"; then limit="$max"; fi
+              timeout "${limit}s" "$@" 2>/dev/null | tr -d '\r'
+          }
+          poll_shell() { bounded_read 20 "$adb" -s "$serial" shell "$@"; }
+          poll_owned() {
+              local found header devices observed
+              test "$owned" = true && test -n "$identity" && test -e "/proc/$proc/stat" || return 2
+              observed="$(awk '{print $22}' "/proc/$proc/stat")" || return 2
+              test "$observed" = "$identity" || return 2
+              found="$(bounded_read 8 "$adb" -s "$serial" emu avd name)" || return 2
+              test "$found" = "$name"$'\nOK' || return 2
+              found="$(bounded_read 10 "$adb" devices)" || return 2
+              test "$(printf '%s\n' "$found" | head -n1)" = 'List of devices attached' || return 2
+              test "$(printf '%s\n' "$found" | sed '1d;/^[[:space:]]*$/d')" = "$serial"$'\tdevice' || return 2
+              found="$(poll_shell getprop ro.build.version.sdk)" || return 2
+              test "$found" = 34 || return 2
+              found="$(poll_shell getprop ro.hardware)" || return 2
+              test "$found" = ranchu || return 2
+              found="$(poll_shell getprop ro.product.model)" || return 2
+              test "$found" = sdk_gphone64_x86_64 || return 2
+              found="$(poll_shell getprop ro.build.fingerprint)" || return 2
+              test "$found" = 'google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys' || return 2
+              found="$(poll_shell getprop ro.build.type)" || return 2
+              test "$found" = userdebug || return 2
+              test -e "/proc/$proc/stat" || return 2
+              observed="$(awk '{print $22}' "/proc/$proc/stat")" || return 2
+              test "$observed" = "$identity" || return 2
+          }
+          readiness() {
+              local a m w d normalized aok=NO mok=NO wok=NO dok=NO rc
+              poll_owned || return 2
+              stage OFFLINE_READ_AIRPLANE
+              a="$(poll_shell settings get global airplane_mode_on)" || return 2
+              if test "$a" = 1; then aok=YES; fi
+              printf 'ORIGINAL_BACKUP_TRUSTED_ROOM_OFFLINE_AIRPLANE=%s\n' "$aok"
+              stage OFFLINE_READ_MOBILE_DATA
+              m="$(poll_shell settings get global mobile_data)" || return 2
+              if test "$m" = 0; then mok=YES; fi
+              printf 'ORIGINAL_BACKUP_TRUSTED_ROOM_OFFLINE_MOBILE_DATA=%s\n' "$mok"
+              stage OFFLINE_READ_WIFI
+              w="$(poll_shell cmd wifi status)" || return 2
+              if grep -qi 'Wifi is disabled' <<< "$w"; then wok=YES; else rc=$?; test "$rc" = 1 || return 2; fi
+              printf 'ORIGINAL_BACKUP_TRUSTED_ROOM_OFFLINE_WIFI=%s\n' "$wok"
+              stage OFFLINE_READ_DEFAULT_NETWORK
+              d="$(poll_shell dumpsys connectivity)" || return 2
+              normalized="$(printf '%s\n' "$d" | sed 's/^[[:space:]]*//')" || return 2
+              if grep -Fxq 'Active default network: none' <<< "$normalized"; then dok=YES; else rc=$?; test "$rc" = 1 || return 2; fi
+              printf 'ORIGINAL_BACKUP_TRUSTED_ROOM_OFFLINE_DEFAULT_NETWORK=%s\n' "$dok"
+              poll_owned || return 2
+              test "$SECONDS" -lt "$end" || return 2
+              if test "$aok" = YES && test "$mok" = YES && test "$wok" = YES && test "$dok" = YES; then
+                  return 0
+              fi
+              return 1
+          }
+          stable=0
+          while test "$SECONDS" -lt "$end"; do
+              if readiness; then
+                  stable=$((stable+1))
+                  printf 'ORIGINAL_BACKUP_TRUSTED_ROOM_OFFLINE_STABLE_COUNT=%s\n' "$stable"
+                  if test "$stable" = 2; then break; fi
+              else
+                  rc=$?
+                  if test "$rc" != 1; then echo ORIGINAL_BACKUP_TRUSTED_ROOM_OFFLINE_READINESS=COMMAND_OR_OWNER_HOLD; exit 2; fi
+                  stable=0
+                  echo ORIGINAL_BACKUP_TRUSTED_ROOM_OFFLINE_READINESS=UNREADY
+              fi
+              test "$SECONDS" -lt "$end" || exit 2
+              sleep 1
+          done
+          test "$stable" = 2
+          test "$SECONDS" -lt "$end"
+          echo ORIGINAL_BACKUP_TRUSTED_ROOM_OWNED_OFFLINE=PASS
+          # Original debug pair and owned named Room only; no replacement or real data.
+          for pkg in cn.levanll.stoveside cn.levanll.stoveside.test cn.levanll.stoveside.debug cn.levanll.stoveside.debug.test cn.levanll.stoveside.next cn.levanll.stoveside.next.test cn.levanll.stoveside.next.debug cn.levanll.stoveside.next.debug.test; do
+            existing="$(timeout 12s "$adb" -s "$serial" shell pm list packages -u "$pkg" | tr -d '\r')" || exit 2
+            if grep -Fxq "package:$pkg" <<< "$existing"; then echo PACKAGE_ALREADY_PRESENT; exit 1; else
+                test "$?" = 1 || exit 2
+            fi
+          done
+          app=fixture/app/build/outputs/apk/debug/app-debug.apk
+          test_apk=fixture/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          app_hash="${STOVE_QA_APP_SHA256:?}"
+          test_hash="${STOVE_QA_TEST_SHA256:?}"
+          app_bytes="${STOVE_QA_APP_BYTES:?}"
+          test_bytes="${STOVE_QA_TEST_BYTES:?}"
+          debug_cert="${STOVE_QA_DEBUG_CERT:?}"
+          [[ "$app_hash" =~ ^[0-9a-f]{64}$ && "$test_hash" =~ ^[0-9a-f]{64}$ &&
+             "$app_bytes" =~ ^[1-9][0-9]{0,8}$ && "$test_bytes" =~ ^[1-9][0-9]{0,8}$ &&
+             "$debug_cert" =~ ^[0-9a-f]{64}$ && "$debug_cert" != c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a ]]
+          readonly app test_apk app_hash test_hash app_bytes test_bytes debug_cert
+          verify_exact_apk() {
+              local file="$1" sha="$2" bytes="$3" actual size
+              test -f "$file" && test ! -L "$file" || return 1
+              size="$(stat -c%s -- "$file")" || return 1
+              actual="$(sha256sum -- "$file")" || return 1
+              test "${actual%% *}" = "$sha" && test "$size" = "$bytes" &&
+                  test -f "$file" && test ! -L "$file" || return 1
+          }
+          verify_local_pair() {
+              verify_exact_apk "$app" "$app_hash" "$app_bytes" &&
+              verify_exact_apk "$test_apk" "$test_hash" "$test_bytes"
+          }
+          verify_local_pair || exit 2
+          printf 'ORIGINAL_BACKUP_TRUSTED_ROOM_LOCAL_PINNED_PAIR=%s;%s;%s;%s;%s\n' "$app_hash" "$test_hash" "$app_bytes" "$test_bytes" "$debug_cert"
+          install_exact() {
+              local output matched
+              owned_now && offline && verify_local_pair || return 1
+              output="$(timeout 60s "$adb" -s "$serial" install "$@" | tr -d '\r')" || return 1
+              matched="$(grep -Fxc Success <<< "$output")" || return 1
+              test "$matched" = 1 || return 1
+              owned_now && offline && verify_local_pair || return 1
+          }
+          verify_installed() {
+              local pkg apk expected bytes found listed count runner
+              owned_now && offline && verify_local_pair || return 1
+              for pkg in cn.levanll.stoveside.debug cn.levanll.stoveside.debug.test; do
+                  listed="$(shell pm list packages "$pkg")" || return 1
+                  count="$(grep -Fxc "package:$pkg" <<< "$listed")" || return 1
+                  test "$count" = 1 || return 1
+                  found="$(shell pm path "$pkg")" || return 1
+                  [[ "$found" =~ ^package:/data/app/[A-Za-z0-9_./~+=-]+/base\.apk$ &&
+                     "$found" != *'/../'* && "$found" != *'/./'* ]] || return 1
+                  if [[ "$pkg" == cn.levanll.stoveside.debug ]]; then
+                      apk="$app"; expected="$app_hash"; bytes="$app_bytes"
+                  else
+                      apk="$test_apk"; expected="$test_hash"; bytes="$test_bytes"
+                  fi
+                  owned_now && offline && own_scratch && verify_local_pair || return 1
+                  test ! -e "$scratch/installed.apk" && test ! -L "$scratch/installed.apk" || return 1
+                  timeout 45s "$adb" -s "$serial" pull "${found#package:}" "$scratch/installed.apk" >/dev/null 2>&1 || return 1
+                  owned_now && offline && own_scratch && verify_local_pair || return 1
+                  verify_exact_apk "$scratch/installed.apk" "$expected" "$bytes" || return 1
+                  cmp -s -- "$apk" "$scratch/installed.apk" || return 1
+                  verify_local_pair && verify_exact_apk "$scratch/installed.apk" "$expected" "$bytes" || return 1
+                  printf 'ORIGINAL_BACKUP_TRUSTED_ROOM_INSTALLED_SHA256=%s:%s\n' "$pkg" "$expected"
+                  printf 'ORIGINAL_BACKUP_TRUSTED_ROOM_INSTALLED_BYTES=%s:%s\n' "$pkg" "$bytes"
+                  own_scratch || return 1
+                  rm -f -- "$scratch/installed.apk" || return 1
+                  test ! -e "$scratch/installed.apk" && test ! -L "$scratch/installed.apk" || return 1
+              done
+              for pkg in cn.levanll.stoveside cn.levanll.stoveside.test cn.levanll.stoveside.next cn.levanll.stoveside.next.test cn.levanll.stoveside.next.debug cn.levanll.stoveside.next.debug.test; do
+                  listed="$(shell pm list packages -u "$pkg")" || return 1
+                  if grep -Fxq "package:$pkg" <<< "$listed"; then return 1; else
+                      test "$?" = 1 || return 1
+                  fi
+              done
+              runner="$(shell pm list instrumentation cn.levanll.stoveside.debug)" || return 1
+              [[ "$runner" == "instrumentation:cn.levanll.stoveside.debug.test/androidx.test.runner.AndroidJUnitRunner (target=cn.levanll.stoveside.debug)" ]] || return 1
+              owned_now && offline && verify_local_pair || return 1
+          }
+          owned_now
+          offline
+          install_exact "$app"
+          install_exact -t "$test_apk"
+          verify_installed
+          owned_now
+          offline
+          echo ORIGINAL_BACKUP_TRUSTED_ROOM_ADMISSION=passed
+          cases=(
+            "cn.levanll.stoveside.backup.OriginalBackupTrustedDiskRoomTest#actualTrustedRoomReceiptTargetPriorAndLateFenceHold"
+          )
+          for test_case in "${cases[@]}"; do
+            owned_now
+            offline
+            verify_local_pair || exit 2
+            IFS='#' read -r test_class method extra <<< "$test_case"
+            [[ -n "$test_class" && -n "$method" && -z "$extra" ]]
+            echo "ORIGINAL_BACKUP_TRUSTED_ROOM_METHOD_START=$method"
+            log="$scratch/$method.log"
+            set +e
+            timeout 2m "$adb" -s "$serial" shell am instrument -w -r \
+              -e class "$test_class#$method" \
+              -e original_trusted_disk_disposable true -e original_trusted_disk_synthetic true \
+              cn.levanll.stoveside.debug.test/androidx.test.runner.AndroidJUnitRunner \
+              2>&1 | head -c 65537 > "$log"
+            codes=("${PIPESTATUS[@]}")
+            set -e
+            [[ "$(wc -c < "$log")" -le 65536 ]]
+            printf 'ORIGINAL_BACKUP_TRUSTED_ROOM_METHOD_EXIT=%s:%s:%s\n' "$method" "${codes[0]}" "${codes[1]}"
+            [[ "${#codes[@]}" == 2 && "${codes[0]}" == 0 && "${codes[1]}" == 0 ]]
+            python3 - "$log" "$test_class" "$method" <<'PY'
+          import sys
+          from pathlib import Path
+          file, cls, method = sys.argv[1:]
+          lines = Path(file).read_text(encoding="utf-8").splitlines()
+          statuses, results, bundle = [], [], {}
+          sequence = []
+          for line in lines:
+              if line.startswith(("INSTRUMENTATION_FAILED:", "INSTRUMENTATION_ABORTED:",
+                                  "INSTRUMENTATION_RESULT: shortMsg=", "INSTRUMENTATION_RESULT: longMsg=")):
+                  sys.exit("Android instrumentation did not run cleanly")
+              if line.startswith("INSTRUMENTATION_STATUS: "):
+                  key, sep, value = line.removeprefix("INSTRUMENTATION_STATUS: ").partition("=")
+                  if not sep or key in bundle:
+                      sys.exit("Malformed or duplicate instrumentation status field")
+                  bundle[key] = value
+              if line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+                  code = line.removeprefix("INSTRUMENTATION_STATUS_CODE: ")
+                  statuses.append((code, bundle.get("class"), bundle.get("test"),
+                                   bundle.get("numtests"), bundle.get("current")))
+                  sequence.append("status:"+code)
+                  bundle = {}
+              if line.startswith("INSTRUMENTATION_CODE: "):
+                  results.append(line.removeprefix("INSTRUMENTATION_CODE: "))
+                  sequence.append("result:"+results[-1])
+              elif line == "OK (1 test)":
+                  sequence.append("ok")
+          expected = [(status, cls, method, "1", "1") for status in ("1", "0")]
+          if bundle or statuses != expected or results != ["-1"] or lines.count("OK (1 test)") != 1 or sequence != ["status:1","status:0","ok","result:-1"]:
+              sys.exit("Expected exactly one matching test start/pass, one JUnit success and normal completion")
+          if any("skipped" in line.lower() or "ignored" in line.lower() or "FAILURES!!!" in line
+                 for line in lines):
+              sys.exit("Unexpected skipped, ignored or failed test evidence")
+          print("ORIGINAL_BACKUP_TRUSTED_ROOM_RUNNER="+method+":status1,status0,current1,numtests1,OK1,code-1,zero-skips")
+          print("ORIGINAL_BACKUP_TRUSTED_ROOM_METHOD_PASS=" + method)
+          PY
+          done
+          owned_now
+          offline
+          verify_installed
+          owned_now
+          offline
+          echo ORIGINAL_BACKUP_TRUSTED_ROOM_TERMINAL_IDENTITY_OFFLINE=passed
+          echo "ORIGINAL_BACKUP_TRUSTED_ROOM_ACCEPTANCE=passed (1 test)"
