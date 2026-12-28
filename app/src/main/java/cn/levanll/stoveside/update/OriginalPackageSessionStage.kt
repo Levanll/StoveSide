@@ -152,6 +152,27 @@ internal class OriginalPackageSessionStage(
         }
     }
 
+    /** Read-only full current prepared identity for the exact retained
+     * status-capability actor. No stream, write, abandon or commit. */
+    internal fun exactPreparedForStatus(current:Prepared):Boolean {
+        if(!gate.compareAndSet(false,true))return false
+        try {
+            if(prepared!==current||unknown||recheckFailed||id!=current.sessionId)return false
+            checkpoint()
+            val opened=session?:return false
+            val observed=try { opened.id } catch(t:Throwable) {session=null;throw markUnconfirmed(t)}
+            if(observed!=current.sessionId) {
+                session=null;throw markUnconfirmed(IOException("Original session handle mismatch"))
+            }
+            requirePreparedIdentity(current)
+            checkpoint()
+            return true
+        } catch(t:Throwable) {
+            if(t is CancellationException||t !is Exception)throw t
+            return false
+        } finally { gate.set(false) }
+    }
+
     /** Exact current prepared handle, independent closed staged-byte readback.
      * At most two deliberate fresh checks: source retirement and future final
      * admission. Any failed attempt blocks later fresh checks; no retry.

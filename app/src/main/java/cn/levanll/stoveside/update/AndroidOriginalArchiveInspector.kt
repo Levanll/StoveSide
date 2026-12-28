@@ -37,6 +37,7 @@ internal class AndroidOriginalArchiveInspector(
     private var stagedVerified:VerifiedInputs?=null
     private var stagedAccepted:OriginalArchiveEligibilityOwner.Accepted?=null
     private var stagedKnownReceipt:AndroidOriginalInstallFenceStore.Receipt?=null
+    private var stagedStatusAdmission:AndroidOriginalInstallFenceStore.StatusAdmission?=null
     private var finalCommitAttempted=false
     private var finalCommitWorker:OriginalUpdateProcessSession.Worker?=null
     private var finalCommitFresh:OriginalPackageSessionStage.FreshReadback?=null
@@ -323,6 +324,7 @@ internal class AndroidOriginalArchiveInspector(
                     stagedVerified=verified
                     stagedAccepted=accepted
                     stagedKnownReceipt=known
+                    stagedStatusAdmission=null
                     finalCommitAttempted=false
                     sourceRetirementAttempted=false
                     retiredSource=null
@@ -417,6 +419,45 @@ internal class AndroidOriginalArchiveInspector(
         }
     }
 
+    /** Exact actual retired source and retained Session, then same-Lease durable
+     * Ready readback before one status registration. No platform capability or
+     * callback is acquired here. */
+    internal fun admitStatusForRetired(current:SourceRetirement,
+        worker:OriginalUpdateProcessSession.Worker,lease:AndroidOriginalInstallFenceStore.Lease,
+        readyReceipt:AndroidOriginalInstallFenceStore.Receipt):AndroidOriginalInstallFenceStore.StatusAdmission? =
+        serialized<AndroidOriginalInstallFenceStore.StatusAdmission?>(null) {
+            safe {
+                if(retiredSource!==current||stagedInstall!==current.prepared||
+                    commitBinding?.exactCommitWorker(worker)!=true||worker.kind!=OriginalUpdateProcessSession.Kind.Operation)
+                    return@safe null
+                val source=stagedSource?:return@safe null
+                val known=stagedKnownReceipt?:return@safe null
+                if(known.owner!==lease||installed()!=current.verified.installed||
+                    stage.physicalDisposition(source)!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return@safe null
+                checkpoint();worker.checkpoint()
+                lease.admitStatusAfterReady(worker,known,readyReceipt).also { stagedStatusAdmission=it }
+            }
+        }
+
+    /** Concrete exact same inspector/retired Session/current worker check
+     * immediately before the future actual private status capability issue. */
+    internal fun canIssueStatus(admission:AndroidOriginalInstallFenceStore.StatusAdmission,
+        worker:OriginalUpdateProcessSession.Worker):Boolean = serialized(false) {
+            safe {
+                if(stagedStatusAdmission!==admission||admission.worker!==worker||
+                    commitBinding?.exactCommitWorker(worker)!=true)return@safe false
+                val current=retiredSource?:return@safe false
+                val target=stagedTarget?:return@safe false
+                val ready=stagedReceipt?:return@safe false
+                val source=stagedSource?:return@safe false
+                if(stagedInstall!==current.prepared||current.stagedReadback.prepared!==ready||
+                    !target.exactPreparedForStatus(ready)||!app.packageManager.canRequestPackageInstalls()||
+                    installed()!=current.verified.installed||
+                    stage.physicalDisposition(source)!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return@safe false
+                checkpoint();worker.checkpoint();true
+            } ?: false
+        }
+
     /** Exact concrete final admission: invoked by the same private Stage after
      * its fresh full unsealed SessionInfo and before Worker CAS. Not an arbitrary
      * callback or cached installed/permission evidence. */
@@ -425,7 +466,7 @@ internal class AndroidOriginalArchiveInspector(
         worker:OriginalUpdateProcessSession.Worker,taken:AndroidOriginalCommitStatusSender.Taken):Boolean {
         if(!gate.get()||stagedTarget!==target||stagedReceipt!==ready||
             finalCommitWorker!==worker||finalCommitFresh!==fresh||finalCommitSender!==taken||
-            commitBinding?.exactCommitWorker(worker)!=true)return false
+            !taken.stillCurrent(worker)||commitBinding?.exactCommitWorker(worker)!=true)return false
         val witness=retiredStageWitness?:return false
         val source=stagedSource?:return false
         val accepted=stagedAccepted?:return false
@@ -437,7 +478,7 @@ internal class AndroidOriginalArchiveInspector(
             installed()!=witness.installed||
             stage.physicalDisposition(source)!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return false
         checkpoint();worker.checkpoint()
-        return commitBinding?.exactCommitWorker(worker)==true
+        return taken.stillCurrent(worker)&&commitBinding?.exactCommitWorker(worker)==true
     }
 
     /** Dormant actual native request. No historical detached second digest
@@ -484,7 +525,8 @@ internal class AndroidOriginalArchiveInspector(
                 held.known?.sessionId!=ready.sessionId||claim.size!=ready.bytes||claim.sha256!=ready.sha256)return refused
             val address=OriginalInstallCallbackParser.Address.create(app.packageName,ready.sessionId,claim.token)
                 ?:return refused
-            if(!consent.claim(accepted))return refused
+            val status=stagedStatusAdmission?:return refused
+            if(!sender.boundAdmission(status)||!consent.claim(accepted))return refused
             if(!lease.consumeCommitAdmission(worker,receipt,claim,ready.sessionId))return refused
             checkpoint();worker.checkpoint()
             val taken=sender.take(address,worker)?:return refused
@@ -495,12 +537,14 @@ internal class AndroidOriginalArchiveInspector(
             if(witness.installed!=actual||commitBinding?.exactCommitWorker(worker)!=true)return refused
             finalCommitWorker=worker;finalCommitFresh=witness.stagedReadback;finalCommitSender=taken
             try {
-                return target.requestCommit(ready,witness.stagedReadback,worker,taken)
+                val result=target.requestCommit(ready,witness.stagedReadback,worker,taken)
+                if(worker.hasCommitReservation())sender.recordRequestResult(taken,result)
+                return result
             } finally {
                 finalCommitWorker=null;finalCommitFresh=null;finalCommitSender=null
                 if(worker.hasCommitReservation()) {
                     stagedInstall=null;stagedTarget=null;stagedReceipt=null;stagedSource=null
-                    stagedVerified=null;stagedAccepted=null;stagedKnownReceipt=null;retiredSource=null;retiredStageWitness=null
+                    stagedVerified=null;stagedAccepted=null;stagedKnownReceipt=null;stagedStatusAdmission=null;retiredSource=null;retiredStageWitness=null
                 }
             }
         } finally { gate.set(false) }
@@ -509,14 +553,16 @@ internal class AndroidOriginalArchiveInspector(
     /** Exact session first, then caller may explicitly discard exact APK receipt. */
     internal fun discardInstallSession(current: PreparedInstallSession): OriginalPackageSessionStage.Result =
         serialized(OriginalPackageSessionStage.Result.NotAdmitted) {
-            if (stagedInstall !== current) OriginalPackageSessionStage.Result.NotAdmitted
+            if (stagedInstall !== current || stagedStatusAdmission?.worker?.hasStatusCapabilityRisk()==true ||
+                stagedStatusAdmission?.worker?.hasCommitReservation()==true) OriginalPackageSessionStage.Result.NotAdmitted
             else {
                 val target = stagedTarget
                 val receipt = stagedReceipt
                 stagedInstall = null
                 stagedTarget = null
                 stagedReceipt = null
-                stagedSource=null;stagedVerified=null;stagedAccepted=null;retiredSource=null;retiredStageWitness=null
+                stagedSource=null;stagedVerified=null;stagedAccepted=null;stagedKnownReceipt=null;stagedStatusAdmission=null
+                retiredSource=null;retiredStageWitness=null
                 retiredStageAttempt=RetiredStageAttempt();sourceRetirementAttempted=false
                 if (target == null || receipt == null) {
                     onUnconfirmedCleanup()

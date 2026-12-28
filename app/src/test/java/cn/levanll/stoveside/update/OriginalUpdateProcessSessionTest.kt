@@ -495,4 +495,32 @@ class OriginalUpdateProcessSessionTest {
             assertNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Cleanup,scope,{},{}))
         } finally { scope.cancel();h.scope.cancel() }
     }
+
+    @Test fun reservedDrainActualPrivateMainDeliveryOneUseNeverCleanOrReplacement() {
+        val h=Harness();val t=requireNotNull(h.session.acquire())
+        var actual:OriginalUpdateProcessSession.Drained?=null
+        try {
+            val handle=requireNotNull(h.session.launch(t,OriginalUpdateProcessSession.Kind.Operation,h.scope,{w->
+                w.beforePossibleResource()
+                check(w.reserveIrreversibleCommit())
+            },{report->
+                actual=report
+                assertTrue(report.retained)
+                assertFalse(report.worker.isPhysicallyAttached())
+                assertFalse(h.session.consumeReservedDrain(report.copy(),report.worker))
+                assertTrue(h.session.consumeReservedDrain(report,report.worker))
+                assertFalse(h.session.consumeReservedDrain(report,report.worker))
+                assertFalse(h.session.consumeCleanDrain(report,report.worker))
+                assertTrue(h.session.isReservedUiCurrent(report.worker))
+                assertNull(h.session.acquire())
+            }))
+            h.joined(handle);h.drainOne()
+            val report=checkNotNull(actual)
+            assertFalse(h.session.consumeReservedDrain(report,handle.worker))
+            assertTrue(h.session.isReservedUiCurrent(handle.worker))
+            h.session.retire(t)
+            assertFalse(h.session.isReservedUiCurrent(handle.worker))
+            assertNull(h.session.acquire())
+        } finally { h.scope.cancel() }
+    }
 }

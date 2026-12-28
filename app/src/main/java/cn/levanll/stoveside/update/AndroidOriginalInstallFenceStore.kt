@@ -65,6 +65,19 @@ internal class AndroidOriginalInstallFenceStore(
         internal fun knownReceipt(id:Int):Receipt=owner.allocationKnownReceipt(this,id)
     }
 
+    /** Actual durable Ready admission to one process callback registration.
+     * The Lease retains its exact private reference; neither a copied receipt
+     * nor a fabricated admission can register a platform status capability. */
+    internal class StatusAdmission internal constructor(
+        internal val owner:Lease,internal val worker:OriginalUpdateProcessSession.Worker,
+        internal val address:OriginalInstallCallbackParser.Address,
+        internal val receipt:Receipt,
+    ) {
+        private val registrationClaimed=AtomicBoolean(false)
+        internal fun claimOnce():Boolean=registrationClaimed.compareAndSet(false,true)
+        internal fun claimRegistration():Boolean=owner.claimStatusRegistration(this)
+    }
+
     internal data class Node(val dev:Long,val ino:Long)
     internal class Record(val node:Node,bytes:ByteArray) {
         private val raw=bytes.copyOf()
@@ -92,6 +105,8 @@ internal class AndroidOriginalInstallFenceStore(
         private var allocationCreateClaimed=false
         private var allocationKnownId:Int?=null
         private var allocationKnown:Receipt?=null
+        private var statusAdmissionAttempted=false
+        private val statusAdmission=AtomicReference<StatusAdmission?>(null)
         private var commitAdmissionAttempted=false
         private var last:Receipt?=null
         @Volatile private var consumed=false
@@ -441,6 +456,38 @@ internal class AndroidOriginalInstallFenceStore(
                 ownerCheck()
                 result
             }
+
+        /** Exact current durable Ready and actual production Known lineage.
+         * Read only; no PendingIntent acquisition or callback registration yet. */
+        internal fun admitStatusAfterReady(worker:OriginalUpdateProcessSession.Worker,known:Receipt,
+            expected:Receipt):StatusAdmission =
+            effect(worker,false) {
+                safe(!statusAdmissionAttempted&&!preexisting&&expected===last&&expected.owner===this&&
+                    allocationKnown===known&&known.owner===this&&allocationKnownId!=null)
+                statusAdmissionAttempted=true
+                val held=expected.observation as? OriginalInstallFenceWire.Observation.Held
+                val prior=known.observation as? OriginalInstallFenceWire.Observation.Held
+                safe(held!=null&&held.stage==OriginalInstallFenceWire.Stage.ReadySourceCleared&&
+                    prior!=null&&prior.stage==OriginalInstallFenceWire.Stage.Known&&
+                    held.claim==prior.claim&&held.known==prior.known&&held.known?.sessionId==allocationKnownId)
+                val exact=checkNotNull(held)
+                val address=checkNotNull(OriginalInstallCallbackParser.Address.create("cn.levanll.stoveside",
+                    checkNotNull(exact.known).sessionId,exact.claim.token))
+                withRoots(false) { dirs,root->safe(same(snapshot(dirs,checkNotNull(root)),expected)) }
+                ownerCheck()
+                StatusAdmission(this,worker,address,expected).also { safe(statusAdmission.compareAndSet(null,it)) }
+            }
+
+        /** Main registration is a referential handoff of the actual worker's
+         * readback, not a second disk effect or a constructible Boolean proof. */
+        internal fun claimStatusRegistration(admission:StatusAdmission):Boolean {
+            if(statusAdmission.get()!==admission||admission.owner!==this||active.get()!==this||uncertain||consumed||
+                !admission.worker.isPhysicallyAttached())return false
+            admission.worker.checkpoint()
+            if(!admission.claimOnce())return false
+            admission.worker.checkpoint()
+            return true
+        }
 
         /** Exact live receipt and durable readback, consumed once before final reservation.
          * No disk mutation or terminal/installer authority. A copied receipt is not admitted. */
