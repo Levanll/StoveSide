@@ -481,7 +481,11 @@ internal class AndroidOriginalPackageSessionPort(context:Context,
         // or multi-package configuration. Future commit separately reviewed.
         // Exact durable production Claim readback is consumed immediately before
         // the sole allocation. Debug diagnostic port retains its prior behavior.
-        if(original)check(checkNotNull(productionAllocation).beforeCreate(bytes))
+        if(original) {
+            val admission=checkNotNull(productionAllocation)
+            check(admission.beforeCreate(bytes))
+            admission.normalCheckpoint() // after durable Claim readback, immediately before create
+        }
         val id=installer.createSession(params)
         check(id>0)
         ownedId=id // retain positive actual ID BEFORE any marker/witness callback
@@ -512,6 +516,7 @@ internal class AndroidOriginalPackageSessionPort(context:Context,
             val before=checkNotNull(initialWitness)
             check(fullWitness(checkNotNull(installer.getSessionInfo(id)),id,requireUnsealed=true)==before)
         }
+        productionAllocation?.normalCheckpoint()
         opened=true
         val exactId=id
         val native=installer.openSession(exactId)
@@ -521,10 +526,11 @@ internal class AndroidOriginalPackageSessionPort(context:Context,
             private val commitAttempted=AtomicBoolean(false)
             override fun openWriter(bytes:Long):OutputStream {
                 check(!closed.get())
+                productionAllocation?.normalCheckpoint()
                 return native.openWrite("base.apk",0L,bytes)
             }
             override fun fsync(output:OutputStream) {
-                check(!closed.get());native.fsync(output)
+                check(!closed.get());productionAllocation?.normalCheckpoint();native.fsync(output)
             }
             override fun names():Array<String> {
                 check(!closed.get());return native.names

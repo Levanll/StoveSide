@@ -100,4 +100,71 @@ class OriginalSourceRetirementDispositionTest {
         }
     }
 
+
+    @Test fun retainedSessionPmRevocationAndFinalRecheckNeverGenericDiscard() {
+        for(duringPm in listOf(false,true)) {
+            val events=ArrayList<String>()
+            var revoked=false
+            val cancellation=CancellationException("exact synthetic revoke")
+            try {
+                AndroidOriginalArchiveInspector.exactArchiveObservation<String>(
+                    {true},
+                    {events.add("recheck");if(revoked)throw cancellation;true},
+                    {events.add("pm");revoked=true;if(duringPm)throw cancellation; "synthetic"},
+                    {events.add("discard")})
+                fail("retained source verification published after revoke")
+            } catch(t:Throwable){assertSame(cancellation,t)}
+            assertEquals(listOf("recheck","pm","recheck"),events)
+        }
+    }
+
+    @Test fun archiveTerminalFailureOutsideRetainedLaneKeepsExistingDiscardRule() {
+        for(heldAfterPm in listOf(false,true)) {
+            val events=ArrayList<String>()
+            var after=false
+            val cancellation=CancellationException("synthetic revoke")
+            try {
+                AndroidOriginalArchiveInspector.exactArchiveObservation<String>(
+                    {after&&heldAfterPm},
+                    {events.add("recheck");true},
+                    {events.add("pm");after=true;throw cancellation},
+                    {events.add("discard")})
+                fail("terminal PM failure published")
+            } catch(t:Throwable){assertSame(cancellation,t)}
+            assertEquals(if(heldAfterPm)listOf("recheck","pm","recheck")
+                else listOf("recheck","pm","recheck","discard"),events)
+        }
+    }
+
+    @Test fun retainedNativePmCloseUncertaintyIsMarkedBeforeRevokedFinalCheckpoint() {
+        val events=ArrayList<String>()
+        val revoked=CancellationException("synthetic C1 revoked")
+        var held=false;var marked=false
+        try {
+            AndroidOriginalArchiveInspector.exactArchiveObservation<String>(
+                {true},{events.add("recheck");if(held){assertTrue(marked);throw revoked};true},
+                {AndroidOriginalArchiveInspector.observeRetainedArchive<String>(true,
+                    {events.add("pm-close");held=true;throw revoked},
+                    {events.add("observe-native-uncertain");true},
+                    {events.add("mark-retained-unconfirmed");marked=true})},
+                {events.add("discard")})
+            fail("retained close uncertainty published")
+        } catch(t:Throwable){assertSame(revoked,t)}
+        assertEquals(listOf("recheck","pm-close","observe-native-uncertain","mark-retained-unconfirmed","recheck"),events)
+    }
+
+    @Test fun retainedNativeUncertaintyNotificationPreservesFatalPriorityAndNeverGenericDiscard() {
+        val cancelled=CancellationException("synthetic revoke")
+        val fatal=AssertionError("synthetic notification failure")
+        val events=ArrayList<String>()
+        try {
+            AndroidOriginalArchiveInspector.observeRetainedArchive<String>(true,
+                {events.add("pm");throw cancelled},{events.add("uncertain");true},
+                {events.add("mark");throw fatal})
+            fail("notification fatal swallowed")
+        } catch(t:Throwable){assertSame(fatal,t);assertTrue(t.suppressed.any{it===cancelled})}
+        assertEquals(listOf("pm","uncertain","mark"),events)
+        assertEquals("outside",AndroidOriginalArchiveInspector.observeRetainedArchive(false,
+            {"outside"},{fail("nonretained native witness read");true},{fail("nonretained mark")}))
+    }
 }

@@ -61,6 +61,7 @@ internal class AndroidOriginalInstallFenceStore(
         internal val receipt:Receipt,internal val claim:OriginalInstallFenceWire.Claim,
     ) {
         internal fun beforeCreate(bytes:Long):Boolean=owner.claimAllocationCreate(this,bytes)
+        internal fun normalCheckpoint()=owner.allocationNormalCheckpoint(this)
         internal fun recordKnown(id:Int):Receipt=owner.writeKnownAfterAllocation(this,id)
         internal fun knownReceipt(id:Int):Receipt=owner.allocationKnownReceipt(this,id)
         /** Historical exact successful Known write/readback reference, even
@@ -94,12 +95,14 @@ internal class AndroidOriginalInstallFenceStore(
 
     /** Exact global per-process marker lease across all instances and roots. */
     internal inner class Lease internal constructor(
-        private val ticket:OriginalUpdateProcessSession.Ticket
+        private val ticket:OriginalUpdateProcessSession.Ticket,
+        private val preparationConsent:Pair<OriginalArchiveEligibilityOwner.CommitConsent,OriginalArchiveEligibilityOwner.Accepted>?=null,
     ) {
         private val busy=AtomicBoolean(false)
         private var thread:Thread?=null
         private var boundWorker:OriginalUpdateProcessSession.Worker?=null
         private var normal=false
+        private var normalConsentRequired=false
         @Volatile private var uncertain=false
         private var preexisting=false
         private var claimWritten=false
@@ -121,13 +124,20 @@ internal class AndroidOriginalInstallFenceStore(
             safe(active.get()===this && !consumed && !uncertain &&
                 thread===Thread.currentThread() && worker!=null &&
                 worker.ticket===ticket && worker.belongsTo(process) && worker.isPhysicallyAttached())
-            if(normal)checkNotNull(worker).checkpoint()
+            if(normal) {
+                checkNotNull(worker).checkpoint()
+                if(normalConsentRequired)requirePreparationConsent()
+            }
+        }
+        private fun requirePreparationConsent() {
+            preparationConsent?.let { (consent,accepted)->consent.requireLive(accepted) }
         }
         private fun markUnknown(worker:OriginalUpdateProcessSession.Worker) {
             uncertain=true;worker.unconfirmed()
         }
 
-        private fun <T> effect(worker:OriginalUpdateProcessSession.Worker,cleanup:Boolean,body:()->T):T {
+        private fun <T> effect(worker:OriginalUpdateProcessSession.Worker,cleanup:Boolean,
+            requireConsent:Boolean=true,body:()->T):T {
             if(active.get()!==this || worker.ticket!==ticket || !worker.belongsTo(process) || !worker.isPhysicallyAttached())
                 throw CancellationException("Original update fence owner unavailable")
             if(!busy.compareAndSet(false,true)) {
@@ -135,7 +145,7 @@ internal class AndroidOriginalInstallFenceStore(
                 worker.unconfirmed()
                 throw IOException("Original update fence already active")
             }
-            thread=Thread.currentThread();boundWorker=worker;normal=!cleanup
+            thread=Thread.currentThread();boundWorker=worker;normal=!cleanup;normalConsentRequired=!cleanup&&requireConsent
             try {
                 ownerCheck()
                 if(!cleanup) safe(worker.kind==OriginalUpdateProcessSession.Kind.Operation)
@@ -145,7 +155,7 @@ internal class AndroidOriginalInstallFenceStore(
                 // do not release physical lease merely because callback threw.
                 markUnknown(worker);throw t
             } finally {
-                normal=false;boundWorker=null;thread=null;busy.set(false)
+                normal=false;normalConsentRequired=false;boundWorker=null;thread=null;busy.set(false)
             }
         }
 
@@ -441,6 +451,16 @@ internal class AndroidOriginalInstallFenceStore(
                 true
             }
 
+        /** Exact originating actual Worker and live C1 after the durable
+         * Claim readback and immediately before native create/open or write.
+         * Mandatory Known recording/close/abandon do not use this guard. */
+        internal fun allocationNormalCheckpoint(admission:AllocationAdmission) {
+            safe(active.get()===this&&!uncertain&&!consumed&&allocationAdmission===admission&&
+                admission.owner===this&&allocationCreateClaimed&&admission.worker.isPhysicallyAttached())
+            admission.worker.checkpoint()
+            requirePreparationConsent()
+        }
+
         /** Actual returned positive Session ID only, then durable exact Known.
          * A generic writeKnown cannot bypass a live production allocation. */
         internal fun writeKnownAfterAllocation(admission:AllocationAdmission,id:Int):Receipt =
@@ -491,9 +511,9 @@ internal class AndroidOriginalInstallFenceStore(
         internal fun claimStatusRegistration(admission:StatusAdmission):Boolean {
             if(statusAdmission.get()!==admission||admission.owner!==this||active.get()!==this||uncertain||consumed||
                 !admission.worker.isPhysicallyAttached())return false
-            admission.worker.checkpoint()
+            admission.worker.checkpoint();requirePreparationConsent()
             if(!admission.claimOnce())return false
-            admission.worker.checkpoint()
+            admission.worker.checkpoint();requirePreparationConsent()
             return true
         }
 
@@ -501,7 +521,9 @@ internal class AndroidOriginalInstallFenceStore(
          * No disk mutation or terminal/installer authority. A copied receipt is not admitted. */
         internal fun consumeCommitAdmission(worker:OriginalUpdateProcessSession.Worker,expected:Receipt,
             claim:OriginalInstallFenceWire.Claim,sessionId:Int):Boolean =
-            effect(worker,false) {
+            // This exact existing final readback follows actual C1 one-use claim.
+            // Its independent Worker and durable lineage checks remain unchanged.
+            effect(worker,false,requireConsent=false) {
                 safe(!commitAdmissionAttempted&&claimWritten&&!preexisting&&expected===last&&
                     expected.owner===this)
                 commitAdmissionAttempted=true
@@ -606,14 +628,23 @@ internal class AndroidOriginalInstallFenceStore(
         }
     }
 
-    fun acquire(worker:OriginalUpdateProcessSession.Worker):Lease? {
+    fun acquire(worker:OriginalUpdateProcessSession.Worker):Lease? = acquire(worker,null)
+
+    internal fun acquireForPreparation(worker:OriginalUpdateProcessSession.Worker,
+        consent:OriginalArchiveEligibilityOwner.CommitConsent,accepted:OriginalArchiveEligibilityOwner.Accepted):Lease? =
+        acquire(worker,consent to accepted)
+
+    private fun acquire(worker:OriginalUpdateProcessSession.Worker,
+        guard:Pair<OriginalArchiveEligibilityOwner.CommitConsent,OriginalArchiveEligibilityOwner.Accepted>?):Lease? {
         if(!worker.belongsTo(process))return null
         worker.checkpoint()
-        val owner=Lease(worker.ticket)
+        guard?.let{(consent,accepted)->consent.requireLive(accepted)}
+        val owner=Lease(worker.ticket,guard)
         if(!active.compareAndSet(null,owner))return null
         // Exact active owner acquired before further callbacks; if cancellation
         // here, retain global hold rather than invent an empty observation.
-        try { worker.checkpoint() } catch(t:Throwable) {worker.unconfirmed();throw t}
+        try {worker.checkpoint();guard?.let{(consent,accepted)->consent.requireLive(accepted)}}
+        catch(t:Throwable) {worker.unconfirmed();throw t}
         return owner
     }
 

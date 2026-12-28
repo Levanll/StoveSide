@@ -3,6 +3,17 @@ package cn.levanll.stoveside.update
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 class OriginalArchiveEligibilityTest {
     private val packageName = "cn.levanll.stoveside"
@@ -320,17 +331,66 @@ class OriginalArchiveEligibilityTest {
         val consent=checkNotNull(OriginalArchiveEligibilityOwner.CommitConsent.consume(o,marker))
         assertFalse(o.consumeInstall(marker))
         assertNull(OriginalArchiveEligibilityOwner.CommitConsent.consume(o,marker))
-        assertFalse(consent.claim(OriginalArchiveEligibilityOwner.Accepted(ready.download,ready.archive,ready.file)))
-        assertTrue(consent.claim(ready));assertFalse(consent.claim(ready))
+        val forged=OriginalArchiveEligibilityOwner.Accepted(ready.download,ready.archive,ready.file)
+        assertFalse(consent.matchesLive(forged));assertFalse(consent.claim(forged))
+        assertTrue(consent.matchesLive(ready));assertTrue(consent.matchesLive(ready)) // read-only, not consumed
+        assertTrue(consent.claim(ready));assertFalse(consent.claim(ready));assertFalse(consent.matchesLive(ready))
         val next=allowed(o.prepareInstall(ready,trusted,installed,archive,f))
         val stale=checkNotNull(OriginalArchiveEligibilityOwner.CommitConsent.consume(o,next))
         o.invalidate()
-        assertFalse(stale.claim(ready))
+        assertFalse(stale.matchesLive(ready));assertFalse(stale.claim(ready))
         val target=accepted(o);val tf=file(target.download.fileToken)
         val a=checkNotNull(OriginalArchiveEligibilityOwner.CommitConsent.consume(o,
             allowed(o.prepareInstall(target,trusted,installed,archive,tf))))
         val b=allowed(o.prepareInstall(target,trusted,installed,archive,tf))
-        assertFalse(a.claim(target))
+        assertFalse(a.matchesLive(target));assertFalse(a.claim(target))
         assertTrue(checkNotNull(OriginalArchiveEligibilityOwner.CommitConsent.consume(o,b)).claim(target))
+    }
+
+    @Test fun delayedExactConsentRevocationDeniesNormalEffectWhileActualWorkerStillLive() {
+        val o=owner();val ready=accepted(o);val f=file(ready.download.fileToken)
+        val consent=checkNotNull(OriginalArchiveEligibilityOwner.CommitConsent.consume(o,
+            allowed(o.prepareInstall(ready,trusted,installed,archive,f))))
+        val main=Thread.currentThread()
+        val queue=ConcurrentLinkedQueue<()->Unit>()
+        val process=OriginalUpdateProcessSession({check(Thread.currentThread()===main)},{queue.add(it);true})
+        val ticket=requireNotNull(process.acquire())
+        val scope=CoroutineScope(SupervisorJob()+Dispatchers.Default)
+        val entered=CountDownLatch(1);val release=CountDownLatch(1)
+        val refused=AtomicBoolean(false);val normalEffects=AtomicInteger();val cleanupEffects=AtomicInteger()
+        val workerReports=mutableListOf<OriginalUpdateProcessSession.Drained>()
+        val binding=OriginalUpdateWorkerBinding {process.quarantineUnbound()}
+        val handle=requireNotNull(process.launch(ticket,OriginalUpdateProcessSession.Kind.Operation,scope,{worker->
+            try {
+                binding.normal(worker,consent,ready) {
+                    binding.checkpoint()
+                    entered.countDown()
+                    check(release.await(5,TimeUnit.SECONDS))
+                    worker.checkpoint() // actual Worker not cancelled or retired
+                    binding.checkpoint() // exact independently revoked C1
+                    normalEffects.incrementAndGet()
+                }
+            } catch(_:CancellationException) {
+                worker.checkpoint()
+                refused.set(true)
+                // Synthetic mandatory cleanup checkpoint remains independent.
+                binding.cleanup(worker) {binding.checkpoint();cleanupEffects.incrementAndGet()}
+            }
+        },{workerReports.add(it)}))
+        try {
+            assertTrue(entered.await(5,TimeUnit.SECONDS))
+            o.invalidate()
+            assertFalse(consent.matchesLive(ready))
+            assertTrue(handle.job.isActive)
+            release.countDown()
+            runBlocking {withTimeout(5000){handle.job.join()}}
+            val deadline=System.nanoTime()+5_000_000_000L
+            while(queue.isEmpty()&&System.nanoTime()<deadline)Thread.yield()
+            requireNotNull(queue.poll()).invoke()
+            assertEquals(OriginalUpdateProcessSession.Completion.Completed,workerReports.single().completion)
+            assertTrue(refused.get());assertEquals(0,normalEffects.get());assertEquals(1,cleanupEffects.get())
+        } finally {
+            release.countDown();process.retire(ticket);scope.cancel()
+        }
     }
 }

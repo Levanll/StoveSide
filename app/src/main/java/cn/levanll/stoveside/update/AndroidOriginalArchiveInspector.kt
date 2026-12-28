@@ -235,6 +235,46 @@ internal class AndroidOriginalArchiveInspector(
             return disposition==OriginalPrivateApkStage.PhysicalDisposition.Cleared
         }
 
+        /** Mark actual retained native PM resource uncertainty immediately
+         * after native return/throw, before the final recheck can see a C1
+         * revocation. No generic unlink or positive physical evidence here. */
+        internal fun <T> observeRetainedArchive(preserve:Boolean,observe:()->T?,
+            uncertain:()->Boolean,mark:()->Unit):T? {
+            if(!preserve)return observe()
+            var result:T?=null
+            var failure:Throwable?=null
+            try{result=observe()}catch(t:Throwable){failure=t}
+            val held=try{uncertain()}catch(t:Throwable){failure=failure?.let{merge(it,t)}?:t;true}
+            if(held) {
+                try{mark()}catch(t:Throwable){failure=failure?.let{merge(it,t)}?:t}
+                if(failure==null)failure=java.io.IOException("Original retained source resource unconfirmed")
+            }
+            failure?.let{throw it}
+            return result
+        }
+
+        /** Preserve exact source throughout any retained/ambiguous Session
+         * observation. PM failure or revocation never invokes generic unlink
+         * in this lane, including if the final sealed recheck also throws. */
+        internal fun <T> exactArchiveObservation(retainSource:()->Boolean,current:()->Boolean,
+            observe:()->T?,discard:()->Unit):T? {
+            val preserve=retainSource()
+            if(!current())return null
+            var result:T?=null
+            var failure:Throwable?=null
+            try{result=observe()}catch(t:Throwable){failure=t}
+            var exact=false
+            try{exact=current()}catch(t:Throwable){failure=failure?.let{merge(it,t)}?:t}
+            failure?.let{failed->
+                if(failed is CancellationException||failed !is Exception) {
+                    val held=try{preserve||retainSource()}catch(t:Throwable){throw merge(failed,t)}
+                    if(!held)try{discard()}catch(cleanup:Throwable){throw merge(failed,cleanup)}
+                }
+                throw failed
+            }
+            return result.takeIf{exact}
+        }
+
         private fun priority(t: Throwable) = when {
             t !is Exception -> 3
             t is CancellationException -> 2
@@ -339,6 +379,16 @@ internal class AndroidOriginalArchiveInspector(
         return PreparationDisposition(physical,stagedAllocation?.retainedKnownReceipt())
     }
 
+    /** The PackageManager effect is bracketed even on ordinary/fatal failure;
+     * actual preparation binding observes the exact C1 revocation here. */
+    private fun canRequestInstallsChecked():Boolean {
+        checkpoint()
+        val result=try{app.packageManager.canRequestPackageInstalls()}
+        catch(t:Throwable){try{checkpoint()}catch(late:Throwable){throw merge(t,late)};throw t}
+        checkpoint()
+        return result
+    }
+
     /** Inactive actual native session copy, exact typed stage disposition.
      * Concrete actual Claim/Known gate remains mandatory. No generic null
      * cleanup claim on exception; caller retains the exact preparation token. */
@@ -354,7 +404,7 @@ internal class AndroidOriginalArchiveInspector(
             val accepted=current.accepted
             val receipt=current.source
             try {
-                if(!app.packageManager.canRequestPackageInstalls())return@serialized refused()
+                if(!canRequestInstallsChecked())return@serialized refused()
                 val verified=verifyExact(receipt)?:return@serialized refused()
                 if(accepted.archive!=verified.archive||accepted.file!=verified.file)return@serialized refused()
                 val bytes=verified.file.length?:return@serialized refused()
@@ -401,6 +451,37 @@ internal class AndroidOriginalArchiveInspector(
             catch(_:Exception) {refused()}
         }
 
+    /** Read-only fresh same-attempt Session absence, for exact pre-reservation cleanup only.
+     * A known absence requires the actual earlier stage-local exact Cleared witness
+     * AND the same historical Known ID, then two fresh read-only own-ID nulls.
+     * Neither a known ID nor an absent marker authorizes abandon or installed success. */
+    internal fun verifyPreparationAbsence(current:PreparationAttempt,worker:OriginalUpdateProcessSession.Worker,
+        expectedKnown:AndroidOriginalInstallFenceStore.Receipt?):Boolean = serialized(false) {
+        if(preparationAttempt!==current||worker.kind!=OriginalUpdateProcessSession.Kind.Cleanup||
+            commitBinding?.exactCommitWorker(worker)!=true||worker.hasCommitReservation()||worker.hasStatusCapabilityRisk())return@serialized false
+        val before=preparationDispositionLocked(current)
+        if(before.known!==expectedKnown)return@serialized false
+        when(val disposition=before.session) {
+            OriginalPackageSessionStage.PhysicalDisposition.NoAttempt,
+            OriginalPackageSessionStage.PhysicalDisposition.NoAllocation -> expectedKnown==null
+            is OriginalPackageSessionStage.PhysicalDisposition.Cleared -> {
+                val held=expectedKnown?.observation as? OriginalInstallFenceWire.Observation.Held
+                    ?:return@serialized false
+                if(held.stage!=OriginalInstallFenceWire.Stage.Known||held.known?.sessionId!=disposition.knownSessionId||
+                    disposition.knownSessionId<=0||app.packageName!=PACKAGE||Build.VERSION.SDK_INT!=34)return@serialized false
+                worker.checkpoint()
+                val installer=app.packageManager.packageInstaller
+                val first=installer.getSessionInfo(disposition.knownSessionId)
+                worker.checkpoint()
+                if(first!=null)return@serialized false
+                val second=installer.getSessionInfo(disposition.knownSessionId)
+                worker.checkpoint()
+                second==null&&preparationDispositionLocked(current)==before
+            }
+            else->false
+        }
+    }
+
     /** Exact referential Known receipt for the same retained prepared Session.
      * Report only; actual same-Lease append and physical source retirement are
      * independent prerequisites for Ready. No caller can synthesize a Known. */
@@ -439,7 +520,7 @@ internal class AndroidOriginalArchiveInspector(
             val proof=target.recheckPrepared(ready)?:return@safe null
             if(proof.prepared!==ready || installed()!=fresh.installed || !this.current(source))return@safe null
             checkpoint()
-            if(!discardSourceWithPhysicalProof({stage.discard(source)},
+            if(!discardSourceWithPhysicalProof({stage.retire(source,checkpoint)},
                     {stage.physicalDisposition(source)},onUnconfirmedCleanup))return@safe null
             checkpoint()
             if(installed()!=fresh.installed)return@safe null
@@ -506,7 +587,7 @@ internal class AndroidOriginalArchiveInspector(
                 val ready=stagedReceipt?:return@safe false
                 val source=stagedSource?:return@safe false
                 if(stagedInstall!==current.prepared||current.stagedReadback.prepared!==ready||
-                    !target.exactPreparedForStatus(ready)||!app.packageManager.canRequestPackageInstalls()||
+                    !target.exactPreparedForStatus(ready)||!canRequestInstallsChecked()||
                     installed()!=current.verified.installed||
                     stage.physicalDisposition(source)!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return@safe false
                 checkpoint();worker.checkpoint();true
@@ -529,7 +610,7 @@ internal class AndroidOriginalArchiveInspector(
             witness.retirement.prepared!==stagedInstall||accepted.download!==ticket||
             Build.VERSION.SDK_INT!=34||app.packageName!=PACKAGE)return false
         checkpoint();worker.checkpoint()
-        if(!app.packageManager.canRequestPackageInstalls()||
+        if(!canRequestInstallsChecked()||
             installed()!=witness.installed||
             stage.physicalDisposition(source)!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return false
         checkpoint();worker.checkpoint()
@@ -561,7 +642,7 @@ internal class AndroidOriginalArchiveInspector(
                 Build.VERSION.SDK_INT!=34||app.packageName!=PACKAGE)return refused
             finalCommitAttempted=true
             checkpoint();worker.checkpoint()
-            if(!app.packageManager.canRequestPackageInstalls())return refused
+            if(!canRequestInstallsChecked())return refused
             checkpoint();worker.checkpoint()
             val actual=installed()?:return refused
             if(actual!=current.verified.installed||current.verified.archive!=accepted.archive||
@@ -634,32 +715,19 @@ internal class AndroidOriginalArchiveInspector(
     private fun current(receipt: OriginalPrivateApkStage.Receipt): Boolean {
         if (receipt.download !== ticket || receipt.file.token !== ticket.fileToken) return false
         checkpoint()
-        val exact = (stage.recheck(receipt) as? OriginalPrivateApkStage.Result.Ready)?.receipt === receipt
+        val observed=if(stageBlocksSource())stage.recheckRetained(receipt) else stage.recheck(receipt)
+        val exact = (observed as? OriginalPrivateApkStage.Result.Ready)?.receipt === receipt
         checkpoint()
         return exact
     }
 
-    private fun exactArchive(receipt: OriginalPrivateApkStage.Receipt, flags: Int): PackageInfo? {
-        if (!current(receipt)) return null
-        var result: PackageInfo? = null
-        var failure: Throwable? = null
-        try { result = store.archiveInfo(ticket.fileToken, flags, checkpoint) }
-        catch (t: Throwable) { failure = t }
-        // Recheck actual sealed bytes and current worker even on native PM throw.
-        var exact = false
-        try { exact = current(receipt) }
-        catch (t: Throwable) { failure = failure?.let { merge(it,t) } ?: t }
-        failure?.let { failed ->
-            // If revocation/fatal occurred before the fresh recheck could own
-            // cleanup, still permit explicit exact C2 discard; its uncertainty
-            // notification survives terminal cancellation/fatal.
-            if (failed is CancellationException || failed !is Exception) {
-                try { stage.discard(receipt) } catch (cleanup:Throwable) { throw merge(failed,cleanup) }
-            }
-            throw failed
-        }
-        return result.takeIf { exact }
-    }
+    private fun exactArchive(receipt: OriginalPrivateApkStage.Receipt, flags: Int): PackageInfo? =
+        exactArchiveObservation(::stageBlocksSource,{current(receipt)},
+            {observeRetainedArchive(stageBlocksSource(),
+                {store.archiveInfo(ticket.fileToken,flags,checkpoint)},
+                {store.retainedResourceUncertain(ticket.fileToken)},
+                {if(!stage.markRetainedUnconfirmed(receipt))onUnconfirmedCleanup()})},
+            {stage.discard(receipt);Unit})
 
     private fun signedArchive(receipt: OriginalPrivateApkStage.Receipt): SignedObservation? =
         exactArchive(receipt, signingFlags())?.let { signed(it) }

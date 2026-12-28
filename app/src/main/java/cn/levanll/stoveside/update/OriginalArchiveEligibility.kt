@@ -128,6 +128,10 @@ internal class OriginalArchiveEligibilityOwner(private val requireMain: () -> Un
     /** Exact Main C1 one-use marker consumption; not an OS commit permit. */
     class CommitConsent private constructor(internal val accepted:Accepted) {
         private val live=AtomicBoolean(true)
+        internal fun matchesLive(expected:Accepted):Boolean = accepted===expected&&live.get()
+        internal fun requireLive(expected:Accepted) {
+            if(!matchesLive(expected))throw java.util.concurrent.CancellationException("Original update consent revoked")
+        }
         internal fun claim(expected:Accepted):Boolean =
             accepted===expected && live.compareAndSet(true,false)
         internal fun revoke() { live.set(false) }

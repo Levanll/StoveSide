@@ -99,6 +99,14 @@ internal class AndroidPrivateApkStore(
         return lease.observeArchive(flags, checkpoint)
     }
 
+    /** Internal in-memory retained-resource uncertainty after native PM
+     * observation (including throw/close). No pathname/FD read, cleanup or
+     * positive physical proof. Wrong/missing token is uncertainty. */
+    internal fun retainedResourceUncertain(token:OriginalFileToken):Boolean {
+        val exact=owned?:return true
+        return exact.token!==token||exact.retainedResourceUncertain()
+    }
+
     /** Internal exact anchored source for the reviewed PackageInstaller copy.
      * The inspector must first bind the current C2 minted receipt and C1 accepted
      * witness. No path/URI escapes this store. */
@@ -133,6 +141,10 @@ internal class AndroidPrivateApkStore(
         private var writerActive = false
         private var activeReaders = 0
         private var nativeOps = 0
+
+        fun retainedResourceUncertain():Boolean =
+            uncertain||terminal||disposing||discarded||!sealed||!writerClosed||initialFd!=null||anchor==null||
+                readers!=0||activeReaders!=0||nativeOps!=0||writerActive
 
         private fun idleForDispose() = !writerActive && activeReaders == 0 && nativeOps == 0
         private fun canUse() = !terminal && !disposing && !uncertain && !discarded
@@ -371,14 +383,18 @@ internal class AndroidPrivateApkStore(
             }
         }
 
-        override fun discard(): Boolean {
+        override fun discard(): Boolean = discardInternal(null)
+
+        override fun discardForRetirement(checkpoint:()->Unit):Boolean = discardInternal(checkpoint)
+
+        private fun discardInternal(beforeRemove:(()->Unit)?):Boolean {
             if (terminal || disposing || !idleForDispose()) return false
             disposing = true
             try {
                 if (uncertain || discarded || readers != 0 || writerOpened && !writerClosed)
                     return abandonKnown()
                 // Dispose only an exact still-owned path; no recursive cleanup or retry.
-                return discardExact()
+                return discardExact(beforeRemove)
             } catch (failure: Throwable) {
                 // Only known, never-attempted FD refs are abandoned after drain.
                 // If abandonKnown already detached refs, this cannot retry them.
@@ -387,14 +403,16 @@ internal class AndroidPrivateApkStore(
             } finally { disposing = false }
         }
 
-        private fun discardExact(): Boolean {
+        private fun discardExact(beforeRemove:(()->Unit)?): Boolean {
             val fd = initialFd
             initialFd = null
             if (fd != null) closeOwnedFd(fd)
             pathStat()
             // Keep anchor live until exact unlink and absence/nlink0 are observed.
             val pinned = anchor ?: throw IOException("Private update anchor unavailable")
-            identity { Os.remove(file.path) }
+            // Exact normal retirement authority inside the actual native unlink
+            // boundary; mandatory cleanup passes null and never needs C1.
+            identity { beforeRemove?.invoke(); Os.remove(file.path) }
             discarded = true
             identity {
                 val absent = try { Os.lstat(file.path); false } catch (e: ErrnoException) {

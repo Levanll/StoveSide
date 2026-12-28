@@ -57,6 +57,12 @@ internal class OriginalPrivateApkStage(
         fun openSealedRead(): InputStream
         /** Discard exact owned object only; false means cleanup unconfirmed, never retry. */
         fun discard(): Boolean
+        /** Explicit normal source retirement, not mandatory cleanup. Actual
+         * native store checks again immediately before its owned unlink. */
+        fun discardForRetirement(checkpoint:()->Unit):Boolean {
+            checkpoint()
+            return discard()
+        }
     }
 
     data class SealedObservation(
@@ -92,6 +98,9 @@ internal class OriginalPrivateApkStage(
     private var terminalReceipt: Receipt? = null
     private var terminalCleanup: Boolean? = null
     private var identityUncertain = false
+    private var retainingVerification=false
+    private var retainedResourceUncertain=false
+    private var retainedFailureNotified=false
     // Bounded reference identities prevent reusing any already closed input for readback.
     private val seenInputs = Collections.newSetFromMap(IdentityHashMap<InputStream,Boolean>())
     private val token = ticket.fileToken
@@ -147,7 +156,8 @@ internal class OriginalPrivateApkStage(
     // immediately enters closeWithPriority(owned, resource), which checks before its block.
     private inline fun <C : Closeable> openOwned(owned: Lease, block: () -> C): C {
         requireExact(owned)
-        return observeAfterFailure(owned, block)
+        return try{observeAfterFailure(owned,block)}
+        catch(t:Throwable){if(retainingVerification)retainedResourceUncertain=true;throw t}
     }
 
     private fun requireOwner(owned: Lease, budget: Budget) {
@@ -242,6 +252,57 @@ internal class OriginalPrivateApkStage(
         }
     }
 
+    /** Verification while an exact PackageInstaller Session is retained.
+     * Never discard/unlink the source on any refusal, CE or fatal here.
+     * Mandatory already-acquired reader close is still performed; observed
+     * identity/resource uncertainty is sticky and independently notified. */
+    internal fun recheckRetained(current:Receipt):Result {
+        if(!gate.compareAndSet(false,true))return Result.NotAdmitted
+        try {
+            if(receipt!==current||identityUncertain||retainedResourceUncertain)return Result.NotAdmitted
+            retainingVerification=true
+            try {
+                val owned=lease?:throw Refusal(Failure.Ownership)
+                val budget=Budget(owned)
+                requireOwner(owned,budget)
+                readback(owned,budget)
+                requireOwner(owned,budget)
+                return Result.Ready(current)
+            } catch(failure:Throwable) {
+                var terminal=failure
+                // A clean checkpoint CancellationException does not by itself
+                // lose ownership; a failed native resource/close or any other
+                // verification error is conservative uncertainty, no unlink.
+                if(identityUncertain||retainedResourceUncertain||failure !is CancellationException) {
+                    identityUncertain=true
+                    if(!retainedFailureNotified) {
+                        retainedFailureNotified=true
+                        try {onUnconfirmedCleanup()}catch(t:Throwable){terminal=combine(terminal,t)}
+                    }
+                }
+                if(terminal is CancellationException||terminal !is Exception)throw terminal
+                return Result.NotAdmitted
+            } finally {retainingVerification=false}
+        } finally {gate.set(false)}
+    }
+
+    /** Same exact current receipt, no token getter, readback or unlink.
+     * The real native inspector calls this only on observed retained PM
+     * resource uncertainty before any later C1/Worker checkpoint. */
+    internal fun markRetainedUnconfirmed(current:Receipt):Boolean {
+        if(!gate.compareAndSet(false,true))return false
+        try {
+            if(receipt!==current||lease==null)return false
+            identityUncertain=true
+            retainedResourceUncertain=true
+            if(!retainedFailureNotified) {
+                retainedFailureNotified=true
+                onUnconfirmedCleanup()
+            }
+            return true
+        } finally {gate.set(false)}
+    }
+
     /** Cleanup allowed after cancellation/invalidation, but only for this exact owned receipt. */
     fun discard(current: Receipt): Result {
         if (!gate.compareAndSet(false,true)) return Result.NotAdmitted
@@ -251,6 +312,19 @@ internal class OriginalPrivateApkStage(
         } finally {
             gate.set(false)
         }
+    }
+
+    /** Distinct normal source retirement. A guard refusal before consuming the
+     * exact retained receipt leaves it owned for independent mandatory cleanup.
+     * A later native identity/close/unlink failure remains sticky uncertainty. */
+    fun retire(current:Receipt,retirementCheckpoint:()->Unit):Result {
+        if(!gate.compareAndSet(false,true))return Result.NotAdmitted
+        try {
+            if(receipt!==current)return Result.NotAdmitted
+            val owned=lease?:return Result.NotAdmitted
+            ownedEffect(owned){retirementCheckpoint()}
+            return Result.Discarded(rejectAndDiscard(Refusal(Failure.Ownership),false,false,retirementCheckpoint).cleanupVerified)
+        } finally {gate.set(false)}
     }
 
     /** Exact known receipt, or this sole attempt before it minted any receipt.
@@ -280,7 +354,9 @@ internal class OriginalPrivateApkStage(
             requireOwner(owned,budget)
             // Read at most requested size + one sentinel; never write the sentinel.
             val limit = minOf(buffer.size.toLong(),expected.size-count+1L).toInt()
-            val read = ownedEffect(owned) { input.read(buffer,0,limit) }
+            val read = ownedEffect(owned) {
+                try{input.read(buffer,0,limit)}catch(t:Throwable){if(retainingVerification)retainedResourceUncertain=true;throw t}
+            }
             requireOwner(owned,budget)
             if (read == -1) break
             requireSafe(read in 1..limit,Failure.ReadContract)
@@ -299,7 +375,9 @@ internal class OriginalPrivateApkStage(
 
     private fun observe(owned: Lease,budget: Budget): SealedObservation {
         requireOwner(owned,budget)
-        val value = observeAfterFailure(owned) { owned.observeSealed() }
+        val value = observeAfterFailure(owned) {
+            try{owned.observeSealed()}catch(t:Throwable){if(retainingVerification)retainedResourceUncertain=true;throw t}
+        }
         // A foreign observation is independently sticky, before any later callback.
         if (value.token !== token) {
             identityUncertain = true
@@ -337,7 +415,8 @@ internal class OriginalPrivateApkStage(
         return after
     }
 
-    private fun rejectAndDiscard(failure: Throwable,noKnownObject: Boolean,recheckCurrent: Boolean): Result.Rejected {
+    private fun rejectAndDiscard(failure: Throwable,noKnownObject: Boolean,recheckCurrent: Boolean,
+        retirementCheckpoint:(()->Unit)?=null): Result.Rejected {
         val old = lease
         val oldReceipt = receipt
         lease = null
@@ -350,7 +429,9 @@ internal class OriginalPrivateApkStage(
             cleaned = false
             try {
                 // Sole cleanup call, even after owner cancellation, only exact token.
-                if (exactToken(old)) cleaned = ownedEffect(old) { old.discard() }
+                if (exactToken(old)) cleaned = ownedEffect(old) {
+                    if(retirementCheckpoint==null)old.discard() else old.discardForRetirement(retirementCheckpoint)
+                }
             } catch (cleanup: Throwable) {
                 primary = combine(primary,cleanup)
             }
@@ -418,6 +499,7 @@ internal class OriginalPrivateApkStage(
             var closing:Throwable? = null
             try { requireExact(owned) } catch (observation:Throwable) { closing=observation }
             try { resource.close() } catch (close:Throwable) {
+                if(retainingVerification)retainedResourceUncertain=true
                 closing=closing?.let { combine(it,close) } ?: close
             }
             try { requireExact(owned) } catch (observation:Throwable) {

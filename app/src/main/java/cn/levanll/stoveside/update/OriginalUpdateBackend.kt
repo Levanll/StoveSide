@@ -11,30 +11,44 @@ import java.util.concurrent.atomic.AtomicReference
  * thread, and detaches it before any suspension or worker completion.
  */
 internal class OriginalUpdateWorkerBinding(private val unboundQuarantine: () -> Unit) {
-    private class Slot(val worker:OriginalUpdateProcessSession.Worker,val thread:Thread)
+    private class Slot(val worker:OriginalUpdateProcessSession.Worker,val thread:Thread,
+        val guard:OriginalArchiveEligibilityOwner.CommitConsent?,val accepted:OriginalArchiveEligibilityOwner.Accepted?) {
+        fun checkpoint() {
+            worker.checkpoint()
+            if(guard!=null)guard.requireLive(checkNotNull(accepted))
+        }
+    }
     private val active=AtomicReference<Slot?>(null)
 
     fun <T> normal(worker:OriginalUpdateProcessSession.Worker,block:()->T):T =
-        bind(worker,false,block)
+        bind(worker,false,null,null,block)
+
+    /** Exact live C1 at each normal checkpoint through preparation only.
+     * The later final commit path separately consumes its one-use consent;
+     * mandatory cleanup deliberately never uses this revocable guard. */
+    fun <T> normal(worker:OriginalUpdateProcessSession.Worker,
+        consent:OriginalArchiveEligibilityOwner.CommitConsent,accepted:OriginalArchiveEligibilityOwner.Accepted,block:()->T):T =
+        bind(worker,false,consent,accepted,block)
 
     /** Only caller's exact retained resource cleanup; no new acquisitions. */
     fun <T> cleanup(worker:OriginalUpdateProcessSession.Worker,block:()->T):T =
-        bind(worker,true,block)
+        bind(worker,true,null,null,block)
 
-    private fun <T> bind(worker:OriginalUpdateProcessSession.Worker,cleanup:Boolean,block:()->T):T {
+    private fun <T> bind(worker:OriginalUpdateProcessSession.Worker,cleanup:Boolean,
+        consent:OriginalArchiveEligibilityOwner.CommitConsent?,accepted:OriginalArchiveEligibilityOwner.Accepted?,block:()->T):T {
         if (cleanup) {
             if (!worker.isPhysicallyAttached()) {
                 worker.unconfirmed()
                 throw CancellationException("Original update cleanup worker unavailable")
             }
-        } else worker.checkpoint()
-        val slot=Slot(worker,Thread.currentThread())
+        } else {worker.checkpoint();if(consent!=null)consent.requireLive(checkNotNull(accepted))}
+        val slot=Slot(worker,Thread.currentThread(),consent,accepted)
         if (!active.compareAndSet(null,slot)) {
             worker.unconfirmed()
             throw IllegalStateException("Original update binding already active")
         }
         try {
-            if (!cleanup) worker.checkpoint()
+            if (!cleanup) slot.checkpoint()
             // The exact returned object belongs to caller before its next
             // checkpoint. Do not throw after returning an acquired resource.
             return block()
@@ -57,7 +71,7 @@ internal class OriginalUpdateWorkerBinding(private val unboundQuarantine: () -> 
         val slot=active.get()
         if(slot==null || slot.thread!==Thread.currentThread())
             throw CancellationException("Original update worker binding unavailable")
-        slot.worker.checkpoint()
+        slot.checkpoint()
     }
 
     fun unconfirmed() {
@@ -88,6 +102,9 @@ internal interface OriginalUpdateBackend {
         /** Exact physical cleanup (including a consumed C2 receipt witness).
          * Must mark worker Cleared only when actually verified. */
         fun dispose(worker:OriginalUpdateProcessSession.Worker)
+        /** Concrete one-use precommit ownership transfer; fake/unsupported
+         * backends cannot synthesize a native actor. No acquisition here. */
+        fun beginNativeInstall(accepted:OriginalArchiveEligibilityOwner.Accepted):AndroidOriginalPreparedUpdate?=null
     }
 }
 
@@ -147,7 +164,7 @@ internal class AndroidOriginalUpdateBackend(
                 worker.unconfirmed()
                 return null
             }
-            val owned=NativeOwned(ticket,verified,binding,native,local)
+            val owned=NativeOwned(app,process,worker.ticket,ticket,verified,binding,native,local)
             worker.retained()
             retained=true
             return owned
@@ -165,14 +182,29 @@ internal class AndroidOriginalUpdateBackend(
     }
 
     private class NativeOwned(
+        private val app:Context,
+        private val process:OriginalUpdateProcessSession,
+        private val owner:OriginalUpdateProcessSession.Ticket,
         override val ticket:OriginalArchiveEligibilityOwner.Download,
         override val verified:AndroidOriginalArchiveInspector.VerifiedInputs,
         private val binding:OriginalUpdateWorkerBinding,
         private val inspector:AndroidOriginalArchiveInspector,
         private val receipt:OriginalPrivateApkStage.Receipt,
     ) : OriginalUpdateBackend.Owned {
-        override fun dispose(worker:OriginalUpdateProcessSession.Worker) =
+        private val ownership=AtomicReference<Any?>(null)
+        private object Disposed
+        override fun beginNativeInstall(accepted:OriginalArchiveEligibilityOwner.Accepted):AndroidOriginalPreparedUpdate? {
+            if(accepted.download!==ticket||accepted.archive!=verified.archive||accepted.file!=verified.file)return null
+            val actor=AndroidOriginalPreparedUpdate(app,process,owner,accepted,verified,binding,inspector,receipt)
+            return if(ownership.compareAndSet(null,actor))actor else null
+        }
+        override fun dispose(worker:OriginalUpdateProcessSession.Worker) {
+            // No generic source-only disposal may bypass transferred ownership.
+            if(worker.ticket!==owner||!worker.belongsTo(process)||!ownership.compareAndSet(null,Disposed)) {
+                worker.unconfirmed();return
+            }
             cleanExact(worker,binding,inspector,receipt)
+        }
     }
 
     private companion object {

@@ -575,4 +575,73 @@ class OriginalPrivateApkStageTest {
         reject(good.stage.stage(),OriginalPrivateApkStage.Failure.ByteMismatch,true)
         assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Cleared,good.stage.physicalDisposition(null))
     }
+
+    @Test fun normalRetirementRevocationBeforeConsumptionKeepsExactReceiptForIndependentCleanup() {
+        val h=Harness()
+        val ready=(h.stage.stage() as OriginalPrivateApkStage.Result.Ready).receipt
+        try {h.stage.retire(ready){throw CancellationException("revoked before retirement")}
+            fail("revoked normal retirement published")
+        } catch(_:CancellationException){}
+        assertEquals(0,h.lease.discardCalls)
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Retained,h.stage.physicalDisposition(ready))
+        assertEquals(OriginalPrivateApkStage.Result.Discarded(true),h.stage.discard(ready))
+        assertEquals(1,h.lease.discardCalls)
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Cleared,h.stage.physicalDisposition(ready))
+    }
+
+    @Test fun normalRetirementLateGuardRefusalNeverBecomesFalseClearedOrRetries() {
+        val h=Harness()
+        val ready=(h.stage.stage() as OriginalPrivateApkStage.Result.Ready).receipt
+        var checks=0
+        try {h.stage.retire(ready){
+            checks++
+            if(checks==2)throw CancellationException("revoked at retirement boundary")
+        };fail("late revoke published")}
+        catch(_:CancellationException){}
+        assertEquals(2,checks);assertEquals(0,h.lease.discardCalls)
+        assertEquals(1,h.uncertain)
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Unconfirmed,h.stage.physicalDisposition(ready))
+        assertEquals(OriginalPrivateApkStage.Result.NotAdmitted,h.stage.discard(ready))
+        assertEquals(0,h.lease.discardCalls)
+    }
+
+    @Test fun retainedSessionRecheckRevocationClosesReaderButDoesNotUnlinkSource() {
+        val h=Harness();val source=ready(h.stage.stage())
+        h.lease.readbackFactory={FakeInput(bytes,beforeRead={h.current=false})}
+        try {h.stage.recheckRetained(source);fail("revoked retained recheck published")}
+        catch(_:CancellationException){}
+        assertEquals(2,h.lease.readbacks.size)
+        assertEquals(1,h.lease.readbacks.last().closes)
+        assertEquals(0,h.lease.discardCalls);assertEquals(0,h.uncertain)
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Retained,h.stage.physicalDisposition(source))
+        // Independent exact cleanup can follow Session-first disposal even while
+        // original normal owner is revoked; this fixture has no actual Session.
+        assertEquals(OriginalPrivateApkStage.Result.Discarded(true),h.stage.discard(source))
+        assertEquals(1,h.lease.discardCalls)
+    }
+
+    @Test fun retainedSessionRecheckCloseUncertaintyNeverUnlinksOrClaimsClean() {
+        val h=Harness();val source=ready(h.stage.stage())
+        h.lease.readbackFactory={FakeInput(bytes,beforeRead={h.current=false},onClose={throw IOException("synthetic close")})}
+        try{h.stage.recheckRetained(source);fail("close uncertainty published")}
+        catch(e:CancellationException){assertTrue(e.suppressed.any{it is IOException})}
+        assertEquals(1,h.lease.readbacks.last().closes)
+        assertEquals(0,h.lease.discardCalls);assertEquals(1,h.uncertain)
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Unconfirmed,h.stage.physicalDisposition(source))
+        assertEquals(OriginalPrivateApkStage.Result.NotAdmitted,h.stage.recheckRetained(source))
+        assertEquals(0,h.lease.discardCalls);assertEquals(1,h.uncertain)
+    }
+
+    @Test fun exactRetainedPmUncertaintyMarkCannotBeForgedOrTriggerUnlink() {
+        val h=Harness();val source=ready(h.stage.stage())
+        val forged=OriginalPrivateApkStage.Receipt(source.download,source.file)
+        assertFalse(h.stage.markRetainedUnconfirmed(forged))
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Retained,h.stage.physicalDisposition(source))
+        assertEquals(0,h.uncertain)
+        assertTrue(h.stage.markRetainedUnconfirmed(source));assertTrue(h.stage.markRetainedUnconfirmed(source))
+        assertEquals(1,h.uncertain);assertEquals(0,h.lease.discardCalls)
+        assertEquals(OriginalPrivateApkStage.PhysicalDisposition.Unconfirmed,h.stage.physicalDisposition(source))
+        assertEquals(OriginalPrivateApkStage.Result.NotAdmitted,h.stage.recheckRetained(source))
+        assertEquals(0,h.lease.discardCalls)
+    }
 }
