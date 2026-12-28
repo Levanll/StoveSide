@@ -22,6 +22,10 @@ abstract class StoveDatabase : RoomDatabase() {
         @Volatile
         private var instance: StoveDatabase? = null
 
+        // Reference-only admission for a future owned original backup path.
+        // Never create/open/migrate a database while resolving this witness.
+        internal fun peekExistingOpen(): StoveDatabase? = instance?.takeIf { it.isOpen }
+
         fun get(context: Context): StoveDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,

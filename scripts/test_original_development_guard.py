@@ -69,6 +69,14 @@ REVIEWED_B2_RUNTIME = {
     ),
 }
 
+# E3b2 permits a reference-only peek on the unchanged original Room singleton.
+# The literal historical builder pin remains; no schema/open or production restore.
+REVIEWED_E3B2_RUNTIME = {
+    "app/src/main/java/cn/levanll/stoveside/data/StoveDatabase.kt": (
+        "b171e968b0e1eaf2b3abc59c7d48050b3884cf88", "6a81721effe41884e7dc80a15ebb8e23fb202781",
+    ),
+}
+
 def git_blob(path):
     raw = path.read_bytes()
     return hashlib.sha1(f"blob {len(raw)}\0".encode("ascii") + raw).hexdigest()
@@ -135,7 +143,11 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
             "app/src/main/java/cn/levanll/stoveside/service/AlarmDismissReceiver.kt",
         })
         self.assertFalse(set(REVIEWED_B1_RUNTIME) & set(REVIEWED_B2_RUNTIME))
-        reviewed_runtime = {**REVIEWED_B1_RUNTIME, **REVIEWED_B2_RUNTIME}
+        self.assertEqual(set(REVIEWED_E3B2_RUNTIME), {
+            "app/src/main/java/cn/levanll/stoveside/data/StoveDatabase.kt",
+        })
+        self.assertFalse(set(REVIEWED_E3B2_RUNTIME) & (set(REVIEWED_B1_RUNTIME) | set(REVIEWED_B2_RUNTIME)))
+        reviewed_runtime = {**REVIEWED_B1_RUNTIME, **REVIEWED_B2_RUNTIME, **REVIEWED_E3B2_RUNTIME}
         for name, expected in PRESERVED.items():
             if name in reviewed_runtime:
                 historical, reviewed = reviewed_runtime[name]
@@ -143,6 +155,25 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
                 self.assertEqual(git_blob(ROOT / name), reviewed, name)
             else:
                 self.assertEqual(git_blob(ROOT / name), expected, name)
+
+    def test_original_room_binding_remains_inactive_and_reference_only(self):
+        source_root = ROOT / "app/src/main/java/cn/levanll/stoveside"
+        database = (source_root / "data/StoveDatabase.kt").read_text(encoding="utf-8")
+        self.assertEqual(database.count("internal fun peekExistingOpen(): StoveDatabase? = instance?.takeIf { it.isOpen }"), 1)
+        binding = source_root / "backup/OriginalRoomBinding.kt"
+        source = binding.read_text(encoding="utf-8")
+        self.assertIn("private constructor(", source)
+        self.assertIn("BuildConfig.APPLICATION_ID != ORIGINAL", source)
+        self.assertIn("StoveDatabase.peekExistingOpen()", source)
+        for forbidden in ("StoveDatabase.get(", "openHelper", "writableDatabase", "Room.databaseBuilder",
+                          ".mkdir", ".delete(", ".close(", "Os.open(", "getDatabasePath("):
+            # Comments about the forbidden Context method are not executable.
+            code = "\n".join(line for line in source.splitlines() if not line.lstrip().startswith("*"))
+            self.assertNotIn(forbidden, code)
+        for path in source_root.rglob("*.kt"):
+            if path == binding:
+                continue
+            self.assertNotIn("OriginalRoomBinding", path.read_text(encoding="utf-8"), str(path))
 
     def test_original_manifest_retains_backup_and_provider_identity(self):
         source = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
