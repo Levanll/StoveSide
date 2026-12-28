@@ -52,6 +52,13 @@ object I18n {
         OriginalOrdinaryPreferenceWriter.submit(Key.LANG, if (target == Lang.EN) "en" else "zh",
             publish = { lang = target }, report = report)
 
+    /** Only the exact physically verified imported-language publication. */
+    internal fun publishImportedVerified(publication:cn.levanll.stoveside.backup.OriginalImportActor.LanguagePublication):Boolean {
+        val raw=cn.levanll.stoveside.backup.OriginalImportActor.consumeLanguagePublication(publication) ?: return false
+        lang=if(raw=="en") Lang.EN else Lang.ZH
+        return true
+    }
+
     fun toggle(): Lang {
         set(if (lang == Lang.ZH) Lang.EN else Lang.ZH)
         return lang

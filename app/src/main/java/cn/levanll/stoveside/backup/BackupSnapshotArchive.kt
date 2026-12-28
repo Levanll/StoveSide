@@ -74,13 +74,17 @@ internal class BackupSnapshotArchive(
         exportAt: Long,
         archiveId: String,
         store: Store,
+        // Synthetic callers use the Stage B model alone; the actual actor
+        // must supply the paired process and current physical coroutine gate.
+        pairedAuthority: () -> Boolean = { true },
     ): Result {
         val attempt = admission.claimArchiveAttempt(owner, permit)
             ?: return Result.Hold(Failure.STALE_OR_ALREADY_ATTEMPTED, true)
         var finalized = false
         try {
-            val result = writeClaimed(attempt, current, exportAt, archiveId, store)
+            val result = writeClaimed(attempt, current, exportAt, archiveId, store,pairedAuthority)
             if (result is Result.Archived) {
+                if (!stillOwned(attempt,pairedAuthority)) return Result.Hold(Failure.OWNER_LOST,true)
                 val minted = admission.finishArchiveAttempt(owner, permit, attempt, result.receipt)
                 finalized = true
                 return if (minted) result else Result.Hold(Failure.OWNER_LOST, true)
@@ -99,6 +103,7 @@ internal class BackupSnapshotArchive(
         exportAt: Long,
         archiveId: String,
         store: Store,
+        pairedAuthority: () -> Boolean,
     ): Result {
         val baseline = permit.baseline
         if (current.baseline != baseline || baseline.cookState != LiveState.QUIESCENT ||
@@ -131,17 +136,19 @@ internal class BackupSnapshotArchive(
 
         // Once creation is attempted, the caller cannot infer absence,
         // ownership or cleanup permission from null/exception.
-        if (!stillOwned(attempt)) return Result.Hold(Failure.OWNER_LOST, false)
+        if (!stillOwned(attempt,pairedAuthority)) return Result.Hold(Failure.OWNER_LOST, false)
         val archive = try { store.createNew(archiveId) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { return Result.Hold(Failure.CREATE_UNCONFIRMED, true) }
         if (archive == null) return Result.Hold(Failure.CREATE_UNCONFIRMED, true)
         try {
             closeOnce(archive.output) { out ->
-                requireOwned(attempt)
+                requireOwned(attempt,pairedAuthority)
                 // Do not give an external stream the retained expected bytes.
-                out.write(expected.copyOf())
-                requireOwned(attempt)
+                val detached=expected.copyOf()
+                requireOwned(attempt,pairedAuthority)
+                out.write(detached)
+                requireOwned(attempt,pairedAuthority)
                 out.flush()
             }
         } catch (_: OwnershipLost) {
@@ -152,10 +159,10 @@ internal class BackupSnapshotArchive(
             return Result.Hold(Failure.WRITE_UNCONFIRMED, true)
         }
 
-        if (!stillOwned(attempt)) return Result.Hold(Failure.OWNER_LOST, true)
+        if (!stillOwned(attempt,pairedAuthority)) return Result.Hold(Failure.OWNER_LOST, true)
         val readback = try {
             val input = archive.openRead() ?: return Result.Hold(Failure.READBACK_UNCONFIRMED, true)
-            closeOnce(input) { readExactly(attempt, it, expected.size) }
+            closeOnce(input) { readExactly(attempt, it, expected.size,pairedAuthority) }
         } catch (_: OwnershipLost) {
             return Result.Hold(Failure.OWNER_LOST, true)
         } catch (e: CancellationException) {
@@ -170,7 +177,7 @@ internal class BackupSnapshotArchive(
         catch (_: Exception) { return Result.Hold(Failure.READBACK_UNCONFIRMED, true) }
         if (readbackDigest != writtenDigest || !validProjection(readback, payload, baseline.v1ProjectionSha256))
             return Result.Hold(Failure.READBACK_UNCONFIRMED, true)
-        if (!stillOwned(attempt)) return Result.Hold(Failure.OWNER_LOST, true)
+        if (!stillOwned(attempt,pairedAuthority)) return Result.Hold(Failure.OWNER_LOST, true)
         return Result.Archived(SnapshotReceipt(
             newArchiveId = archiveId,
             createdWithoutClobber = true,
@@ -210,9 +217,11 @@ internal class BackupSnapshotArchive(
     }
 
     private class OwnershipLost : RuntimeException()
-    private fun stillOwned(attempt: ArchiveAttempt) =
-        admission.archiveAttemptStillOwned(owner, permit, attempt)
-    private fun requireOwned(attempt: ArchiveAttempt) { if (!stillOwned(attempt)) throw OwnershipLost() }
+    private fun stillOwned(attempt: ArchiveAttempt,pairedAuthority:()->Boolean) =
+        admission.archiveAttemptStillOwned(owner, permit, attempt) && pairedAuthority()
+    private fun requireOwned(attempt: ArchiveAttempt,pairedAuthority:()->Boolean) {
+        if (!stillOwned(attempt,pairedAuthority)) throw OwnershipLost()
+    }
 
     private fun validProjection(bytes: ByteArray, expected: BackupFile, digest: String): Boolean {
         return try {
@@ -235,22 +244,22 @@ internal class BackupSnapshotArchive(
      * sees only scratch memory, never the retained owned readback bytes.
      * Zero progress, premature EOF or nonconforming counts fail closed.
      */
-    private fun readExactly(attempt: ArchiveAttempt, input: InputStream, expectedSize: Int): ByteArray? {
+    private fun readExactly(attempt: ArchiveAttempt, input: InputStream, expectedSize: Int,pairedAuthority:()->Boolean): ByteArray? {
         if (expectedSize !in 1..BackupV1Decoder.MAX_BYTES) return null
         val result = ByteArray(expectedSize)
         val scratch = ByteArray(minOf(expectedSize, 8192))
         var at = 0
         while (at < expectedSize) {
             val limit = minOf(expectedSize - at, scratch.size)
-            requireOwned(attempt)
+            requireOwned(attempt,pairedAuthority)
             val count = input.read(scratch, 0, limit)
             if (count !in 1..limit) return null
             scratch.copyInto(result, at, 0, count)
             at += count
         }
-        requireOwned(attempt)
+        requireOwned(attempt,pairedAuthority)
         if (input.read() != -1) return null
-        requireOwned(attempt)
+        requireOwned(attempt,pairedAuthority)
         return result
     }
 

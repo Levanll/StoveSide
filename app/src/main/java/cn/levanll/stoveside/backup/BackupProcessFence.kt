@@ -177,6 +177,8 @@ internal class BackupProcessFence {
     }
 
     /** Strict import preflight, unlike ordinary display read, requires service drain too. */
+    @Synchronized internal fun hasImportOwner():Boolean = replacing!=null
+
     @Synchronized internal fun importPreflightEpoch(): Epoch? =
         if (replacing == null && idle()) epoch else null
 

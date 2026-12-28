@@ -79,6 +79,7 @@ class BackupSnapshotArchiveTest {
         var writes = 0
         var writeCloses = 0
         var readCloses = 0
+        var inputReads = 0
 
         override fun createNew(archiveId: String): CreatedArchive? {
             creates++
@@ -134,11 +135,14 @@ class BackupSnapshotArchiveTest {
             }
             val delegate = ByteArrayInputStream(input)
             return object : InputStream() {
-                override fun read(): Int = delegate.read()
-                override fun read(b: ByteArray, off: Int, len: Int): Int = when (readMode) {
-                    ReadMode.ZERO_PROGRESS -> 0
-                    ReadMode.INVALID_COUNT -> len+1
-                    else -> delegate.read(b,off,len)
+                override fun read(): Int { inputReads++; return delegate.read() }
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    inputReads++
+                    return when (readMode) {
+                        ReadMode.ZERO_PROGRESS -> 0
+                        ReadMode.INVALID_COUNT -> len+1
+                        else -> delegate.read(b,off,len)
+                    }
                 }
                 override fun close() {
                     readCloses++
@@ -589,5 +593,31 @@ class BackupSnapshotArchiveTest {
         assertTrue(done.await(15,TimeUnit.SECONDS))
         assertEquals(1,accepted.get()); assertEquals(1,held.get())
         assertEquals(1,store.creates); assertEquals(1,store.writes); assertEquals(1,store.reads)
+    }
+    @Test fun pairedProcessRevocationBeforeCreateNeverStartsArchive() {
+        val op=operation()
+        val store=MemoryStore()
+        var checks=0
+        val held=op.writer().write(op.witness,200,id,store,pairedAuthority={ checks++; false })
+        assertEquals(Result.Hold(Failure.OWNER_LOST,false),held)
+        assertTrue(checks>0)
+        assertEquals(0,store.creates)
+        assertEquals(0,store.writes)
+        assertEquals(0,store.reads)
+        assertTrue(store.files.isEmpty())
+        assertNull(op.admission.reserveCommit(op.owner,op.permit,op.witness.baseline))
+    }
+
+    @Test fun pairedRootRevocationAfterOpenStopsNewReadButClosesAcquiredResource() {
+        val op=operation()
+        var alive=true
+        val store=MemoryStore(onOpen={ alive=false })
+        val held=op.writer().write(op.witness,200,id,store,pairedAuthority={ alive })
+        assertEquals(Result.Hold(Failure.OWNER_LOST,true),held)
+        assertEquals(1,store.creates); assertEquals(1,store.writes)
+        assertEquals(1,store.writeCloses); assertEquals(1,store.reads)
+        assertEquals(0,store.inputReads); assertEquals(1,store.readCloses)
+        assertNull(op.admission.reserveCommit(op.owner,op.permit,op.witness.baseline))
+        assertNotNull(store.files[id])
     }
 }

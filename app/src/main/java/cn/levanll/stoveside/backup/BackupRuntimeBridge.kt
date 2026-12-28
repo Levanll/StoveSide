@@ -45,6 +45,16 @@ internal class BackupRuntimeBridge {
         internal val owner: BackupProcessFence.ImportOwner,
         internal val epoch: BackupProcessFence.Epoch) {
         internal fun belongsTo(expected: Any)=stamp===expected
+        private val commit=AtomicReference<BackupImportAdmission.CommitPermit?>(null)
+        private val language=AtomicReference<OriginalLanguageTicket?>(null)
+        private val released=AtomicReference<OriginalProcessRelease?>(null)
+        internal fun setRelease(expected:Any,value:OriginalProcessRelease)=stamp===expected && released.compareAndSet(null,value)
+        internal fun ownsRelease(expected:Any,value:OriginalProcessRelease)=stamp===expected && released.get()===value
+        internal fun hasCommit(expected:Any)=stamp===expected && commit.get()!=null
+        internal fun reserveLanguage(expected:Any,ticket:OriginalLanguageTicket)=stamp===expected && language.compareAndSet(null,ticket)
+        internal fun ownsLanguage(expected:Any,ticket:OriginalLanguageTicket)=stamp===expected && language.get()===ticket
+        internal fun reserveCommit(expected:Any,permit:BackupImportAdmission.CommitPermit)=stamp===expected && commit.compareAndSet(null,permit)
+        internal fun ownsCommit(expected:Any,permit:BackupImportAdmission.CommitPermit)=stamp===expected && commit.get()===permit
     }
     private val originalOwner=AtomicReference<OriginalProcessOwner?>(null)
     private fun facts(state: BackupImportAdmission.LiveState)=BackupProcessFence.RuntimeFacts(
@@ -83,6 +93,75 @@ internal class BackupRuntimeBridge {
         return ledger.importStillOwned(lease.owner,lease.epoch,
             facts(if(clear) BackupImportAdmission.LiveState.QUIESCENT else BackupImportAdmission.LiveState.UNKNOWN))
     }
+
+    internal fun reserveOriginalCommit(lease:OriginalProcessOwner,permit:BackupImportAdmission.CommitPermit):Boolean {
+        if(!originalImportStillOwned(lease) || !OriginalImportActor.exactCommitFor(lease.observation.claim,permit)) return false
+        if(!ledger.reserveCommit(lease.owner,lease.epoch,facts(BackupImportAdmission.LiveState.QUIESCENT))) return false
+        check(lease.reserveCommit(originalImportStamp,permit))
+        return true
+    }
+
+    internal fun originalCommitStillReserved(lease:OriginalProcessOwner,permit:BackupImportAdmission.CommitPermit):Boolean =
+        lease.ownsCommit(originalImportStamp,permit) && originalImportStillOwned(lease)
+
+    class OriginalLanguageTicket internal constructor(private val stamp:Any,internal val lease:OriginalProcessOwner,
+        internal val permit:BackupImportAdmission.LanguagePermit,internal val attempt:BackupImportAdmission.LanguageAttempt) {
+        private val started=AtomicBoolean(false)
+        internal fun belongsTo(expected:Any)=stamp===expected
+        internal fun claimPhysical(expected:Any)=stamp===expected && started.compareAndSet(false,true)
+        internal fun hasStarted(expected:Any)=stamp===expected && started.get()
+    }
+
+    internal fun reserveOriginalLanguage(lease:OriginalProcessOwner,permit:BackupImportAdmission.LanguagePermit,
+        attempt:BackupImportAdmission.LanguageAttempt):OriginalLanguageTicket? {
+        if(!lease.hasCommit(originalImportStamp) || !originalImportStillOwned(lease) ||
+            !OriginalImportActor.exactLanguageFor(lease.observation.claim,permit,attempt)) return null
+        val ticket=OriginalLanguageTicket(originalImportStamp,lease,permit,attempt)
+        return ticket.takeIf { lease.reserveLanguage(originalImportStamp,it) }
+    }
+
+    internal fun claimOriginalLanguagePhysical(ticket:OriginalLanguageTicket):Boolean =
+        originalLanguageOwned(ticket,false) && ticket.claimPhysical(originalImportStamp)
+
+    internal fun originalLanguageOwned(ticket:OriginalLanguageTicket,started:Boolean=true):Boolean {
+        val lease=ticket.lease
+        return ticket.belongsTo(originalImportStamp) && lease.ownsLanguage(originalImportStamp,ticket) &&
+            (!started || ticket.hasStarted(originalImportStamp)) && originalImportStillOwned(lease) &&
+            OriginalImportActor.exactLanguageFor(lease.observation.claim,ticket.permit,ticket.attempt)
+    }
+
+    internal fun noOriginalImportClaim():Boolean = originalOwner.get()==null && !ledger.hasImportOwner()
+    internal fun originalLeaseIdentical(lease:OriginalProcessOwner):Boolean =
+        originalOwner.get()===lease && lease.belongsTo(originalImportStamp)
+
+    class OriginalProcessRelease internal constructor(private val stamp:Any,internal val lease:OriginalProcessOwner,
+        internal val seal:BackupDocumentReviewGate.TerminalSeal) {
+        internal fun belongsTo(expected:Any)=stamp===expected
+    }
+
+    internal fun finishOriginalProcess(lease:OriginalProcessOwner,seal:BackupDocumentReviewGate.TerminalSeal):OriginalProcessRelease? {
+        if(originalOwner.get()!==lease || !lease.belongsTo(originalImportStamp) ||
+            !OriginalImportActor.exactTerminalFor(lease.observation.claim,seal)) return null
+        val finished=when(seal.kind) {
+            BackupDocumentReviewGate.TerminalKind.PRECOMMIT ->
+                !lease.hasCommit(originalImportStamp) && ledger.finishPrecommit(lease.owner,true)
+            BackupDocumentReviewGate.TerminalKind.PRIOR,BackupDocumentReviewGate.TerminalKind.TARGET -> {
+                if(!lease.hasCommit(originalImportStamp) || !originalImportStillOwned(lease)) return null
+                ledger.finishCommit(lease.owner,lease.epoch,facts(BackupImportAdmission.LiveState.QUIESCENT),
+                    if(seal.kind==BackupDocumentReviewGate.TerminalKind.PRIOR) BackupProcessFence.Terminal.VERIFIED_PRIOR
+                    else BackupProcessFence.Terminal.VERIFIED_TARGET,true)
+            }
+        }
+        if(!finished) return null
+        val released=OriginalProcessRelease(originalImportStamp,lease,seal)
+        check(lease.setRelease(originalImportStamp,released))
+        check(originalOwner.compareAndSet(lease,null))
+        return released
+    }
+
+    internal fun validOriginalRelease(release:OriginalProcessRelease,seal:BackupDocumentReviewGate.TerminalSeal):Boolean =
+        release.belongsTo(originalImportStamp) && release.seal===seal &&
+            release.lease.ownsRelease(originalImportStamp,release) && originalOwner.get()!==release.lease
 
     // Later concrete archive/Room/language actor owns terminal drain; no generic
     // caller-supplied completion Boolean or terminal release exposed here.

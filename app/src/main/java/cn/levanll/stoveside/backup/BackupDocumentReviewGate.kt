@@ -4,6 +4,9 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.UUID
 import kotlinx.coroutines.ensureActive
 
 /**
@@ -29,7 +32,12 @@ internal class BackupDocumentReviewGate {
     private enum class Phase { PICKING, QUEUED, READING, DECODING, REVIEW, CONFIRMED, HANDED_OFF, DRAIN, HOLD }
     private data class Operation(val picker: Picker, val owner: BackupImportAdmission.Owner,
         var phase: Phase = Phase.PICKING, var reader: Reader? = null,
-        var published: Result.Ready? = null,var handoff: Handoff? = null)
+        var published: Result.Ready? = null,var handoff: Handoff? = null,
+        var physicalStarted:Boolean=false,var physicalRunning:Boolean=false,
+        var physicalCommit:BackupImportAdmission.CommitPermit?=null,
+        var languagePermit:BackupImportAdmission.LanguagePermit?=null,
+        var languageAttempt:BackupImportAdmission.LanguageAttempt?=null,
+        var terminal:TerminalSeal?=null)
     private val admission = BackupImportAdmission()
     private var current: Operation? = null
 
@@ -255,6 +263,170 @@ internal class BackupDocumentReviewGate {
 
     @Synchronized internal fun isHandedOff(handoff: Handoff): Boolean =
         current?.let { it.phase==Phase.HANDED_OFF && it.handoff===handoff } == true
+
+    @Synchronized internal fun exactCommitFor(handoff:Handoff,permit:BackupImportAdmission.CommitPermit):Boolean {
+        val op=current?.takeIf { it.phase==Phase.HANDED_OFF && it.handoff===handoff } ?: return false
+        return admission.isTrustedRoomCommit(op.owner,permit)
+    }
+    @Synchronized internal fun exactStageFor(handoff:Handoff,actualAdmission:BackupImportAdmission,
+        actualOwner:BackupImportAdmission.Owner,permit:BackupImportAdmission.CommitPermit):Boolean {
+        val op=current?.takeIf { it.phase==Phase.HANDED_OFF && it.handoff===handoff } ?: return false
+        return actualAdmission===admission && actualOwner===op.owner && admission.isTrustedRoomCommit(op.owner,permit)
+    }
+
+    enum class PhysicalStatus { NOT_IMPORTED, ROLLED_BACK_EXACT, IMPORTED, UNCONFIRMED, DATA_COMMITTED_LANGUAGE_UNCONFIRMED }
+    enum class TerminalKind { PRECOMMIT, PRIOR, TARGET }
+    class TerminalSeal internal constructor(val kind:TerminalKind)
+    sealed interface PhysicalResult {
+        data class Terminal(val status:PhysicalStatus,val seal:TerminalSeal):PhysicalResult
+        data class Hold(val status:PhysicalStatus):PhysicalResult
+    }
+
+    @Synchronized internal fun abortBeforeProcess(handoff:Handoff,claim:OriginalImportActor.Claim):Boolean {
+        if(!OriginalImportActor.exactHandoffFor(claim,handoff,false) || !claim.route.app.backupRuntime.noOriginalImportClaim()) return false
+        val op=current?.takeIf { it.phase==Phase.HANDED_OFF && it.handoff===handoff && !it.physicalStarted } ?: return false
+        if(admission.cancel(op.owner)!=BackupImportAdmission.CancelResult.CANCELLED) return false
+        current=null
+        return true
+    }
+
+    @Synchronized internal fun abortAfterProcessBeforePhysical(handoff:Handoff,
+        lease:BackupRuntimeBridge.OriginalProcessOwner):PhysicalResult.Terminal? {
+        val op=current?.takeIf { it.phase==Phase.HANDED_OFF && it.handoff===handoff && !it.physicalStarted } ?: return null
+        if(!OriginalImportActor.exactHandoffFor(lease.observation.claim,handoff,false) ||
+            !lease.observation.claim.route.app.backupRuntime.originalLeaseIdentical(lease) ||
+            admission.cancel(op.owner)!=BackupImportAdmission.CancelResult.CANCELLED) return null
+        return terminal(op,TerminalKind.PRECOMMIT,PhysicalStatus.NOT_IMPORTED) as? PhysicalResult.Terminal
+    }
+
+    @Synchronized internal fun exactLanguageFor(handoff:Handoff,permit:BackupImportAdmission.LanguagePermit,
+        attempt:BackupImportAdmission.LanguageAttempt):Boolean {
+        val op=current?.takeIf { it.phase==Phase.HANDED_OFF && it.handoff===handoff && it.physicalRunning } ?: return false
+        val commit=op.physicalCommit ?: return false
+        return op.languagePermit===permit && op.languageAttempt===attempt &&
+            admission.languageAttemptStillOwned(op.owner,commit,permit,attempt)
+    }
+
+    @Synchronized internal fun exactLanguageReceipt(handoff:Handoff,receipt:BackupImportAdmission.TrustedLanguageReceipt):Boolean {
+        val op=current?.takeIf { it.phase==Phase.HANDED_OFF && it.handoff===handoff && it.physicalRunning } ?: return false
+        return admission.languageReceiptStillOwned(op.owner,op.physicalCommit ?: return false,
+            op.languagePermit ?: return false,receipt)
+    }
+
+    @Synchronized private fun beginPhysical(handoff:Handoff):Operation? =
+        current?.takeIf { it.phase==Phase.HANDED_OFF && it.handoff===handoff && !it.physicalStarted }
+            ?.also { it.physicalStarted=true; it.physicalRunning=true }
+
+    @Synchronized private fun terminal(op:Operation,kind:TerminalKind,status:PhysicalStatus):PhysicalResult {
+        if(current!==op || op.terminal!=null || !admission.ownerFinished(op.owner)) return PhysicalResult.Hold(PhysicalStatus.UNCONFIRMED)
+        return PhysicalResult.Terminal(status,TerminalSeal(kind).also { op.terminal=it })
+    }
+
+    @Synchronized internal fun exactTerminal(handoff:Handoff,seal:TerminalSeal):Boolean =
+        current?.let { it.phase==Phase.HANDED_OFF && it.handoff===handoff && !it.physicalRunning &&
+            it.terminal===seal && admission.ownerFinished(it.owner) }==true
+
+    @Synchronized internal fun clearTerminal(handoff:Handoff,seal:TerminalSeal,
+        release:BackupRuntimeBridge.OriginalProcessRelease):Boolean {
+        if(!exactTerminal(handoff,seal) || !release.lease.observation.claim.route.app.backupRuntime.validOriginalRelease(release,seal))
+            return false
+        current=null
+        return true
+    }
+
+    /** Actual single process-owned physical sequence. No Stage B owner/admission escapes the gate. */
+    internal suspend fun runPhysical(handoff:Handoff,lease:BackupRuntimeBridge.OriginalProcessOwner,
+        adapter:BackupRoomReplacement):PhysicalResult {
+        val app=lease.observation.claim.route.app
+        val bridge=app.backupRuntime
+        if(!OriginalImportActor.exactHandoffFor(lease.observation.claim,handoff) || !adapter.isOriginalFor(lease) ||
+            !bridge.originalImportStillOwned(lease)) return PhysicalResult.Hold(PhysicalStatus.UNCONFIRMED)
+        val op=beginPhysical(handoff) ?: return PhysicalResult.Hold(PhysicalStatus.UNCONFIRMED)
+        var targetCommitted=false
+        fun own() { check(bridge.originalImportStillOwned(lease) && OriginalImportActor.exactHandoffFor(lease.observation.claim,handoff)) }
+        fun precommit():PhysicalResult {
+            if(!admission.ownerFinished(op.owner) && admission.cancel(op.owner)!=BackupImportAdmission.CancelResult.CANCELLED)
+                return PhysicalResult.Hold(PhysicalStatus.UNCONFIRMED)
+            return terminal(op,TerminalKind.PRECOMMIT,PhysicalStatus.NOT_IMPORTED)
+        }
+        try {
+            own()
+            val prior=adapter.capturePrior()
+            own()
+            val snapshot=admission.reserveTrustedSnapshot(op.owner,prior) ?: return precommit()
+            val store=PrivateSnapshotArchiveStore(app)
+            val archived=withContext(Dispatchers.IO) {
+                val io=currentCoroutineContext()
+                io.ensureActive()
+                own()
+                store.scoped { port ->
+                    BackupSnapshotArchive(admission,op.owner,snapshot).write(
+                        prior,System.currentTimeMillis(),UUID.randomUUID().toString(),port,
+                        pairedAuthority={
+                            io.ensureActive()
+                            bridge.originalImportStillOwned(lease) &&
+                                OriginalImportActor.exactHandoffFor(lease.observation.claim,handoff)
+                        })
+                }
+            }
+            if(!store.drainConfirmed) return PhysicalResult.Hold(PhysicalStatus.UNCONFIRMED)
+            own()
+            if(archived !is BackupSnapshotArchive.Result.Archived) {
+                admission.snapshotCompleted(op.owner,snapshot,null)
+                return precommit()
+            }
+            if(!admission.snapshotCompleted(op.owner,snapshot,archived.receipt))
+                return PhysicalResult.Hold(PhysicalStatus.UNCONFIRMED)
+            val fresh=adapter.capturePrior()
+            own()
+            val commit=admission.reserveTrustedCommit(op.owner,snapshot,fresh) ?: return precommit()
+            if(!bridge.reserveOriginalCommit(lease,commit)) {
+                if(!admission.abortUnstartedTrustedCommit(op.owner,commit)) return PhysicalResult.Hold(PhysicalStatus.UNCONFIRMED)
+                return precommit()
+            }
+            synchronized(this) { op.physicalCommit=commit }
+            when(val result=adapter.execute(admission,op.owner,commit,prior)) {
+                is BackupRoomReplacement.Outcome.TrustedPriorVerified -> {
+                    val restored=adapter.capturePrior()
+                    own()
+                    if(admission.finishTrustedPrior(op.owner,commit,result.receipt,restored)!=BackupImportAdmission.FinishResult.ROLLBACK_REPORTED_EXACT)
+                        return PhysicalResult.Hold(PhysicalStatus.UNCONFIRMED)
+                    return terminal(op,TerminalKind.PRIOR,PhysicalStatus.ROLLED_BACK_EXACT)
+                }
+                is BackupRoomReplacement.Outcome.TrustedTargetVerified -> {
+                    targetCommitted=true
+                    val partial=PhysicalResult.Hold(PhysicalStatus.DATA_COMMITTED_LANGUAGE_UNCONFIRMED)
+                    own()
+                    if(admission.acceptTrustedTarget(op.owner,commit,result.receipt)!=BackupImportAdmission.FinishResult.CHECK_COMMITTED_STATE) return partial
+                    val language=admission.reserveTrustedLanguage(op.owner,commit,result.receipt) ?: return partial
+                    val attempt=admission.claimTrustedLanguageAttempt(op.owner,commit,language) ?: return partial
+                    synchronized(this) { op.languagePermit=language; op.languageAttempt=attempt }
+                    var minted:BackupImportAdmission.TrustedLanguageReceipt?=null
+                    try {
+                        val ticket=bridge.reserveOriginalLanguage(lease,language,attempt) ?: return partial
+                        val writer=AndroidBackupPreferenceWriter.originalOwned() ?: return partial
+                        val observed=writer.persistOriginalLanguage(ticket) ?: return partial
+                        own()
+                        minted=admission.mintTrustedLanguageTerminal(op.owner,commit,language,attempt,observed.before,observed.after,true) ?: return partial
+                    } finally {
+                        if(minted==null) admission.markTrustedLanguageUnconfirmed(op.owner,commit,language,attempt)
+                    }
+                    val receipt=checkNotNull(minted)
+                    if(!OriginalImportActor.publishImportedLanguage(lease,receipt,adapter)) return partial
+                    val final=adapter.capturePrior()
+                    own()
+                    if(admission.finishTrustedLanguage(op.owner,commit,language,receipt,final)!=BackupImportAdmission.LanguageFinish.VERIFIED_TARGET) return partial
+                    return terminal(op,TerminalKind.TARGET,PhysicalStatus.IMPORTED)
+                }
+                else -> return PhysicalResult.Hold(PhysicalStatus.UNCONFIRMED)
+            }
+        } catch(e:CancellationException) { throw e }
+        catch(_:Exception) {
+            return PhysicalResult.Hold(if(targetCommitted) PhysicalStatus.DATA_COMMITTED_LANGUAGE_UNCONFIRMED else PhysicalStatus.UNCONFIRMED)
+        } finally {
+            synchronized(this) { check(current===op); op.physicalRunning=false }
+        }
+    }
 
     private fun rank(t: Throwable) = when {
         t !is Exception -> 3

@@ -29,18 +29,35 @@ import kotlinx.coroutines.withContext
 
 /**
  * Inactive Stage E1/E2b2. Only an owned in-memory Room database or the
- * exact debug-only named synthetic fixture lease is admitted.
- * No production call site, timer/service, preference write, archive read or
- * retry. A future app-wide ownership and physical drain bridge is separate.
+ * exact debug-only named synthetic fixture lease, or concrete original owned access.
+ * No production callsite enabled here, no timer/service, preference write,
+ * archive read or retry. Original access requires actual process authority.
  */
-internal class BackupRoomReplacement(
+internal class BackupRoomReplacement private constructor(
     private val db: StoveDatabase,
     private val fence: () -> Fence,
     private val prefs: () -> Prefs,
-    // Synthetic-only fault seam; must never enter production wiring.
-    private val checkpoint: (Checkpoint) -> Unit = {},
-    private val syntheticDisk: NamedSyntheticRoomLease? = null,
+    private val checkpoint: (Checkpoint) -> Unit,
+    private val syntheticDisk: NamedSyntheticRoomLease?,
+    private val original: OriginalRoomBinding.OwnedAccess?,
 ) {
+    /** Existing synthetic-only constructor and checkpoint seam. */
+    constructor(db: StoveDatabase, fence: () -> Fence, prefs: () -> Prefs,
+        checkpoint: (Checkpoint) -> Unit = {}, syntheticDisk: NamedSyntheticRoomLease? = null):
+        this(db,fence,prefs,checkpoint,syntheticDisk,null)
+
+    companion object {
+        /** Concrete original owner only; no caller callbacks/fault seam. */
+        internal fun original(db: StoveDatabase, access: OriginalRoomBinding.OwnedAccess): BackupRoomReplacement {
+            access.verifyDatabase(db)
+            return BackupRoomReplacement(db,{ access.fence() },{ access.prefs() },{},null,access)
+        }
+    }
+    internal fun isOriginalFor(owner:BackupRuntimeBridge.OriginalProcessOwner):Boolean = original?.belongsTo(owner)==true
+
+    internal fun updateOriginalLanguage(owner:BackupRuntimeBridge.OriginalProcessOwner,
+        receipt:BackupImportAdmission.TrustedLanguageReceipt):Boolean = original?.updateLanguage(owner,receipt)==true
+
     enum class Checkpoint { CLEARED, RECIPES, STEPS, COOKS, COOK_STEPS, BEFORE_COMMIT }
     enum class Failure { OWNERSHIP, UNSUPPORTED, IDENTICAL, UNCONFIRMED }
     sealed interface Outcome {
@@ -62,6 +79,13 @@ internal class BackupRoomReplacement(
     private fun own(expected: Any) { requireGate(epoch() === expected) }
 
     private fun ownedOutside() {
+        val actual = original
+        if(actual != null) {
+            actual.verifyDatabase(db)
+            requireGate(!db.inTransaction())
+            actual.verifySql(db,db.openHelper.writableDatabase)
+            return
+        }
         val disk = syntheticDisk
         if (disk == null) requireGate(db.openHelper.databaseName == null && !db.inTransaction())
         else {
@@ -94,6 +118,7 @@ internal class BackupRoomReplacement(
     /** One attempt claimed by exact Stage B owner+permit, not caller-supplied receipt. */
     suspend fun execute(admission: BackupImportAdmission, owner: Owner,
                         permit: CommitPermit, prior: Ready): Outcome {
+        original?.requireStage(admission,owner,permit)
         ownedOutside()
         currentCoroutineContext().ensureActive()
         val trusted=admission.isTrustedRoomCommit(owner,permit)
@@ -234,8 +259,10 @@ internal class BackupRoomReplacement(
             own(expected)
             requireGate(Thread.currentThread() === thread && db.inTransaction() &&
                 sql.inTransaction() && db.openHelper.writableDatabase === sql)
+            val actual = original
             val disk = syntheticDisk
-            if (disk == null) requireGate(sql.path == ":memory:") else disk.verify(db,sql)
+            if(actual != null) actual.verifySql(db,sql)
+            else if (disk == null) requireGate(sql.path == ":memory:") else disk.verify(db,sql)
         }
         fun capture(): Ready {
             owned()

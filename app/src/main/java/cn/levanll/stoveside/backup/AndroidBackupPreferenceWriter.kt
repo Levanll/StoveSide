@@ -127,6 +127,37 @@ internal class AndroidBackupPreferenceWriter private constructor(
         return observed
     }
 
+    internal data class LanguageReadback(val before:Captured,val after:Captured)
+
+    /** Separate one-shot actual imported lang write; never ordinary FIFO during exclusive import. */
+    internal suspend fun persistOriginalLanguage(ticket:BackupRuntimeBridge.OriginalLanguageTicket):LanguageReadback? {
+        val app=originalApp ?: return null
+        if(!originalStillOwnedBy(app) || !bridge.claimOriginalLanguagePhysical(ticket)) return null
+        return withContext(Dispatchers.IO) {
+            currentCoroutineContext().ensureActive()
+            requireOriginalStillBound()
+            if(!bridge.originalLanguageOwned(ticket)) return@withContext null
+            val before=observe() ?: return@withContext null
+            if(before.prefs!=ticket.permit.before) return@withContext null
+            currentCoroutineContext().ensureActive()
+            requireOriginalStillBound()
+            if(!bridge.originalLanguageOwned(ticket)) return@withContext null
+            val committed=prefs.edit().putString("lang",ticket.permit.requestedLang).commit()
+            currentCoroutineContext().ensureActive()
+            requireOriginalStillBound()
+            if(!committed || !bridge.originalLanguageOwned(ticket)) return@withContext null
+            val after=observe() ?: return@withContext null
+            if(after.prefs!=ticket.permit.after ||
+                !BackupPreferenceTransition.verified(before,after,Key.LANG,ticket.permit.requestedLang,true) ||
+                !bridge.originalLanguageOwned(ticket)) return@withContext null
+            LanguageReadback(before,after)
+        }.also {
+            currentCoroutineContext().ensureActive()
+            requireOriginalStillBound()
+            check(bridge.originalLanguageOwned(ticket))
+        }
+    }
+
     companion object {
         private const val ORIGINAL = "cn.levanll.stoveside"
         private fun exactOriginalApp(): StoveApp? {

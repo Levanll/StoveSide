@@ -62,4 +62,23 @@ internal object OriginalBackupSafReview {
     internal fun claimConfirmed(route: OriginalImportActor.Route,picker: BackupDocumentReviewGate.Picker): BackupDocumentReviewGate.Handoff? =
         gate.claimConfirmedForRoute(route,picker)
     internal fun isHandedOff(handoff: BackupDocumentReviewGate.Handoff): Boolean = gate.isHandedOff(handoff)
+    internal fun exactCommitFor(handoff:BackupDocumentReviewGate.Handoff,permit:BackupImportAdmission.CommitPermit):Boolean =
+        gate.exactCommitFor(handoff,permit)
+    internal fun exactStageFor(handoff:BackupDocumentReviewGate.Handoff,admission:BackupImportAdmission,
+        owner:BackupImportAdmission.Owner,permit:BackupImportAdmission.CommitPermit):Boolean =
+        gate.exactStageFor(handoff,admission,owner,permit)
+    internal fun abortBeforeProcess(handoff:BackupDocumentReviewGate.Handoff,claim:OriginalImportActor.Claim):Boolean =
+        gate.abortBeforeProcess(handoff,claim)
+    internal fun abortAfterProcessBeforePhysical(handoff:BackupDocumentReviewGate.Handoff,
+        lease:BackupRuntimeBridge.OriginalProcessOwner)=gate.abortAfterProcessBeforePhysical(handoff,lease)
+    internal fun exactLanguageFor(handoff:BackupDocumentReviewGate.Handoff,permit:BackupImportAdmission.LanguagePermit,
+        attempt:BackupImportAdmission.LanguageAttempt)=gate.exactLanguageFor(handoff,permit,attempt)
+    internal fun exactLanguageReceipt(handoff:BackupDocumentReviewGate.Handoff,receipt:BackupImportAdmission.TrustedLanguageReceipt)=
+        gate.exactLanguageReceipt(handoff,receipt)
+    internal fun exactTerminal(handoff:BackupDocumentReviewGate.Handoff,seal:BackupDocumentReviewGate.TerminalSeal)=
+        gate.exactTerminal(handoff,seal)
+    internal fun clearTerminal(handoff:BackupDocumentReviewGate.Handoff,seal:BackupDocumentReviewGate.TerminalSeal,
+        release:BackupRuntimeBridge.OriginalProcessRelease)=gate.clearTerminal(handoff,seal,release)
+    internal suspend fun runPhysical(handoff:BackupDocumentReviewGate.Handoff,lease:BackupRuntimeBridge.OriginalProcessOwner,
+        adapter:BackupRoomReplacement)=gate.runPhysical(handoff,lease,adapter)
 }

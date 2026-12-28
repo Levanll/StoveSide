@@ -187,6 +187,10 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         historical_vm, previous_vm = reviewed_runtime[vm_path]
         self.assertEqual(previous_vm, "71951d8b89a55c734df157947c56ffa0b48235fb")
         reviewed_runtime[vm_path] = (historical_vm, "55fc25a5d95d45451c11a8d128b95791ca2230cb")
+        lang_path = "app/src/main/java/cn/levanll/stoveside/i18n/I18n.kt"
+        historical_lang, previous_lang = reviewed_runtime[lang_path]
+        self.assertEqual(previous_lang, "898dec8a87f966f27243bc345cf38169b05cdfdf")
+        reviewed_runtime[lang_path] = (historical_lang, "aff8e01a8968538997ab23a4851223fa84276d10")
         for name, expected in PRESERVED.items():
             if name in reviewed_runtime:
                 historical, reviewed = reviewed_runtime[name]
@@ -221,12 +225,16 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         self.assertNotIn(".execSQL(", source)
         self.assertNotIn(".dao()", source)
         for path in source_root.rglob("*.kt"):
-            if path in (binding, source_root / "backup/BackupRuntimeBridge.kt"):
+            if path in (binding, source_root / "backup/BackupRuntimeBridge.kt",
+                        source_root / "backup/BackupRoomReplacement.kt", source_root / "backup/OriginalImportActor.kt"):
                 continue
             self.assertNotIn("OriginalRoomBinding", path.read_text(encoding="utf-8"), str(path))
         bridge = (source_root / "backup/BackupRuntimeBridge.kt").read_text(encoding="utf-8")
         self.assertIn("OriginalRoomBinding.verifyPreflight(observed,this)", bridge)
         self.assertIn("OriginalRoomBinding.verifyOwnedExternal(lease.observation,this)", bridge)
+        room = (source_root / "backup/BackupRoomReplacement.kt").read_text(encoding="utf-8")
+        self.assertIn("OriginalRoomBinding.OwnedAccess", room)
+        self.assertIn("original?.requireStage(admission,owner,permit)", room)
         actor = source_root / "backup/OriginalImportActor.kt"
         actor_source = actor.read_text(encoding="utf-8")
         self.assertIn("OriginalBackupSafReview.cancelRoute(route)", actor_source)
@@ -237,7 +245,9 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         self.assertIn("class Handoff internal constructor()", gate_source)
         self.assertNotIn("class Handoff internal constructor(val admission", gate_source)
         for path in source_root.rglob("*.kt"):
-            if path in (actor, binding, source_root / "backup/OriginalBackupSafReview.kt"):
+            if path in (actor, binding, source_root / "backup/OriginalBackupSafReview.kt",
+                        source_root / "backup/BackupRuntimeBridge.kt", source_root / "backup/BackupDocumentReviewGate.kt",
+                        source_root / "i18n/I18n.kt"):
                 continue
             self.assertNotIn("OriginalImportActor.", path.read_text(encoding="utf-8"), str(path))
 
@@ -266,7 +276,8 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         state_holders = {source_root / "i18n/I18n.kt", source_root / "service/AlarmPrefs.kt"}
         for path in source_root.rglob("*.kt"):
             raw = path.read_text(encoding="utf-8")
-            if path not in (binding, actor, source_root / "backup/OriginalRoomBinding.kt"):
+            if path not in (binding, actor, source_root / "backup/OriginalRoomBinding.kt",
+                            source_root / "backup/BackupDocumentReviewGate.kt"):
                 self.assertNotIn("AndroidBackupPreferenceWriter.originalOwned(", raw, str(path))
             if path in state_holders:
                 self.assertEqual(raw.count("OriginalOrdinaryPreferenceWriter.submit("), 1, str(path))

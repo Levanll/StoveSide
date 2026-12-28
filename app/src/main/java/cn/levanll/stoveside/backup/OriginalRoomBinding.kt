@@ -59,19 +59,19 @@ internal class OriginalRoomBinding private constructor(
 
     private class ReadProbe(val app: StoveApp,val vm: StoveViewModel,val claim: OriginalImportActor.Claim,
         val epoch: BackupRuntimeBridge.ImportPreflight,val writer: AndroidBackupPreferenceWriter,
-        val lang: String,val alarm: String) {
-        fun ownExternal() {
+        @Volatile var lang: String,val alarm: String) {
+        fun ownExternal(preflight:Boolean) {
             check(allWriterCutoverProven()) // cannot manufacture mutation exclusion yet
-            check(OriginalImportActor.currentClaim(claim) && vm.importPromptClear(app) &&
+            check((if(preflight) OriginalImportActor.currentClaim(claim) else OriginalImportActor.workerClaimCurrent(claim)) && vm.importPromptClear(app) &&
                 writer.originalStillOwnedBy(app))
             val manager=checkNotNull(app.getSystemService(NotificationManager::class.java))
             // Any own notification is conservative activity/unknown. Never cancel it.
             check(manager.activeNotifications.isEmpty())
-            check(OriginalImportActor.currentClaim(claim) && vm.importPromptClear(app))
+            check((if(preflight) OriginalImportActor.currentClaim(claim) else OriginalImportActor.workerClaimCurrent(claim)) && vm.importPromptClear(app))
         }
         fun own() {
             check(app.backupRuntime.importPreflightStillValid(epoch))
-            ownExternal()
+            ownExternal(true)
             check(app.backupRuntime.importPreflightStillValid(epoch))
         }
         fun prefs(): Prefs {
@@ -168,12 +168,67 @@ internal class OriginalRoomBinding private constructor(
         return body.getOrThrow()
     }
 
+    /** Concrete original access, minted only under the exact exclusive process owner. */
+    internal class OwnedAccess internal constructor(private val stamp:Any,private val binding:OriginalRoomBinding,
+        private val owner:BackupRuntimeBridge.OriginalProcessOwner,private val rawProbe:Any) {
+        private fun probe():ReadProbe=rawProbe as ReadProbe
+        private fun own() {
+            check(stamp===ownedStamp && binding.stillSameOpenedRoom() &&
+                binding.app.backupRuntime.originalImportStillOwned(owner))
+        }
+        internal fun belongsTo(candidate:BackupRuntimeBridge.OriginalProcessOwner):Boolean = owner===candidate && stamp===ownedStamp
+        internal fun requireStage(admission:BackupImportAdmission,stageOwner:BackupImportAdmission.Owner,
+            permit:BackupImportAdmission.CommitPermit) {
+            own()
+            check(binding.app.backupRuntime.originalCommitStillReserved(owner,permit) &&
+                OriginalImportActor.exactStageFor(owner.observation.claim,admission,stageOwner,permit))
+        }
+        internal fun verifyDatabase(db:StoveDatabase) { own(); check(binding.database===db) }
+        internal fun verifySql(db:StoveDatabase,sql:SupportSQLiteDatabase) {
+            verifyDatabase(db)
+            check(File(checkNotNull(sql.path)).canonicalFile==binding.paths.file.canonical)
+        }
+        internal fun fence():Fence {
+            own()
+            return Fence(owner.epoch,true,true,true,BackupImportAdmission.LiveState.QUIESCENT)
+        }
+        internal fun updateLanguage(lease:BackupRuntimeBridge.OriginalProcessOwner,
+            receipt:BackupImportAdmission.TrustedLanguageReceipt):Boolean {
+            check(Looper.myLooper()===Looper.getMainLooper())
+            if(!belongsTo(lease) || !OriginalImportActor.languagePublished(lease,receipt)) return false
+            own()
+            val raw=receipt.after.effectiveLang
+            if(raw!=(if(I18n.lang==I18n.Lang.EN) "en" else "zh")) return false
+            probe().lang=raw
+            own()
+            return true
+        }
+        internal fun prefs():Prefs {
+            own()
+            val p=probe()
+            val state=checkNotNull(p.writer.observeOriginalRawBlocking(p.app)).prefs
+            check(state.effectiveLang==p.lang && state.effectiveAlarmMode==p.alarm)
+            own()
+            return state
+        }
+    }
+
+    /** No raw database handle exposed; only the concrete original transaction adapter. */
+    internal fun openReplacement(owner:BackupRuntimeBridge.OriginalProcessOwner):BackupRoomReplacement? {
+        if(owner.observation.binding!==this || !owner.observation.belongsTo(readStamp) ||
+            !app.backupRuntime.originalImportStillOwned(owner)) return null
+        val access=OwnedAccess(ownedStamp,this,owner,owner.observation.probe)
+        access.verifyDatabase(database)
+        return BackupRoomReplacement.original(database,access)
+    }
+
     private data class Identity(val dev: Long, val ino: Long, val mode: Int, val uid: Int, val links: Long)
     private data class Entry(val canonical: File, val identity: Identity)
     private data class Paths(val root: Entry, val directory: Entry, val file: Entry)
 
     companion object {
         private val readStamp=Any()
+        private val ownedStamp=Any()
         private const val ORIGINAL = "cn.levanll.stoveside"
 
         private inline fun <T> bounded(body: () -> T): T? = try { body() }
@@ -265,7 +320,7 @@ internal class OriginalRoomBinding private constructor(
                     !observed.binding.stillSameOpenedRoom()) return false
                 val probe=observed.probe as? ReadProbe ?: return false
                 if(probe.claim!==observed.claim || probe.epoch!==observed.epoch) return false
-                probe.ownExternal()
+                probe.ownExternal(false)
                 true
             } catch(e:CancellationException) { throw e }
             catch(_:Exception) { false }

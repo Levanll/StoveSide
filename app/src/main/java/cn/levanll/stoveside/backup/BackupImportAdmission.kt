@@ -629,6 +629,15 @@ internal class BackupImportAdmission {
         return FinishResult.ROLLBACK_REPORTED_EXACT
     }
 
+    @Synchronized internal fun languageReceiptStillOwned(owner:Owner,commit:CommitPermit,
+        permit:LanguagePermit,receipt:TrustedLanguageReceipt):Boolean {
+        val op=owned(owner,Phase.COMMIT_HOLD) ?: return false
+        return op.trusted && op.commit===commit && op.languagePermit===permit &&
+            op.mintedLanguage===receipt && !op.languageFinalAttempted
+    }
+
+    @Synchronized internal fun ownerFinished(owner:Owner):Boolean = current?.owner !== owner
+
     private fun sameTyped(a: Ready,b: Ready): Boolean =
         a.baseline == b.baseline && a.detail != null && a.detail == b.detail && a.v1Projection == b.v1Projection
 
