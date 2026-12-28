@@ -230,6 +230,17 @@ internal object BackupStateWitness {
             req(if (v == null) max[i] == 0L else v >= max[i])
             TableSequence(max[i], v)
         }
+        val baseline = Baseline(
+            fullTypedSha(raw,prefs), projectionDigest(projection), LiveState.QUIESCENT, LiveState.QUIESCENT,
+            Sequences(seqs[0], seqs[1], seqs[2], seqs[3]),
+        )
+        val end = s.fence()
+        if (!acceptedFence(end) || first.epoch !== end.epoch) own()
+        return Result.Ready(baseline, projection, Detail(Collections.unmodifiableMap(raw), prefs))
+    }
+
+    /** Same ordered typed digest as capture; no external caller digest substitution. */
+    private fun fullTypedSha(raw: Map<String,List<Row>>,prefs: Prefs): String {
         val full = Digest("stoveside/full-typed-state/v1")
         for ((name, rs) in raw) {
             full.text(name); full.number(rs.size.toLong())
@@ -244,13 +255,22 @@ internal object BackupStateWitness {
             if (value == null) full.number(0) else { full.number(1); full.cell(value) }
         }
         full.text(prefs.effectiveLang); full.text(prefs.effectiveAlarmMode)
-        val baseline = Baseline(
-            full.finish(), projectionDigest(projection), LiveState.QUIESCENT, LiveState.QUIESCENT,
-            Sequences(seqs[0], seqs[1], seqs[2], seqs[3]),
-        )
-        val end = s.fence()
-        if (!acceptedFence(end) || first.epoch !== end.epoch) own()
-        return Result.Ready(baseline, projection, Detail(Collections.unmodifiableMap(raw), prefs))
+        return full.finish()
+    }
+
+    /**
+     * Plan only from the actual target receipt's complete captured rows and
+     * exact expected preference transition; physical/independent provenance
+     * remains the paired actor's responsibility.
+     */
+    internal fun expectedLanguageTypedSha(target: Result.Ready, expected: Prefs): String? {
+        return try {
+            val detail = target.detail ?: return null
+            if (detail.rows.keys.toList() != plan.map { it.label } ||
+                fullTypedSha(detail.rows,detail.prefs) != target.baseline.typedStateSha256) return null
+            fullTypedSha(detail.rows,expected)
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
     }
 
     private data class Column(val name: String, val type: String = "INTEGER", val nullable: Boolean = false)

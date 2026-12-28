@@ -1,6 +1,10 @@
 package cn.levanll.stoveside.backup
 
 import java.security.MessageDigest
+import java.util.Collections
+import cn.levanll.stoveside.backup.BackupPreferenceTransition.Captured
+import cn.levanll.stoveside.backup.BackupStateWitness.Cell
+import cn.levanll.stoveside.backup.BackupStateWitness.Prefs
 import java.util.concurrent.CancellationException
 import cn.levanll.stoveside.backup.BackupStateWitness.Result.Ready
 
@@ -61,6 +65,19 @@ internal class BackupImportAdmission {
         val requestedLang: String,
     )
 
+    enum class LanguageFinish { VERIFIED_TARGET, UNCONFIRMED, STALE }
+
+    /** Separate fixed-key reservation; not an ordinary preference ticket or receipt. */
+    class LanguagePermit internal constructor(
+        val requestedLang: String,
+        val before: Prefs,
+        val after: Prefs,
+        internal val expectedTypedSha: String,
+        internal val expectedProjectionSha: String,
+    )
+    class LanguageAttempt internal constructor()
+    class TrustedLanguageReceipt internal constructor(val after: Prefs)
+
     /**
      * Values are assertions from a future independently verified archive
      * adapter: not permissions to write or delete files on their own.
@@ -114,6 +131,11 @@ internal class BackupImportAdmission {
         var trustedTerminalAttempted = false
         var mintedTrustedRoom: TrustedRoomReceipt? = null
         var acceptedTrustedTarget: TrustedRoomReceipt? = null
+        var languagePermit: LanguagePermit? = null
+        var languageAttempt: LanguageAttempt? = null
+        var languageTerminalAttempted = false
+        var mintedLanguage: TrustedLanguageReceipt? = null
+        var languageFinalAttempted = false
     }
     private var current: Operation? = null
 
@@ -460,7 +482,7 @@ internal class BackupImportAdmission {
     /**
      * Exact committed terminal receipt consumed once. Preserve the owner
      * and full target detail for later distinct import-language/final-state
-     * proof; no production target release or preference API in this slice.
+     * proof; no production target release or physical preference API in this slice.
      */
     @Synchronized internal fun acceptTrustedTarget(owner: Owner,permit: CommitPermit,
                                                     receipt: TrustedRoomReceipt): FinishResult {
@@ -473,6 +495,109 @@ internal class BackupImportAdmission {
         op.acceptedTrustedTarget=receipt
         op.phase=Phase.COMMIT_HOLD
         return FinishResult.CHECK_COMMITTED_STATE
+    }
+
+    private fun exactPrefs(value: Prefs): Captured? {
+        val expected = value.raw.size
+        if (expected !in 0..2) return null
+        val raw = LinkedHashMap<String,String>()
+        val entries = value.raw.entries.iterator()
+        var count = 0
+        while (entries.hasNext()) {
+            if (count >= 2) return null
+            val entry = entries.next()
+            val text = (entry.value as? Cell.Text)?.value ?: return null
+            if (raw.put(entry.key,text) != null) return null
+            count++
+        }
+        if (count != expected || value.raw.size != expected || raw.size != expected) return null
+        return BackupPreferenceTransition.capture(raw)?.takeIf { it.prefs == value }
+    }
+
+    /**
+     * Pure next-stage planning only. Exact paired process ownership and a
+     * real physical fixed-lang worker are separate activation requirements.
+     */
+    @Synchronized internal fun reserveTrustedLanguage(owner: Owner,commit: CommitPermit,
+        target: TrustedRoomReceipt): LanguagePermit? {
+        val op=owned(owner,Phase.COMMIT_HOLD) ?: return null
+        if (!op.trusted || op.commit !== commit || op.acceptedTrustedTarget !== target ||
+            op.languagePermit != null || target.requestedLang !in listOf("zh","en")) return null
+        val before=exactPrefs(target.terminal.detail?.prefs ?: return null)?.prefs ?: return null
+        val raw=LinkedHashMap(before.raw)
+        raw[BackupPreferenceTransition.Key.LANG.wire]=Cell.Text(target.requestedLang)
+        val after=Prefs(Collections.unmodifiableMap(raw),target.requestedLang,before.effectiveAlarmMode)
+        if (exactPrefs(after) == null) return null
+        val typed=BackupStateWitness.expectedLanguageTypedSha(target.terminal,after) ?: return null
+        val projection=BackupStateWitness.readbackProjectionSha256(BackupV1Decoder.Result.Admitted(
+            target.terminal.v1Projection.copy(settings=BackupSettings(target.requestedLang)))) ?: return null
+        return LanguagePermit(target.requestedLang,before,after,typed,projection).also { op.languagePermit=it }
+    }
+
+    @Synchronized internal fun claimTrustedLanguageAttempt(owner: Owner,commit: CommitPermit,
+        permit: LanguagePermit): LanguageAttempt? {
+        val op=owned(owner,Phase.COMMIT_HOLD) ?: return null
+        if (!op.trusted || op.commit !== commit || op.languagePermit !== permit ||
+            op.languageAttempt != null || op.languageTerminalAttempted) return null
+        return LanguageAttempt().also { op.languageAttempt=it }
+    }
+
+    @Synchronized internal fun languageAttemptStillOwned(owner: Owner,commit: CommitPermit,
+        permit: LanguagePermit,attempt: LanguageAttempt): Boolean {
+        val op=owned(owner,Phase.COMMIT_HOLD) ?: return false
+        return op.trusted && op.commit === commit && op.languagePermit === permit &&
+            op.languageAttempt === attempt && !op.languageTerminalAttempted && op.mintedLanguage == null
+    }
+
+    @Synchronized internal fun markTrustedLanguageUnconfirmed(owner: Owner,commit: CommitPermit,
+        permit: LanguagePermit,attempt: LanguageAttempt): Boolean {
+        if (!languageAttemptStillOwned(owner,commit,permit,attempt)) return false
+        checkNotNull(current).languageTerminalAttempted=true
+        return true
+    }
+
+    /**
+     * Trusted future physical writer only, after one synchronous commit
+     * and actual raw readback/drain under the exact paired process owner.
+     * Constructible captures alone do not prove native persistence.
+     */
+    @Synchronized internal fun mintTrustedLanguageTerminal(owner: Owner,commit: CommitPermit,
+        permit: LanguagePermit,attempt: LanguageAttempt,before: Captured?,after: Captured?,
+        committed: Boolean): TrustedLanguageReceipt? {
+        if (!languageAttemptStillOwned(owner,commit,permit,attempt)) return null
+        val op=checkNotNull(current)
+        op.languageTerminalAttempted=true
+        if (before?.prefs != permit.before || after?.prefs != permit.after ||
+            !BackupPreferenceTransition.verified(before,after,BackupPreferenceTransition.Key.LANG,
+                permit.requestedLang,committed)) return null
+        return TrustedLanguageReceipt(permit.after).also { op.mintedLanguage=it }
+    }
+
+    /**
+     * Release only after a distinct independent actual final full witness,
+     * including verified current logical language and unchanged target rows.
+     * Paired process owner still requires its own exact terminal drain.
+     */
+    @Synchronized internal fun finishTrustedLanguage(owner: Owner,commit: CommitPermit,
+        permit: LanguagePermit,receipt: TrustedLanguageReceipt,fresh: Ready): LanguageFinish {
+        val op=owned(owner,Phase.COMMIT_HOLD) ?: return LanguageFinish.STALE
+        val target=op.acceptedTrustedTarget ?: return LanguageFinish.STALE
+        if (!op.trusted || op.commit !== commit || op.languagePermit !== permit ||
+            op.mintedLanguage !== receipt || !op.languageTerminalAttempted || op.languageFinalAttempted)
+            return LanguageFinish.STALE
+        op.languageFinalAttempted=true
+        val detail=fresh.detail ?: return LanguageFinish.UNCONFIRMED
+        val expected=target.terminal.detail ?: return LanguageFinish.UNCONFIRMED
+        if (fresh === op.trustedPrior || fresh === op.trustedFresh || fresh === target.terminal ||
+            !trustedReady(fresh) || receipt.after != permit.after || detail.rows != expected.rows ||
+            detail.prefs != permit.after || fresh.baseline.sequences != target.terminal.baseline.sequences ||
+            fresh.baseline.typedStateSha256 != permit.expectedTypedSha ||
+            fresh.baseline.v1ProjectionSha256 != permit.expectedProjectionSha ||
+            fresh.v1Projection != target.terminal.v1Projection.copy(settings=BackupSettings(permit.requestedLang)) ||
+            BackupStateWitness.expectedLanguageTypedSha(fresh,detail.prefs) != permit.expectedTypedSha)
+            return LanguageFinish.UNCONFIRMED
+        current=null
+        return LanguageFinish.VERIFIED_TARGET
     }
 
     /**

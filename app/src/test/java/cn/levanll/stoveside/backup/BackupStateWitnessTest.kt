@@ -315,4 +315,120 @@ class BackupStateWitnessTest {
         }))
         hold(Fake(fixture().apply { put("rows:recipes",listOf(r(1,"\uD800","",1,11,12))) }))
     }
+    // Controlled complete typed query fixtures; no actual DB, preferences or physical receipt proof.
+    private data class LanguageFixture(
+        val admission: BackupImportAdmission, val owner: BackupImportAdmission.Owner,
+        val commit: BackupImportAdmission.CommitPermit, val target: BackupImportAdmission.TrustedRoomReceipt,
+        val permit: BackupImportAdmission.LanguagePermit, val rows: Map<String,List<Row>>, val before: Prefs,
+    )
+
+    private fun languageFixture(requested: String = "en", old: Prefs = Prefs(emptyMap(),"zh","sound_vibrate")): LanguageFixture {
+        val rows=fixture()
+        val target=ready(Fake(rows,old))
+        val oldRows=fixture().apply {
+            listOf("rows:recipes","rows:steps","rows:cooks","rows:cook_steps").forEach { put(it,emptyList()) }
+        }
+        val prior=ready(Fake(oldRows,old))
+        val a=BackupImportAdmission()
+        val owner=checkNotNull(a.beginTrustedSelection())
+        val incoming=target.v1Projection.copy(exportedAt=100,settings=BackupSettings(requested))
+        assertTrue(a.reviewBytes(owner,wire(incoming)) is BackupImportAdmission.ReviewResult.Ready)
+        assertTrue(a.confirm(owner,BackupImportAdmission.Choice.REPLACE_WITH_V1))
+        val snapshot=checkNotNull(a.reserveTrustedSnapshot(owner,prior))
+        val writer=checkNotNull(a.claimArchiveAttempt(owner,snapshot))
+        val archived=BackupImportAdmission.SnapshotReceipt("12345678-1234-abcd-ef01-1234567890ab",
+            true,true,"c".repeat(64),"c".repeat(64),prior.baseline.v1ProjectionSha256,prior.baseline.typedStateSha256)
+        assertTrue(a.finishArchiveAttempt(owner,snapshot,writer,archived))
+        assertTrue(a.snapshotCompleted(owner,snapshot,archived))
+        val commit=checkNotNull(a.reserveTrustedCommit(owner,snapshot,ready(Fake(oldRows,old))))
+        val room=checkNotNull(a.claimRoomAttempt(owner,commit))
+        val receipt=checkNotNull(a.mintTrustedRoomTerminal(owner,commit,room,
+            BackupImportAdmission.TransactionObservation.COMMITTED,target))
+        assertNull(a.reserveTrustedLanguage(owner,commit,receipt)) // must accept exact target first
+        assertEquals(BackupImportAdmission.FinishResult.CHECK_COMMITTED_STATE,a.acceptTrustedTarget(owner,commit,receipt))
+        val forged=BackupImportAdmission.TrustedRoomReceipt(receipt.observation,receipt.terminal,receipt.requestedLang)
+        assertNull(a.reserveTrustedLanguage(owner,commit,forged))
+        val permit=checkNotNull(a.reserveTrustedLanguage(owner,commit,receipt))
+        assertNull(a.reserveTrustedLanguage(owner,commit,receipt))
+        return LanguageFixture(a,owner,commit,receipt,permit,rows,old)
+    }
+
+    private fun captured(value: Prefs) = checkNotNull(BackupPreferenceTransition.capture(
+        value.raw.mapValues { (it.value as Cell.Text).value }))
+
+    @Test fun exactLanguageTerminalRequiresOneTrustedAttemptAndFreshFullWitness() {
+        val f=languageFixture()
+        val a=f.admission
+        val x=checkNotNull(a.claimTrustedLanguageAttempt(f.owner,f.commit,f.permit))
+        assertNull(a.claimTrustedLanguageAttempt(f.owner,f.commit,f.permit))
+        assertTrue(a.languageAttemptStillOwned(f.owner,f.commit,f.permit,x))
+        assertNull(a.mintTrustedLanguageTerminal(f.owner,f.commit,f.permit,BackupImportAdmission.LanguageAttempt(),
+            captured(f.permit.before),captured(f.permit.after),true))
+        val receipt=checkNotNull(a.mintTrustedLanguageTerminal(f.owner,f.commit,f.permit,x,
+            captured(f.permit.before),captured(f.permit.after),true))
+        assertFalse(a.markTrustedLanguageUnconfirmed(f.owner,f.commit,f.permit,x))
+        assertNull(a.mintTrustedLanguageTerminal(f.owner,f.commit,f.permit,x,
+            captured(f.permit.before),captured(f.permit.after),true))
+        assertNull(a.beginTrustedSelection())
+        val fresh=ready(Fake(f.rows,f.permit.after))
+        assertEquals(f.permit.expectedTypedSha,fresh.baseline.typedStateSha256)
+        assertNotEquals(f.target.terminal.baseline.typedStateSha256,fresh.baseline.typedStateSha256)
+        val forged=BackupImportAdmission.TrustedLanguageReceipt(receipt.after)
+        assertEquals(BackupImportAdmission.LanguageFinish.STALE,
+            a.finishTrustedLanguage(f.owner,f.commit,f.permit,forged,fresh))
+        assertEquals(BackupImportAdmission.LanguageFinish.VERIFIED_TARGET,
+            a.finishTrustedLanguage(f.owner,f.commit,f.permit,receipt,fresh))
+        assertNotNull(a.beginTrustedSelection())
+    }
+
+    @Test fun sameEffectiveLanguageStillRequiresExplicitRawKeyAndActualPositiveReceipt() {
+        val f=languageFixture("zh")
+        assertTrue(f.permit.before.raw.isEmpty())
+        assertEquals(mapOf("lang" to Cell.Text("zh")),f.permit.after.raw)
+        assertEquals(f.permit.before.effectiveLang,f.permit.after.effectiveLang)
+        assertNotEquals(f.target.terminal.baseline.typedStateSha256,f.permit.expectedTypedSha)
+        val a=f.admission
+        val x=checkNotNull(a.claimTrustedLanguageAttempt(f.owner,f.commit,f.permit))
+        assertNull(a.mintTrustedLanguageTerminal(f.owner,f.commit,f.permit,x,
+            captured(f.permit.before),captured(f.permit.after),false))
+        assertNull(a.mintTrustedLanguageTerminal(f.owner,f.commit,f.permit,x,
+            captured(f.permit.before),captured(f.permit.after),true))
+        assertNull(a.claimTrustedLanguageAttempt(f.owner,f.commit,f.permit))
+        assertNull(a.beginTrustedSelection())
+    }
+
+    @Test fun independentFinalDriftOrPhysicalUncertaintyRemainsHeldWithoutRetry() {
+        val f=languageFixture(old=Prefs(mapOf("alarm_mode" to Cell.Text("notification")),"zh","notification"))
+        val a=f.admission
+        val x=checkNotNull(a.claimTrustedLanguageAttempt(f.owner,f.commit,f.permit))
+        val receipt=checkNotNull(a.mintTrustedLanguageTerminal(f.owner,f.commit,f.permit,x,
+            captured(f.permit.before),captured(f.permit.after),true))
+        val drift=f.rows.toMutableMap().apply {
+            this["sequence"]=listOf(r("cook_steps",41),r("cooks",30),r("recipes",20),r("steps",21))
+        }
+        assertEquals(BackupImportAdmission.LanguageFinish.UNCONFIRMED,
+            a.finishTrustedLanguage(f.owner,f.commit,f.permit,receipt,ready(Fake(drift,f.permit.after))))
+        assertEquals(BackupImportAdmission.LanguageFinish.STALE,
+            a.finishTrustedLanguage(f.owner,f.commit,f.permit,receipt,ready(Fake(f.rows,f.permit.after))))
+        assertNull(a.beginTrustedSelection())
+
+        val g=languageFixture()
+        val other=checkNotNull(g.admission.claimTrustedLanguageAttempt(g.owner,g.commit,g.permit))
+        assertTrue(g.admission.markTrustedLanguageUnconfirmed(g.owner,g.commit,g.permit,other))
+        assertNull(g.admission.mintTrustedLanguageTerminal(g.owner,g.commit,g.permit,other,
+            captured(g.permit.before),captured(g.permit.after),true))
+        assertNull(g.admission.beginTrustedSelection())
+    }
+
+    @Test fun independentFinalAlarmAndRawMismatchNeverQualifiesLanguage() {
+        val f=languageFixture(old=Prefs(mapOf("alarm_mode" to Cell.Text("vibrate")),"zh","vibrate"))
+        val a=f.admission
+        val x=checkNotNull(a.claimTrustedLanguageAttempt(f.owner,f.commit,f.permit))
+        val receipt=checkNotNull(a.mintTrustedLanguageTerminal(f.owner,f.commit,f.permit,x,
+            captured(f.permit.before),captured(f.permit.after),true))
+        val changed=Prefs(mapOf("lang" to Cell.Text("en")),"en","sound_vibrate")
+        assertEquals(BackupImportAdmission.LanguageFinish.UNCONFIRMED,
+            a.finishTrustedLanguage(f.owner,f.commit,f.permit,receipt,ready(Fake(f.rows,changed))))
+        assertNull(a.beginTrustedSelection())
+    }
 }
