@@ -37,6 +37,14 @@ internal class AndroidBackupPreferenceWriter private constructor(
         check(exactOriginalApp() === app && app.backupRuntime === bridge &&
             I18n.peekExistingPreferences(app) === prefs && AlarmPrefs.peekExistingPreferences(app) === prefs)
     }
+    /** Exact original app/bridge witness for the synchronous Main admission. */
+    fun originalStillOwnedBy(app: StoveApp): Boolean {
+        if (originalApp !== app) return false
+        return try { requireOriginalStillBound(); true }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { false }
+    }
+
     enum class Outcome { VERIFIED, COMMIT_FALSE, UNCONFIRMED, WRITE_UNCONFIRMED }
 
     /** The bridge remains the physical lifetime owner across this IO boundary. */

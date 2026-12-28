@@ -88,6 +88,17 @@ REVIEWED_E3D1_RUNTIME = {
     ),
 }
 
+# E3d2 adds only inactive private-state-holder ordinary Main entrypoints.
+# Preserve both historical and E3d1 exact transition pins.
+REVIEWED_E3D2_RUNTIME = {
+    "app/src/main/java/cn/levanll/stoveside/i18n/I18n.kt": (
+        "fcb7f3213ce4a11cdfdcde80200d5c6dc4615919", "898dec8a87f966f27243bc345cf38169b05cdfdf",
+    ),
+    "app/src/main/java/cn/levanll/stoveside/service/AlarmPrefs.kt": (
+        "66fd94b6051744ebf41e8ceb89cd70faa5e18510", "f712d33524a807ae440bde4f5985d68c4dc58b80",
+    ),
+}
+
 def git_blob(path):
     raw = path.read_bytes()
     return hashlib.sha1(f"blob {len(raw)}\0".encode("ascii") + raw).hexdigest()
@@ -166,6 +177,11 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
                          (set(REVIEWED_B1_RUNTIME) | set(REVIEWED_B2_RUNTIME) | set(REVIEWED_E3B2_RUNTIME)))
         reviewed_runtime = {**REVIEWED_B1_RUNTIME, **REVIEWED_B2_RUNTIME, **REVIEWED_E3B2_RUNTIME,
                             **REVIEWED_E3D1_RUNTIME}
+        self.assertEqual(set(REVIEWED_E3D2_RUNTIME), set(REVIEWED_E3D1_RUNTIME))
+        for name, (previous, reviewed) in REVIEWED_E3D2_RUNTIME.items():
+            historical, intermediate = REVIEWED_E3D1_RUNTIME[name]
+            self.assertEqual(previous, intermediate, name)
+            reviewed_runtime[name] = (historical, reviewed)
         for name, expected in PRESERVED.items():
             if name in reviewed_runtime:
                 historical, reviewed = reviewed_runtime[name]
@@ -208,9 +224,24 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         self.assertIn("AlarmPrefs.peekExistingPreferences(app) !== existing", original)
         self.assertIn("AndroidBackupPreferenceWriter(app.backupRuntime,existing,null,app)", original)
         self.assertNotIn("getSharedPreferences(", original)
+        actor = source_root / "backup/OriginalOrdinaryPreferenceWriter.kt"
+        actor_source = actor.read_text(encoding="utf-8")
+        self.assertIn("AndroidBackupPreferenceWriter.originalOwned()", actor_source)
+        self.assertIn("app.backupRuntime.launchPreferenceWriter(", actor_source)
+        self.assertIn("Looper.myLooper() === Looper.getMainLooper()", actor_source)
+        self.assertIn("SupervisorJob() + Dispatchers.Main.immediate", actor_source)
+        self.assertNotIn("?.apply()", actor_source)
+        state_holders = {source_root / "i18n/I18n.kt", source_root / "service/AlarmPrefs.kt"}
         for path in source_root.rglob("*.kt"):
-            if path != binding:
-                self.assertNotIn("AndroidBackupPreferenceWriter.originalOwned(", path.read_text(encoding="utf-8"), str(path))
+            raw = path.read_text(encoding="utf-8")
+            if path not in (binding, actor):
+                self.assertNotIn("AndroidBackupPreferenceWriter.originalOwned(", raw, str(path))
+            if path in state_holders:
+                self.assertEqual(raw.count("OriginalOrdinaryPreferenceWriter.submit("), 1, str(path))
+            else:
+                self.assertNotIn("OriginalOrdinaryPreferenceWriter.submit(", raw, str(path))
+            self.assertNotIn("I18n.setOwned(", raw, str(path))
+            self.assertNotIn("AlarmPrefs.setOwned(", raw, str(path))
 
     def test_original_manifest_retains_backup_and_provider_identity(self):
         source = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")

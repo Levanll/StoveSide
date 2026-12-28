@@ -1,6 +1,9 @@
 package cn.levanll.stoveside.i18n
 
 import android.content.Context
+import cn.levanll.stoveside.backup.BackupPreferenceTransition.Key
+import cn.levanll.stoveside.backup.OriginalOrdinaryPreferenceWriter
+import kotlinx.coroutines.Job
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -43,6 +46,11 @@ object I18n {
         lang = target
         prefs?.edit()?.putString(KEY_LANG, if (target == Lang.EN) "en" else "zh")?.apply()
     }
+
+    /** Inactive until the whole original import/ordinary setter cutover. */
+    internal fun setOwned(target: Lang, report: (OriginalOrdinaryPreferenceWriter.Status) -> Unit): Job? =
+        OriginalOrdinaryPreferenceWriter.submit(Key.LANG, if (target == Lang.EN) "en" else "zh",
+            publish = { lang = target }, report = report)
 
     fun toggle(): Lang {
         set(if (lang == Lang.ZH) Lang.EN else Lang.ZH)

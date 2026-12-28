@@ -1,6 +1,9 @@
 package cn.levanll.stoveside.service
 
 import android.content.Context
+import cn.levanll.stoveside.backup.BackupPreferenceTransition.Key
+import cn.levanll.stoveside.backup.OriginalOrdinaryPreferenceWriter
+import kotlinx.coroutines.Job
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -53,5 +56,16 @@ object AlarmPrefs {
             Mode.NOTIFICATION_ONLY -> "notification"
         }
         prefs?.edit()?.putString(KEY_MODE, raw)?.apply()
+    }
+
+    /** Inactive until the whole original import/ordinary setter cutover. */
+    internal fun setOwned(target: Mode, report: (OriginalOrdinaryPreferenceWriter.Status) -> Unit): Job? {
+        val raw = when (target) {
+            Mode.SOUND_AND_VIBRATE -> "sound_vibrate"
+            Mode.VIBRATE_ONLY -> "vibrate"
+            Mode.NOTIFICATION_ONLY -> "notification"
+        }
+        return OriginalOrdinaryPreferenceWriter.submit(Key.ALARM,raw,
+            publish = { mode = target }, report = report)
     }
 }
