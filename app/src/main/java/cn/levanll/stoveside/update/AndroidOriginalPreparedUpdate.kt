@@ -2,14 +2,19 @@ package cn.levanll.stoveside.update
 
 import android.content.Context
 import android.os.Build
+import android.os.Looper
+import androidx.lifecycle.Lifecycle
+import cn.levanll.stoveside.MainActivity
+import kotlinx.coroutines.flow.StateFlow
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Inactive concrete original updater pre-reservation actor. One retained C2
- * resource, one actual operation Worker, one independent precommit Cleanup.
- * No receiver, platform status capability, commit, UI, or startup recovery here.
+ * resource, one actual operation Worker, one independent pre-reserve Cleanup.
+ * Concrete private status/commit and explicit Continue methods remain dormant:
+ * no manifest receiver declaration, Settings/AppRoot caller or startup recovery.
  */
 internal class AndroidOriginalPreparedUpdate internal constructor(
     context:Context,
@@ -39,6 +44,12 @@ internal class AndroidOriginalPreparedUpdate internal constructor(
     private var grantThread:Thread?=null
     private var grantIssued=false
     private var ownerReady:Ready?=null
+    private var registrationAttempted=false
+    @Volatile private var registration:OriginalInstallCallbackRegistry.Registration?=null
+    private var requestAttempted=false
+    private var issuedSender:AndroidOriginalCommitStatusSender?=null
+    private var commitMarker:AndroidOriginalInstallFenceStore.Receipt?=null
+    private var statusSettled=false
     private val fence=AndroidOriginalInstallFenceStore(app,process,
         AndroidOriginalInstallFenceStore.TerminalAuthority(::grant))
 
@@ -209,19 +220,158 @@ internal class AndroidOriginalPreparedUpdate internal constructor(
         return true
     }
 
-    /** Caller must invoke in the actual operation's structured finally, not
-     * publish Ready as a finished operation. Future same-worker commit path
-     * must first independently settle unused status capability or hold. */
-    internal suspend fun finishPrecommitOperation(worker:OriginalUpdateProcessSession.Worker) {
+    /** Main handoff while the exact originating operation is still attached.
+     * Retain actual private registry before returning to the cancellable IO
+     * worker. No PI, marker mutation or commit on Main. */
+    internal fun registerStatus(current:Ready):Boolean {
+        if(Looper.myLooper()!==Looper.getMainLooper()||!gate.compareAndSet(false,true))return false
+        try {
+            val worker=origin?:return false
+            if(ownerReady!==current||registrationAttempted||cleanupAttempted||
+                current.status.worker!==worker||!own(worker,OriginalUpdateProcessSession.Kind.Operation)||
+                process!==AndroidOriginalUpdateProcess.session||!process.isLive(ticket))return false
+            registrationAttempted=true
+            checkConsent(worker,current.consent)
+            val actual=AndroidOriginalInstallCallbacks.registry.register(current.status)?:return false
+            registration=actual // retained before any later checkpoint/handoff
+            checkConsent(worker,current.consent)
+            return true
+        } finally {gate.set(false)}
+    }
+
+    /** Same exact originating Job, exact registered Ready and one actual PI.
+     * Durable CommitAttempted precedes the existing irreversible reservation;
+     * no UI launch or installed result from this call. */
+    internal suspend fun issueAndRequest(worker:OriginalUpdateProcessSession.Worker,current:Ready):
+        OriginalPackageSessionStage.CommitResult {
+        val denied=OriginalPackageSessionStage.CommitResult.NotAdmitted
+        if(!own(worker,OriginalUpdateProcessSession.Kind.Operation)||!worker.exactActualJob()||
+            !gate.compareAndSet(false,true))return denied
+        try {
+            val reg=registration?:return denied
+            val claim=ownClaim?:return denied
+            if(ownerReady!==current||origin!==worker||requestAttempted||cleanupAttempted||
+                current.status!==reg.admission||reg.worker!==worker||
+                current.lease!==lease||current.receipt!==latest||!current.consent.matchesLive(accepted))return denied
+            requestAttempted=true
+            checkConsent(worker,current.consent)
+            val sender=binding.issueStatus(worker,current.consent,accepted,app,reg,inspector)?:return denied
+            issuedSender=sender // actual registry retains PI even if handoff is later cancelled
+            checkConsent(worker,current.consent)
+            val held=current.receipt.observation as? OriginalInstallFenceWire.Observation.Held?:return denied
+            val id=held.known?.sessionId?:return denied
+            if(held.stage!=OriginalInstallFenceWire.Stage.ReadySourceCleared||held.claim!=claim||
+                id!=reg.address.sessionId)return denied
+            checkConsent(worker,current.consent)
+            val receipt=current.lease.writeCommitAttempted(worker,current.receipt,
+                OriginalInstallFenceWire.CommitAttempted(claim.token,id))
+            commitMarker=receipt;latest=receipt // exact durable result BEFORE revoke check
+            checkConsent(worker,current.consent)
+            return binding.requestCommit(worker,current.consent,accepted,inspector,current.retired,
+                current.lease,receipt,sender)
+        } finally {gate.set(false)}
+    }
+
+    /** Caller invokes in the originating actual Job's structured finally,
+     * even after cancellation. Exact unused capability is physically settled
+     * on that same Job. A reserved result is always held, never generic cleanup. */
+    internal suspend fun finishOperation(worker:OriginalUpdateProcessSession.Worker,primary:Throwable?=null) {
         if(!own(worker,OriginalUpdateProcessSession.Kind.Operation)||!worker.exactActualJob()||
             !gate.compareAndSet(false,true)){worker.unconfirmed();return}
         try {
-            if(origin!==worker||worker.hasCommitReservation()||worker.hasStatusCapabilityRisk()) {
+            if(origin!==worker){worker.unconfirmed();return}
+            val reg=registration
+            if(worker.hasCommitReservation()) {
+                if(reg==null||commitMarker==null||issuedSender==null||
+                    !worker.hasStatusCapabilityRisk()||!process.isCommitRiskHeld())worker.unconfirmed()
+                return // irreversible, no source/session/PI/marker cleanup
+            }
+            if(process.isCommitRiskHeld()){worker.unconfirmed();return}
+            if(reg!=null) {
+                if(worker.hasStatusCapabilityRisk()) {
+                    val cleared=if(reg.hasUnusedCapability(worker))
+                        AndroidOriginalCommitStatusSender.cancelUnused(app,reg,worker)
+                    else if(reg.verifyNoAcquisition(worker)) {
+                        val exact=worker.confirmUnusedStatusCancellation(reg)
+                        if(exact)reg.markUnusedReleased(worker)
+                        exact
+                    } else false
+                    if(!cleared){worker.unconfirmed();return}
+                }
+                // A claimIssue/retire interleaving before any risk was entered
+                // must not invent a capability or reopen issuance.
+                reg.refuseBeforeRisk(worker)
+                if(!reg.mayDrop()){worker.unconfirmed();return}
+                statusSettled=true
+            } else if(worker.hasStatusCapabilityRisk()) {
                 worker.unconfirmed();return
             }
             if(!captureKnown(worker))return
             worker.retained()
+        } catch(t:Throwable) {
+            worker.unconfirmed()
+            throw primary?.let{merge(it,t)}?:t
         } finally {gate.set(false)}
+    }
+
+    /** Main exact registration revocation before actual Cleanup or root
+     * disposal; safe precommit old registration can drop, reserved stays. */
+    internal fun retireRegisteredUi() {
+        check(Looper.myLooper()===Looper.getMainLooper())
+        registration?.let{AndroidOriginalInstallCallbacks.registry.retire(it)}
+    }
+
+    /** Only genuine coordinator-delivered reserved completion can unlock
+     * presentation of an explicit pending offer. No terminal clearance. */
+    internal fun acceptReservedDrain(report:OriginalUpdateProcessSession.Drained):Boolean {
+        check(Looper.myLooper()===Looper.getMainLooper())
+        val reg=registration?:return false
+        return report.worker===origin&&report.worker.hasCommitReservation()&&reg.actualDrain(report)
+    }
+
+    internal fun callbackSignal():StateFlow<OriginalInstallCallbackRegistry.Signal>? {
+        check(Looper.myLooper()===Looper.getMainLooper())
+        return registration?.signal
+    }
+
+    internal fun pendingOffer():OriginalInstallCallbackRegistry.PendingOffer? {
+        check(Looper.myLooper()===Looper.getMainLooper())
+        return registration?.pendingOffer()
+    }
+
+    internal fun observedTerminal():OriginalInstallCallbackRegistry.TerminalObservation? {
+        check(Looper.myLooper()===Looper.getMainLooper())
+        return registration?.terminalObservation()
+    }
+
+    enum class ContinueResult { NotAdmitted, Unavailable, LaunchReturned }
+
+    private fun resumed(activity:MainActivity):Boolean =
+        Looper.myLooper()===Looper.getMainLooper()&&Build.VERSION.SDK_INT==34&&
+            activity.applicationContext===app&&activity.packageName=="cn.levanll.stoveside"&&
+            !activity.isFinishing&&!activity.isDestroyed&&activity.lifecycle.currentState==Lifecycle.State.RESUMED
+
+    /** Future exact current Settings view invokes this ONLY on a fresh explicit
+     * user click. No automatic/pending callback launch, no broad resolver
+     * fallback. Returned Activity request is not installed-success. */
+    internal fun continueInstall(activity:MainActivity,expectedOffer:OriginalInstallCallbackRegistry.PendingOffer):ContinueResult {
+        if(!resumed(activity))return ContinueResult.NotAdmitted
+        val reg=registration?:return ContinueResult.NotAdmitted
+        if(expectedOffer.registration!==reg||reg.pendingOffer()!==expectedOffer)return ContinueResult.NotAdmitted
+        val recipient=AndroidOriginalInstallerRecipient(app)
+        return try {
+            val request=expectedOffer.request
+            val exact=recipient.resolve(request)?:return ContinueResult.Unavailable
+            val intent=recipient.confirmationIntent(request,exact)?:return ContinueResult.Unavailable
+            if(!resumed(activity)||reg.pendingOffer()!==expectedOffer)return ContinueResult.NotAdmitted
+            if(reg.consumeOffer(expectedOffer)!==request)return ContinueResult.NotAdmitted
+            // No observer callback between consuming the private exact offer
+            // and this current resumed Activity call. Never retry on throw.
+            if(!resumed(activity))return ContinueResult.NotAdmitted
+            activity.startActivity(intent)
+            ContinueResult.LaunchReturned
+        } catch(e:CancellationException){throw e}
+        catch(_:Exception){ContinueResult.Unavailable}
     }
 
     private fun sourceState():OriginalPrivateApkStage.PhysicalDisposition =
@@ -253,8 +403,10 @@ internal class AndroidOriginalPreparedUpdate internal constructor(
         val current=attempt?:return null
         val held=receipt.observation as? OriginalInstallFenceWire.Observation.Held?:return null
         if(receipt!==latest||receipt.owner!==lease||held.claim!=ownClaim||
-            held.stage==OriginalInstallFenceWire.Stage.CommitAttempted||
             held.known!=(known?.observation as? OriginalInstallFenceWire.Observation.Held)?.known)return null
+        if(held.stage==OriginalInstallFenceWire.Stage.CommitAttempted&&
+            (commitMarker!==receipt||!statusSettled||origin?.hasCommitReservation()!=false||
+                process.isCommitRiskHeld()||registration?.precommitDropped()!=true))return null
         if(!binding.cleanup(worker){
             sourceState()==OriginalPrivateApkStage.PhysicalDisposition.Cleared&&
                 inspector.installedObservation()==expected.installed&&
@@ -269,7 +421,8 @@ internal class AndroidOriginalPreparedUpdate internal constructor(
         if(!own(worker,OriginalUpdateProcessSession.Kind.Cleanup)||!worker.exactActualJob()||
             !gate.compareAndSet(false,true)){worker.unconfirmed();return false}
         try {
-            if(cleanupAttempted||origin?.isPhysicallyAttached()==true||
+            if(cleanupAttempted||origin?.isPhysicallyAttached()==true||origin?.hasCommitReservation()==true||
+                registration?.let{!statusSettled||!it.precommitDropped()}==true||
                 worker.hasCommitReservation()||worker.hasStatusCapabilityRisk()||process.isCommitRiskHeld()) {
                 worker.unconfirmed();return false
             }

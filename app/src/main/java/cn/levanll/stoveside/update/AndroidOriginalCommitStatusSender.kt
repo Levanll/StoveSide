@@ -78,52 +78,93 @@ internal class AndroidOriginalCommitStatusSender private constructor(
         /** Only exact actor on its actual attached Job. A future nonexported
          * manifest receiver must independently be installed and enabled.
          * No update/cancel-current, implicit address, one-shot or retry. */
+        /** Exact live C1 before/after ordinary effects, including throw.
+         * Acquisitions below separately retain exact physical evidence before
+         * their next revocation checkpoint. No guard on mandatory cleanup. */
+        internal fun <T> normalEffect(checkpoint:()->Unit,effect:()->T):T {
+            checkpoint()
+            val value=try{effect()}catch(t:Throwable){
+                try{checkpoint()}catch(late:Throwable){throw merge(t,late)}
+                throw t
+            }
+            checkpoint()
+            return value
+        }
+
+        private fun merge(first:Throwable,next:Throwable):Throwable {
+            if(first===next)return first
+            fun priority(t:Throwable)=when{t !is Exception->3;t is CancellationException->2;else->1}
+            return if(priority(next)>priority(first)){next.addSuppressed(first);next}
+                else{first.addSuppressed(next);first}
+        }
+
         internal suspend fun issue(context:Context,registration:OriginalInstallCallbackRegistry.Registration,
-            worker:OriginalUpdateProcessSession.Worker,inspector:AndroidOriginalArchiveInspector):AndroidOriginalCommitStatusSender? {
+            worker:OriginalUpdateProcessSession.Worker,inspector:AndroidOriginalArchiveInspector,
+            consent:OriginalArchiveEligibilityOwner.CommitConsent,accepted:OriginalArchiveEligibilityOwner.Accepted):AndroidOriginalCommitStatusSender? {
             val app=context.applicationContext
             val address=registration.address
-            if(!validContext(app,address)||!worker.exactActualJob()||!registration.claimIssue(worker))return null
+            fun checkpoint(){worker.checkpoint();consent.requireLive(accepted)}
+            if(!worker.exactActualJob()||!normalEffect(::checkpoint){validContext(app,address)}||
+                !registration.claimIssue(worker))return null
             try {
-                worker.checkpoint()
                 val info=try {
-                    @Suppress("DEPRECATION")
-                    app.packageManager.getReceiverInfo(address.component,0)
+                    normalEffect(::checkpoint){
+                        @Suppress("DEPRECATION")
+                        app.packageManager.getReceiverInfo(address.component,0)
+                    }
                 } catch(e:CancellationException) {throw e}
                 catch(_:Exception) {registration.refuseBeforeRisk(worker);return null}
-                worker.checkpoint()
                 if(info.packageName!=app.packageName||info.name!=address.component.className||
                     !info.enabled||info.exported||info.applicationInfo?.enabled!=true||
                     info.applicationInfo?.uid!=Process.myUid()||info.applicationInfo?.packageName!=app.packageName||
                     info.permission!=null) {
                     registration.refuseBeforeRisk(worker);return null
                 }
-                if(!inspector.canIssueStatus(registration.admission,worker)) {
+                if(!normalEffect(::checkpoint){inspector.canIssueStatus(registration.admission,worker)}) {
                     registration.refuseBeforeRisk(worker);return null
                 }
+                checkpoint()
                 if(!worker.beforeStatusCapability(registration)) {
                     registration.refuseBeforeRisk(worker);return null
                 }
-                worker.checkpoint()
+                checkpoint()
                 if(!registration.beginLookup(worker))throw CancellationException("Original status lookup invalidated")
-                if(existing(app,address)!=null)throw IOException("Original status address occupied")
-                if(!registration.confirmLookupAbsent(worker))throw IOException("Original status lookup unconfirmed")
-                worker.checkpoint()
+                // NO_CREATE lookup has no acquisition. Record its exact null
+                // before a later consent/Worker checkpoint can revoke.
+                val prior=try{existing(app,address)}catch(t:Throwable){
+                    try{checkpoint()}catch(late:Throwable){throw merge(t,late)}
+                    throw t
+                }
+                if(prior!=null){checkpoint();throw IOException("Original status address occupied")}
+                val recorded=registration.confirmLookupAbsent(worker)
+                checkpoint()
+                if(!recorded)throw IOException("Original status lookup unconfirmed")
+                val base=address.baseIntent()
+                checkpoint()
                 if(!registration.beginCreate(worker))throw CancellationException("Original status issue invalidated")
-                val pending=checkNotNull(PendingIntent.getBroadcast(app,0,address.baseIntent(),PendingIntent.FLAG_MUTABLE))
+                // Last consent check precedes the exact local acquisition CAS
+                // and immediately following actual call; no callback/suspension.
+                val pending=try{checkNotNull(PendingIntent.getBroadcast(app,0,base,PendingIntent.FLAG_MUTABLE))}
+                catch(t:Throwable){
+                    try{checkpoint()}catch(late:Throwable){throw merge(t,late)}
+                    throw t
+                }
                 // Retain exact returned object BEFORE validation/checkpoint so
                 // structured cleanup can still find it if issue is cancelled.
-                if(!registration.retainCapability(worker,pending))throw IOException("Original status ownership unconfirmed")
-                if(!own(pending,app.packageName))throw IOException("Original status creator unavailable")
-                worker.checkpoint()
+                if(!registration.retainCapability(worker,pending)){worker.unconfirmed();throw IOException("Original status ownership unconfirmed")}
+                if(!normalEffect(::checkpoint){own(pending,app.packageName)})throw IOException("Original status creator unavailable")
                 return AndroidOriginalCommitStatusSender(registration,pending)
             } catch(t:Throwable) {
-                if(registration.hasStatusRisk(worker)) {
-                    if(registration.verifyNoAcquisition(worker)) {
-                        if(worker.confirmUnusedStatusCancellation(registration))registration.markUnusedReleased(worker)
-                        else worker.unconfirmed()
-                    } else if(t !is CancellationException||!registration.hasUnusedCapability(worker))worker.unconfirmed()
-                } else registration.refuseBeforeRisk(worker)
-                if(t is CancellationException||t !is Exception)throw t
+                var terminal=t
+                try {
+                    if(registration.hasStatusRisk(worker)) {
+                        if(registration.verifyNoAcquisition(worker)) {
+                            if(worker.confirmUnusedStatusCancellation(registration))registration.markUnusedReleased(worker)
+                            else worker.unconfirmed()
+                        } else if(t !is CancellationException||!registration.hasUnusedCapability(worker))worker.unconfirmed()
+                    } else registration.refuseBeforeRisk(worker)
+                } catch(cleanup:Throwable){worker.unconfirmed();terminal=merge(terminal,cleanup)}
+                if(terminal is CancellationException||terminal !is Exception)throw terminal
                 return null
             }
         }

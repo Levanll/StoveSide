@@ -10,6 +10,9 @@ import android.os.Process
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Bounded reduced observations only, no callback/drain/launch authority.
  * Actual registry supplies exactly parsed current capability observations. */
@@ -54,6 +57,9 @@ internal class OriginalInstallCallbackRegistry(
 ) {
     private val current=AtomicReference<Registration?>(null)
 
+    /** Opaque Main observation-change signal only, no status/Intent/authority. */
+    internal class Signal internal constructor()
+
     internal class Registration internal constructor(
         private val registry:OriginalInstallCallbackRegistry,
         internal val admission:AndroidOriginalInstallFenceStore.StatusAdmission,
@@ -77,10 +83,20 @@ internal class OriginalInstallCallbackRegistry(
         private var drained:OriginalUpdateProcessSession.Completion?=null
         private var offered=false
         private var offer:PendingOffer?=null
+        private val _signal=MutableStateFlow(Signal())
+        internal val signal:StateFlow<Signal> = _signal.asStateFlow()
+        private fun changed(){_signal.value=Signal()}
 
         private fun current()=registry.current.get()===this
-        internal fun claimIssue(actual:OriginalUpdateProcessSession.Worker):Boolean =
-            worker===actual&&current()&&!retired.get()&&issueAttempted.compareAndSet(false,true)&&current()&&!retired.get()
+        internal fun claimIssue(actual:OriginalUpdateProcessSession.Worker):Boolean {
+            if(worker!==actual||!current()||retired.get()||!issueAttempted.compareAndSet(false,true))return false
+            if(current()&&!retired.get())return true
+            // Sole claim lost to exact Main retirement before it could enter
+            // status risk/lookup/create. No native effect can follow false.
+            if(acquisition.get()==Acquisition.NotStarted&&pendingCapability.get()==null&&
+                !actual.hasCommitReservation()&&!registry.process.isStatusCapabilityHeld())unusedReleased.set(true)
+            return false
+        }
         internal fun hasStatusRisk(actual:OriginalUpdateProcessSession.Worker):Boolean =
             worker===actual&&current()&&registry.process.isStatusCapabilityHeld()
         internal fun issueClaimedBy(actual:OriginalUpdateProcessSession.Worker):Boolean =
@@ -163,10 +179,19 @@ internal class OriginalInstallCallbackRegistry(
                 !registry.process.isStatusCapabilityHeld()&&!actual.hasCommitReservation())unusedReleased.set(true)
         }
 
-        internal fun retireUi() {
+        internal fun retireUi(publish:Boolean=true) {
             registry.requireMain()
             retired.set(true);offer=null
+            if(publish)changed()
         }
+
+        internal fun publishRetired() {
+            registry.requireMain()
+            check(retired.get())
+            changed()
+        }
+        internal fun precommitDropped():Boolean=retired.get()&&!current()&&mayDrop()
+
         internal fun mayDrop():Boolean =
             !worker.hasCommitReservation()&&pendingCapability.get()==null&&
                 (!issueAttempted.get()||unusedReleased.get())&&!registry.process.isStatusCapabilityHeld()
@@ -187,15 +212,17 @@ internal class OriginalInstallCallbackRegistry(
             } catch(t:Throwable) {
                 observations.poison();offer=null
                 if(t is CancellationException||t !is Exception)throw t
+            } finally {
+                if(observations.pending()==null)offer=null
+                changed()
             }
-            if(observations.pending()==null)offer=null
         }
 
         internal fun actualDrain(report:OriginalUpdateProcessSession.Drained):Boolean {
             registry.requireMain()
             if(!current()||drained!=null||!registry.process.consumeReservedDrain(report,worker))return false
             drained=report.completion
-            if(report.retired)retireUi()
+            if(report.retired)retireUi() else changed()
             return true
         }
 
@@ -267,8 +294,11 @@ internal class OriginalInstallCallbackRegistry(
         requireMain()
         if(current.get()!==registration)return
         process.retire(registration.worker.ticket) // exact Worker invalidate vs final reserve CAS
-        registration.retireUi()
+        // Signal only after exact Main retirement and possible old current
+        // drop. A synchronous observer cannot start cleanup in the gap.
+        registration.retireUi(publish=false)
         if(registration.mayDrop())current.compareAndSet(registration,null)
+        registration.publishRetired()
     }
 }
 

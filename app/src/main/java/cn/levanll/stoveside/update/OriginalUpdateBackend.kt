@@ -60,6 +60,57 @@ internal class OriginalUpdateWorkerBinding(private val unboundQuarantine: () -> 
         }
     }
 
+    /** The only suspending-bound call sites are these concrete native
+     * methods: their coroutine operations are exact current Job checks,
+     * never Main handoff/withContext. Any actual thread/Job change holds. */
+    internal suspend fun issueStatus(worker:OriginalUpdateProcessSession.Worker,
+        consent:OriginalArchiveEligibilityOwner.CommitConsent,accepted:OriginalArchiveEligibilityOwner.Accepted,
+        context:Context,registration:OriginalInstallCallbackRegistry.Registration,
+        inspector:AndroidOriginalArchiveInspector):AndroidOriginalCommitStatusSender? =
+        bindActual(worker,consent,accepted) {
+            AndroidOriginalCommitStatusSender.issue(context,registration,worker,inspector,consent,accepted)
+        }
+
+    internal suspend fun requestCommit(worker:OriginalUpdateProcessSession.Worker,
+        consent:OriginalArchiveEligibilityOwner.CommitConsent,accepted:OriginalArchiveEligibilityOwner.Accepted,
+        inspector:AndroidOriginalArchiveInspector,retired:AndroidOriginalArchiveInspector.SourceRetirement,
+        lease:AndroidOriginalInstallFenceStore.Lease,receipt:AndroidOriginalInstallFenceStore.Receipt,
+        sender:AndroidOriginalCommitStatusSender):OriginalPackageSessionStage.CommitResult {
+        worker.checkpoint();consent.requireLive(accepted)
+        // Actual inspector consumes the one-use C1 inside its final gate;
+        // do not apply the preclaim live predicate after that consumption.
+        return bindActual(worker,null,null) {
+            inspector.requestRetiredCommit(retired,consent,lease,receipt,worker,sender)
+        }
+    }
+
+    private suspend fun <T> bindActual(worker:OriginalUpdateProcessSession.Worker,
+        consent:OriginalArchiveEligibilityOwner.CommitConsent?,accepted:OriginalArchiveEligibilityOwner.Accepted?,
+        block:suspend ()->T):T {
+        if(!worker.exactActualJob())throw CancellationException("Original exact native worker unavailable")
+        val slot=Slot(worker,Thread.currentThread(),consent,accepted)
+        slot.checkpoint()
+        if(!active.compareAndSet(null,slot)) {
+            worker.unconfirmed();throw IllegalStateException("Original native binding already active")
+        }
+        var primary:Throwable?=null
+        try {
+            slot.checkpoint()
+            return block()
+        } catch(t:Throwable){primary=t;throw t}
+        finally {
+            val exact=slot.thread===Thread.currentThread()&&worker.exactActualJob()
+            val detached=active.compareAndSet(slot,null)
+            if(!exact||!detached) {
+                worker.unconfirmed()
+                val failure=IllegalStateException("Original native binding changed")
+                val old=primary
+                if(old!=null){old.addSuppressed(failure);throw old}
+                throw failure
+            }
+        }
+    }
+
     /** Exact bound worker, not merely an active handle from another actor.
      * Future native commit caller must keep this same non-suspending slot. */
     internal fun exactCommitWorker(worker:OriginalUpdateProcessSession.Worker):Boolean {

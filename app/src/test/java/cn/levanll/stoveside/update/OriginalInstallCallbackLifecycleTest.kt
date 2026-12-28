@@ -2,6 +2,8 @@ package cn.levanll.stoveside.update
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.CancellationException
 
 /** Pure bounded observation semantics only. No Android receiver or authority. */
 class OriginalInstallCallbackLifecycleTest {
@@ -56,5 +58,40 @@ class OriginalInstallCallbackLifecycleTest {
         assertTrue(methods.none { method->method.parameterTypes.any { typed.isAssignableFrom(it) } })
         assertTrue(methods.any { method->method.name.startsWith("receiveExact")&&
             method.parameterTypes.size==1&&method.parameterTypes[0]==android.content.Intent::class.java })
+    }
+
+    @Test fun exactStatusNormalGuardRefusesBeforeEffectAndAfterDelayedRevocation() {
+        val events=ArrayList<String>()
+        var live=false
+        val revoked=CancellationException("synthetic C1 revoked")
+        fun checkpoint(){events.add("check");if(!live)throw revoked}
+        try {
+            AndroidOriginalCommitStatusSender.normalEffect(::checkpoint){events.add("effect")}
+            fail("revoked effect admitted")
+        } catch(t:Throwable){assertSame(revoked,t)}
+        assertEquals(listOf("check"),events)
+        events.clear();live=true
+        try {
+            AndroidOriginalCommitStatusSender.normalEffect(::checkpoint){events.add("effect");live=false}
+            fail("revoked result admitted")
+        } catch(t:Throwable){assertSame(revoked,t)}
+        assertEquals(listOf("check","effect","check"),events)
+    }
+
+    @Test fun exactStatusNormalGuardPreservesFatalThenCancellationPriorityOnThrow() {
+        val revoked=CancellationException("synthetic revoke")
+        for(primary in listOf<Throwable>(IOException("synthetic PM"),AssertionError("synthetic fatal"))) {
+            var live=true
+            try {
+                AndroidOriginalCommitStatusSender.normalEffect({if(!live)throw revoked}) {
+                    live=false;throw primary
+                }
+                fail("status failure published")
+            } catch(t:Throwable) {
+                val expected=if(primary is Error)primary else revoked
+                assertSame(expected,t)
+                assertTrue(t.suppressed.any{it===(if(primary is Error)revoked else primary)})
+            }
+        }
     }
 }
