@@ -38,6 +38,10 @@ internal class AndroidOriginalArchiveInspector(
     private var stagedAccepted:OriginalArchiveEligibilityOwner.Accepted?=null
     private var stagedKnownReceipt:AndroidOriginalInstallFenceStore.Receipt?=null
     private var stagedStatusAdmission:AndroidOriginalInstallFenceStore.StatusAdmission?=null
+    private var preparationAttempt:PreparationAttempt?=null
+    private var preparationStarted=false
+    private var preparationUnconfirmed=false
+    private var stagedAllocation:AndroidOriginalInstallFenceStore.AllocationAdmission?=null
     private var finalCommitAttempted=false
     private var finalCommitWorker:OriginalUpdateProcessSession.Worker?=null
     private var finalCommitFresh:OriginalPackageSessionStage.FreshReadback?=null
@@ -47,8 +51,25 @@ internal class AndroidOriginalArchiveInspector(
     private var retiredStageWitness:RetiredStageWitness?=null
     private var retiredStageAttempt=RetiredStageAttempt()
 
+    /** Exact one preparation actor token retained before any Session effect. */
+    internal class PreparationAttempt internal constructor(
+        internal val accepted:OriginalArchiveEligibilityOwner.Accepted,
+        internal val source:OriginalPrivateApkStage.Receipt,
+        private val originatingWorker:OriginalUpdateProcessSession.Worker,
+    ) {
+        internal fun belongsTo(worker:OriginalUpdateProcessSession.Worker):Boolean = originatingWorker===worker
+    }
     /** Opaque exact OS session ownership, not an install/commit permit. */
     internal class PreparedInstallSession internal constructor()
+    /** Actual stage-local report and historical durable Known reference only;
+     * no aggregate/marker/terminal clearance authority. */
+    internal data class PreparationDisposition(val session:OriginalPackageSessionStage.PhysicalDisposition,
+        val known:AndroidOriginalInstallFenceStore.Receipt?)
+    internal sealed interface PreparationResult {
+        class Ready(val prepared:PreparedInstallSession,val known:AndroidOriginalInstallFenceStore.Receipt):PreparationResult
+        class Refused(val physical:PreparationDisposition):PreparationResult
+        data object NotAdmitted:PreparationResult
+    }
 
     /** Source physically retired while exact prepared Session stays owned.
      * Verified file is a historical pre-disposal witness, NOT a live file
@@ -90,12 +111,12 @@ internal class AndroidOriginalArchiveInspector(
     internal fun physicalDisposition(receipt: OriginalPrivateApkStage.Receipt?):
         OriginalPrivateApkStage.PhysicalDisposition =
         serialized(OriginalPrivateApkStage.PhysicalDisposition.Unavailable) {
-            if (stagedInstall != null) OriginalPrivateApkStage.PhysicalDisposition.Unavailable
+            if (stageBlocksSource()) OriginalPrivateApkStage.PhysicalDisposition.Unavailable
             else stage.physicalDisposition(receipt)
         }
     internal fun discard(receipt: OriginalPrivateApkStage.Receipt): OriginalPrivateApkStage.Result =
         serialized(OriginalPrivateApkStage.Result.NotAdmitted) {
-            if (stagedInstall != null) OriginalPrivateApkStage.Result.NotAdmitted
+            if (stageBlocksSource()) OriginalPrivateApkStage.Result.NotAdmitted
             else stage.discard(receipt)
         }
 
@@ -232,13 +253,13 @@ internal class AndroidOriginalArchiveInspector(
      * Debug evidence can be observed but cannot supply production eligibility. */
     internal fun archiveObservation(receipt: OriginalPrivateApkStage.Receipt): SignedObservation? =
         serialized<SignedObservation?>(null) {
-            if (stagedInstall != null) null else safe { signedArchive(receipt) }
+            if (stageBlocksSource()) null else safe { signedArchive(receipt) }
         }
 
     /** Flags zero deliberately expose metadata only, never signature evidence. */
     internal fun unsignedMetadataOnly(receipt: OriginalPrivateApkStage.Receipt): MetadataOnly? =
         serialized<MetadataOnly?>(null) {
-            if (stagedInstall != null) null else safe { exactArchive(receipt,0)?.let { metadata(it) } }
+            if (stageBlocksSource()) null else safe { exactArchive(receipt,0)?.let { metadata(it) } }
         }
 
     /** Production current installed witness; no debug pin override or rotation history. */
@@ -250,7 +271,7 @@ internal class AndroidOriginalArchiveInspector(
      * independently pinned full singleton current signer may pass. */
     internal fun verify(receipt: OriginalPrivateApkStage.Receipt): VerifiedInputs? =
         serialized<VerifiedInputs?>(null) {
-            if (stagedInstall != null) null else safe { verifyExact(receipt) }
+            if (stageBlocksSource()) null else safe { verifyExact(receipt) }
         }
 
     private fun verifyExact(receipt: OriginalPrivateApkStage.Receipt): VerifiedInputs? {
@@ -270,81 +291,115 @@ internal class AndroidOriginalArchiveInspector(
         ), receipt.file)
     }
 
-    /** Inactive native session copy, no commit. Future Main C1/worker owner
-     * must explicitly admit this exact current Accepted before calling, bind
-     * checkpoint and quarantine, and retain both file and session until cleanup.
-     * Debug production admission remains impossible. */
-    internal fun prepareInstallSession(
-        accepted: OriginalArchiveEligibilityOwner.Accepted,
-        receipt: OriginalPrivateApkStage.Receipt,
-        worker:OriginalUpdateProcessSession.Worker,
-        lease:AndroidOriginalInstallFenceStore.Lease,
-        claimReceipt:AndroidOriginalInstallFenceStore.Receipt,
-    ): PreparedInstallSession? = serialized<PreparedInstallSession?>(null) {
-        safe {
-            if (stagedInstall != null || accepted.download !== ticket ||
-                accepted.file != receipt.file || app.packageName != PACKAGE||Build.VERSION.SDK_INT!=34||
-                worker.kind!=OriginalUpdateProcessSession.Kind.Operation||commitBinding?.exactCommitWorker(worker)!=true)
-                return@safe null
-            // Read-only permission gate. No permission request/setting/automatic continuation.
-            if (Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) return@safe null
-            val verified = verifyExact(receipt) ?: return@safe null
-            if (accepted.archive != verified.archive || accepted.file != verified.file) return@safe null
-            val bytes = verified.file.length ?: return@safe null
-            val digest = verified.file.sha256 ?: return@safe null
-            val held=claimReceipt.observation as? OriginalInstallFenceWire.Observation.Held ?:return@safe null
-            val claim=OriginalInstallFenceWire.Claim(held.claim.token,
-                verified.installed.versionName?:return@safe null,verified.installed.versionCode?:return@safe null,
-                verified.archive.versionName?:return@safe null,verified.archive.versionCode?:return@safe null,
-                bytes,digest)
-            if(held.stage!=OriginalInstallFenceWire.Stage.ClaimOnly||held.claim!=claim||held.known!=null)return@safe null
-            checkpoint();worker.checkpoint();worker.beforePossibleResource()
-            // Concrete actual same-Lease Claim readback, not a caller assertion.
-            val allocation=lease.beginSessionAllocation(worker,claimReceipt,claim)
-            val target = OriginalPackageSessionStage(bytes,digest,checkpoint,
-                source = { checkpoint();store.openExactSealedRead(ticket.fileToken) },
-                onUnconfirmed = onUnconfirmedCleanup,
-                port = AndroidOriginalPackageSessionPort(app,allocation),
-                commitInspector=this@AndroidOriginalArchiveInspector)
-            val ready = (target.prepare() as? OriginalPackageSessionStage.Result.Ready)?.prepared ?: return@safe null
-            var keep = false
-            var terminal: Throwable? = null
-            try {
-                // Positive OS ID was durably recorded before native open/write.
-                // Re-read its exact current marker before exposing Prepared.
-                val known=allocation.knownReceipt(ready.sessionId)
-                val knownHeld=known.observation as? OriginalInstallFenceWire.Observation.Held
-                if (knownHeld!=null&&knownHeld.stage==OriginalInstallFenceWire.Stage.Known&&knownHeld.claim==claim&&
-                    knownHeld.known?.sessionId==ready.sessionId&&current(receipt)&&installed()==verified.installed) {
-                    checkpoint()
-                    val prepared = PreparedInstallSession()
-                    stagedTarget = target
-                    stagedReceipt = ready
-                    stagedSource=receipt
-                    stagedVerified=verified
-                    stagedAccepted=accepted
-                    stagedKnownReceipt=known
-                    stagedStatusAdmission=null
-                    finalCommitAttempted=false
-                    sourceRetirementAttempted=false
-                    retiredSource=null
-                    retiredStageWitness=null
-                    retiredStageAttempt=RetiredStageAttempt()
-                    stagedInstall = prepared
-                    keep = true
-                    return@safe prepared
-                }
-                null
-            } catch (t: Throwable) {
-                terminal = t
-                throw t
-            } finally {
-                if (!keep) try { target.discard(ready) } catch (cleanup: Throwable) {
-                    throw terminal?.let { merge(it,cleanup) } ?: cleanup
-                }
-            }
+    /** Exact Session stage whether still retained, failed, cleared or
+     * irreversible. Never allow generic source cleanup while ambiguous. */
+    private fun stageBlocksSource():Boolean {
+        if(stagedInstall!=null||preparationUnconfirmed)return true
+        return when(stagedTarget?.physicalDisposition()) {
+            null,OriginalPackageSessionStage.PhysicalDisposition.NoAttempt,
+            OriginalPackageSessionStage.PhysicalDisposition.NoAllocation,
+            is OriginalPackageSessionStage.PhysicalDisposition.Cleared->false
+            else->true
         }
     }
+
+    /** Actual bound actor obtains exact token BEFORE any Session allocation.
+     * One attempt per retained accepted source; no file/OS effect here. */
+    internal fun beginPreparation(accepted:OriginalArchiveEligibilityOwner.Accepted,
+        receipt:OriginalPrivateApkStage.Receipt,worker:OriginalUpdateProcessSession.Worker):PreparationAttempt? =
+        serialized<PreparationAttempt?>(null) {
+            if(preparationAttempt!=null||stagedInstall!=null||accepted.download!==ticket||
+                receipt.download!==ticket||accepted.file!=receipt.file||app.packageName!=PACKAGE||
+                Build.VERSION.SDK_INT!=34||worker.kind!=OriginalUpdateProcessSession.Kind.Operation||
+                commitBinding?.exactCommitWorker(worker)!=true)return@serialized null
+            checkpoint();worker.checkpoint()
+            PreparationAttempt(accepted,receipt,worker).also {
+                preparationAttempt=it;stagedAccepted=accepted;stagedSource=receipt
+            }
+        }
+
+    /** Retained exact physical disposition survives null/ordinary/CE/fatal
+     * paths and the old operation's actual drain. Read-only, not terminal proof. */
+    internal fun preparationDisposition(current:PreparationAttempt):PreparationDisposition =
+        serialized(PreparationDisposition(OriginalPackageSessionStage.PhysicalDisposition.Unavailable,null)) {
+            preparationDispositionLocked(current)
+        }
+    /** Exact C2 source report for the same actor even after Session detach.
+     * Read only; generic source disposal still blocked by ambiguous Session. */
+    internal fun preparationSourceDisposition(current:PreparationAttempt):OriginalPrivateApkStage.PhysicalDisposition =
+        serialized(OriginalPrivateApkStage.PhysicalDisposition.Unavailable) {
+            if(preparationAttempt!==current||stagedSource!==current.source)OriginalPrivateApkStage.PhysicalDisposition.Unavailable
+            else stage.physicalDisposition(current.source)
+        }
+    private fun preparationDispositionLocked(current:PreparationAttempt):PreparationDisposition {
+        if(preparationAttempt!==current)return PreparationDisposition(OriginalPackageSessionStage.PhysicalDisposition.Unavailable,null)
+        val physical=if(preparationUnconfirmed)OriginalPackageSessionStage.PhysicalDisposition.Unconfirmed
+            else stagedTarget?.physicalDisposition()?:if(preparationStarted)
+            OriginalPackageSessionStage.PhysicalDisposition.NoAllocation else OriginalPackageSessionStage.PhysicalDisposition.NoAttempt
+        return PreparationDisposition(physical,stagedAllocation?.retainedKnownReceipt())
+    }
+
+    /** Inactive actual native session copy, exact typed stage disposition.
+     * Concrete actual Claim/Known gate remains mandatory. No generic null
+     * cleanup claim on exception; caller retains the exact preparation token. */
+    internal fun prepareInstallSession(current:PreparationAttempt,
+        worker:OriginalUpdateProcessSession.Worker,lease:AndroidOriginalInstallFenceStore.Lease,
+        claimReceipt:AndroidOriginalInstallFenceStore.Receipt):PreparationResult =
+        serialized<PreparationResult>(PreparationResult.NotAdmitted) {
+            if(preparationAttempt!==current||!current.belongsTo(worker)||preparationStarted||stagedInstall!=null||
+                worker.kind!=OriginalUpdateProcessSession.Kind.Operation||commitBinding?.exactCommitWorker(worker)!=true)
+                return@serialized PreparationResult.NotAdmitted
+            preparationStarted=true
+            fun refused()=PreparationResult.Refused(preparationDispositionLocked(current))
+            val accepted=current.accepted
+            val receipt=current.source
+            try {
+                if(!app.packageManager.canRequestPackageInstalls())return@serialized refused()
+                val verified=verifyExact(receipt)?:return@serialized refused()
+                if(accepted.archive!=verified.archive||accepted.file!=verified.file)return@serialized refused()
+                val bytes=verified.file.length?:return@serialized refused()
+                val digest=verified.file.sha256?:return@serialized refused()
+                val held=claimReceipt.observation as? OriginalInstallFenceWire.Observation.Held ?:return@serialized refused()
+                val claim=OriginalInstallFenceWire.Claim(held.claim.token,
+                    verified.installed.versionName?:return@serialized refused(),verified.installed.versionCode?:return@serialized refused(),
+                    verified.archive.versionName?:return@serialized refused(),verified.archive.versionCode?:return@serialized refused(),
+                    bytes,digest)
+                if(held.stage!=OriginalInstallFenceWire.Stage.ClaimOnly||held.claim!=claim||held.known!=null)
+                    return@serialized refused()
+                checkpoint();worker.checkpoint();worker.beforePossibleResource()
+                val allocation=lease.beginSessionAllocation(worker,claimReceipt,claim)
+                stagedAllocation=allocation
+                val target=OriginalPackageSessionStage(bytes,digest,checkpoint,
+                    source={checkpoint();store.openExactSealedRead(ticket.fileToken)},
+                    onUnconfirmed=onUnconfirmedCleanup,port=AndroidOriginalPackageSessionPort(app,allocation),
+                    commitInspector=this@AndroidOriginalArchiveInspector)
+                stagedTarget=target // retain exact stage BEFORE prepare can allocate/throw
+                val ready=(target.prepare() as? OriginalPackageSessionStage.Result.Ready)?.prepared
+                    ?:return@serialized refused()
+                var keep=false
+                var terminal:Throwable?=null
+                try {
+                    val known=allocation.knownReceipt(ready.sessionId)
+                    val knownHeld=known.observation as? OriginalInstallFenceWire.Observation.Held
+                    if(knownHeld!=null&&knownHeld.stage==OriginalInstallFenceWire.Stage.Known&&knownHeld.claim==claim&&
+                        knownHeld.known?.sessionId==ready.sessionId&&this.current(receipt)&&installed()==verified.installed) {
+                        checkpoint()
+                        val prepared=PreparedInstallSession()
+                        stagedReceipt=ready;stagedVerified=verified;stagedKnownReceipt=known;stagedStatusAdmission=null
+                        finalCommitAttempted=false;sourceRetirementAttempted=false
+                        retiredSource=null;retiredStageWitness=null;retiredStageAttempt=RetiredStageAttempt()
+                        stagedInstall=prepared;keep=true
+                        return@serialized PreparationResult.Ready(prepared,known)
+                    }
+                } catch(t:Throwable) {terminal=t;throw t}
+                finally {
+                    if(!keep)try {target.discard(ready)}
+                    catch(cleanup:Throwable){throw terminal?.let {merge(it,cleanup)}?:cleanup}
+                }
+                refused() // exact post-discard stage disposition, not cached before finally
+            } catch(e:CancellationException) {throw e}
+            catch(_:Exception) {refused()}
+        }
 
     /** Exact referential Known receipt for the same retained prepared Session.
      * Report only; actual same-Lease append and physical source retirement are
@@ -543,8 +598,10 @@ internal class AndroidOriginalArchiveInspector(
             } finally {
                 finalCommitWorker=null;finalCommitFresh=null;finalCommitSender=null
                 if(worker.hasCommitReservation()) {
-                    stagedInstall=null;stagedTarget=null;stagedReceipt=null;stagedSource=null
-                    stagedVerified=null;stagedAccepted=null;stagedKnownReceipt=null;stagedStatusAdmission=null;retiredSource=null;retiredStageWitness=null
+                    stagedInstall=null;stagedReceipt=null;stagedVerified=null;stagedStatusAdmission=null
+                    retiredSource=null;retiredStageWitness=null
+                    // Keep actual stage/allocation/preparation token for exact
+                    // CommitRisk readback; never invent generic source cleanup.
                 }
             }
         } finally { gate.set(false) }
@@ -559,12 +616,15 @@ internal class AndroidOriginalArchiveInspector(
                 val target = stagedTarget
                 val receipt = stagedReceipt
                 stagedInstall = null
-                stagedTarget = null
                 stagedReceipt = null
-                stagedSource=null;stagedVerified=null;stagedAccepted=null;stagedKnownReceipt=null;stagedStatusAdmission=null
+                stagedVerified=null;stagedStatusAdmission=null
                 retiredSource=null;retiredStageWitness=null
+                // Keep exact target/allocation/preparation token and source
+                // through actual discard; its terminal physical witness is
+                // required by the independent aggregate cleanup actor.
                 retiredStageAttempt=RetiredStageAttempt();sourceRetirementAttempted=false
                 if (target == null || receipt == null) {
+                    preparationUnconfirmed=true
                     onUnconfirmedCleanup()
                     OriginalPackageSessionStage.Result.Discarded(false)
                 } else target.discard(receipt)

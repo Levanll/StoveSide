@@ -63,6 +63,9 @@ internal class AndroidOriginalInstallFenceStore(
         internal fun beforeCreate(bytes:Long):Boolean=owner.claimAllocationCreate(this,bytes)
         internal fun recordKnown(id:Int):Receipt=owner.writeKnownAfterAllocation(this,id)
         internal fun knownReceipt(id:Int):Receipt=owner.allocationKnownReceipt(this,id)
+        /** Historical exact successful Known write/readback reference, even
+         * after the old worker drains. No claim of current disk state. */
+        internal fun retainedKnownReceipt():Receipt?=owner.retainedAllocationKnown(this)
     }
 
     /** Actual durable Ready admission to one process callback registration.
@@ -104,7 +107,7 @@ internal class AndroidOriginalInstallFenceStore(
         private var allocationAdmission:AllocationAdmission?=null
         private var allocationCreateClaimed=false
         private var allocationKnownId:Int?=null
-        private var allocationKnown:Receipt?=null
+        @Volatile private var allocationKnown:Receipt?=null
         private var statusAdmissionAttempted=false
         private val statusAdmission=AtomicReference<StatusAdmission?>(null)
         private var commitAdmissionAttempted=false
@@ -456,6 +459,11 @@ internal class AndroidOriginalInstallFenceStore(
                 ownerCheck()
                 result
             }
+
+        internal fun retainedAllocationKnown(admission:AllocationAdmission):Receipt? {
+            val result=allocationKnown?:return null // volatile publication before exact lineage fields
+            return if(allocationAdmission===admission&&admission.owner===this&&active.get()===this&&!consumed)result else null
+        }
 
         /** Exact current durable Ready and actual production Known lineage.
          * Read only; no PendingIntent acquisition or callback registration yet. */

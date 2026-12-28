@@ -54,6 +54,19 @@ internal class OriginalPackageSessionStage(
     }
     enum class CommitResult { NotAdmitted, HeldWithoutRequest, RequestReturned, RequestOutcomeUnknown }
 
+    /** Exact stage-local physical witness, independent of a typed return or
+     * logical cancellation. No global cleanup/terminal/commit authority. */
+    sealed interface PhysicalDisposition {
+        data object NoAttempt:PhysicalDisposition
+        data object NoAllocation:PhysicalDisposition
+        data object Acquiring:PhysicalDisposition
+        class Retained internal constructor(val prepared:Prepared):PhysicalDisposition
+        data class Cleared(val knownSessionId:Int):PhysicalDisposition
+        data object Unconfirmed:PhysicalDisposition
+        data class CommitRisk(val knownSessionId:Int,val closeUnconfirmed:Boolean):PhysicalDisposition
+        data object Unavailable:PhysicalDisposition
+    }
+
     class Prepared internal constructor(val sessionId: Int,val bytes: Long,val sha256: String)
     /** Fresh bounded independent readback, not a commit/install permit. */
     class FreshReadback internal constructor(internal val prepared:Prepared,internal val ordinal:Int)
@@ -76,9 +89,17 @@ internal class OriginalPackageSessionStage(
     private var recheckFailed=false
     private var lastFresh:FreshReadback?=null
     private var commitAdmissionAttempted=false
+    private var physical:PhysicalDisposition=PhysicalDisposition.NoAttempt
 
     private fun requireSafe(ok:Boolean) {
         if (!ok) throw IOException("Original install session refused")
+    }
+
+    /** Actual exact stage readback even after ordinary/CE/fatal return path.
+     * Busy is unavailable, never assumed cleared. */
+    internal fun physicalDisposition():PhysicalDisposition {
+        if(!gate.compareAndSet(false,true))return PhysicalDisposition.Unavailable
+        try {return physical} finally {gate.set(false)}
     }
 
     fun prepare(): Result {
@@ -86,10 +107,12 @@ internal class OriginalPackageSessionStage(
         try {
             if (attempted) return Result.NotAdmitted
             attempted = true
+            physical=PhysicalDisposition.NoAllocation
             try {
                 checkpoint()
                 requireSafe(bytes in 1L..OriginalReleaseMetadata.MAX_APK_BYTES && DIGEST.matches(sha256))
                 // The actual create may allocate even if it subsequently throws.
+                physical=PhysicalDisposition.Acquiring
                 val created = try { port.create(bytes) } catch (t:Throwable) { throw markUnconfirmed(t) }
                 if (created <= 0) throw markUnconfirmed(IOException("Original session identity unavailable"))
                 id = created
@@ -130,6 +153,7 @@ internal class OriginalPackageSessionStage(
                 checkpoint()
                 val ready=Prepared(created,bytes,sha256)
                 prepared=ready
+                physical=PhysicalDisposition.Retained(ready)
                 return Result.Ready(ready)
             } catch (t:Throwable) {
                 return reject(t,true)
@@ -257,6 +281,7 @@ internal class OriginalPackageSessionStage(
             if(!worker.hasCommitReservation())return CommitResult.NotAdmitted
             // No external callback/suspension/checkpoint after reservation before
             // the potential native commit. Even false after CAS is held.
+            physical=PhysicalDisposition.CommitRisk(current.sessionId,false)
             id=null;session=null;prepared=null;lastFresh=null
             sourceIdentity=null;readbackIdentities.clear()
             return finishReserved(admitted,request,close,closeUnknown)
@@ -335,12 +360,21 @@ internal class OriginalPackageSessionStage(
                 if (!port.absent(ownedId)) throw IOException("Original session cleanup unconfirmed")
             } catch (cleanup:Throwable) { failure=markUnconfirmed(merge(failure,cleanup)) }
         }
+        // The physical proof precedes a final logical checkpoint/throw. A
+        // canceled owner cannot erase exact known absence, nor unknown cleanup
+        // be converted to clean by a later callback.
+        physical=if(unknown)PhysicalDisposition.Unconfirmed
+            else if(ownedId!=null)PhysicalDisposition.Cleared(ownedId)
+            else PhysicalDisposition.NoAllocation
         if (recheckOwner) try { checkpoint() } catch (stale:Throwable) { failure=merge(failure,stale) }
         if (failure is CancellationException || failure !is Exception) throw failure
         return Result.Rejected(!unknown)
     }
 
     private fun markUnconfirmed(t:Throwable):Throwable {
+        val risk=physical as? PhysicalDisposition.CommitRisk
+        physical=if(risk!=null)PhysicalDisposition.CommitRisk(risk.knownSessionId,true)
+            else PhysicalDisposition.Unconfirmed
         if (unknown) return t
         unknown=true
         return try { onUnconfirmed();t } catch (notification:Throwable) { merge(t,notification) }
