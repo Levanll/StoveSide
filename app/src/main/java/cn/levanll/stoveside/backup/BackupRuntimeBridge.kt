@@ -28,6 +28,16 @@ internal class BackupRuntimeBridge {
     private val writerStamp = Any()
     private val preferenceStamp = Any()
     private val preferenceWrites = Mutex()
+    private val importReadStamp = Any()
+
+    /** Point-in-time nonexclusive preflight capability, never a write owner. */
+    class ImportPreflight internal constructor(private val stamp: Any, internal val epoch: BackupProcessFence.Epoch) {
+        internal fun belongsTo(expected: Any) = stamp === expected
+    }
+    internal fun beginImportPreflight(): ImportPreflight? =
+        ledger.importPreflightEpoch()?.let { ImportPreflight(importReadStamp,it) }
+    internal fun importPreflightStillValid(probe: ImportPreflight): Boolean =
+        probe.belongsTo(importReadStamp) && ledger.canUseImportPreflight(probe.epoch)
 
     /** Referenced capability also for overflow work; not an import lease. */
     class WriterTicket internal constructor(private val stamp: Any, internal val tracked: WorkTicket?) {

@@ -176,6 +176,13 @@ internal class BackupProcessFence {
         return true
     }
 
+    /** Strict import preflight, unlike ordinary display read, requires service drain too. */
+    @Synchronized internal fun importPreflightEpoch(): Epoch? =
+        if (replacing == null && idle()) epoch else null
+
+    @Synchronized internal fun canUseImportPreflight(observed: Epoch): Boolean =
+        replacing == null && idle() && observed === epoch
+
     @Synchronized fun readEpoch(): Epoch? = if (replacing == null && work.isEmpty() && !untrackedSafety) epoch else null
     @Synchronized fun canPublishRead(observed: Epoch): Boolean =
         replacing == null && work.isEmpty() && !untrackedSafety && observed === epoch

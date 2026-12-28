@@ -119,6 +119,14 @@ internal class AndroidBackupPreferenceWriter private constructor(
         return result
     }
 
+    /** Exact original read inside an already-owned coherent IO transaction only. */
+    internal fun observeOriginalRawBlocking(app: StoveApp): Captured? {
+        check(originalStillOwnedBy(app) && android.os.Looper.myLooper() !== android.os.Looper.getMainLooper())
+        val observed=observe()
+        check(originalStillOwnedBy(app))
+        return observed
+    }
+
     companion object {
         private const val ORIGINAL = "cn.levanll.stoveside"
         private fun exactOriginalApp(): StoveApp? {

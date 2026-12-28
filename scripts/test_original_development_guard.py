@@ -182,6 +182,11 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
             historical, intermediate = REVIEWED_E3D1_RUNTIME[name]
             self.assertEqual(previous, intermediate, name)
             reviewed_runtime[name] = (historical, reviewed)
+        # E3e preserves B1's literal intermediate VM pin; only actual prompt observation is added.
+        vm_path = "app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt"
+        historical_vm, previous_vm = reviewed_runtime[vm_path]
+        self.assertEqual(previous_vm, "71951d8b89a55c734df157947c56ffa0b48235fb")
+        reviewed_runtime[vm_path] = (historical_vm, "55fc25a5d95d45451c11a8d128b95791ca2230cb")
         for name, expected in PRESERVED.items():
             if name in reviewed_runtime:
                 historical, reviewed = reviewed_runtime[name]
@@ -199,11 +204,22 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         self.assertIn("private constructor(", source)
         self.assertIn("BuildConfig.APPLICATION_ID != ORIGINAL", source)
         self.assertIn("StoveDatabase.peekExistingOpen()", source)
-        for forbidden in ("StoveDatabase.get(", "openHelper", "writableDatabase", "Room.databaseBuilder",
+        # The actual read-only adapter must close its query cursor exactly
+        # once; never close the database or its shared SQLite connection.
+        code = "\n".join(line for line in source.splitlines() if not line.lstrip().startswith("*"))
+        self.assertEqual(code.count("cursor.close()"), 1)
+        no_cursor_close = code.replace("cursor.close()", "")
+        for forbidden in ("StoveDatabase.get(", "Room.databaseBuilder",
                           ".mkdir", ".delete(", ".close(", "Os.open(", "getDatabasePath("):
-            # Comments about the forbidden Context method are not executable.
-            code = "\n".join(line for line in source.splitlines() if not line.lstrip().startswith("*"))
-            self.assertNotIn(forbidden, code)
+            self.assertNotIn(forbidden, no_cursor_close)
+        self.assertIn("database.withTransaction", source)
+        self.assertIn("database.openHelper.writableDatabase === sql", source)
+        self.assertIn("BackupStateWitness.capture", source)
+        self.assertIn("private fun allWriterCutoverProven(): Boolean = false", source)
+        self.assertIn("if (!allWriterCutoverProven()) return null", source)
+        self.assertIn("check(allWriterCutoverProven())", source)
+        self.assertNotIn(".execSQL(", source)
+        self.assertNotIn(".dao()", source)
         for path in source_root.rglob("*.kt"):
             if path == binding:
                 continue
@@ -234,7 +250,7 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         state_holders = {source_root / "i18n/I18n.kt", source_root / "service/AlarmPrefs.kt"}
         for path in source_root.rglob("*.kt"):
             raw = path.read_text(encoding="utf-8")
-            if path not in (binding, actor):
+            if path not in (binding, actor, source_root / "backup/OriginalRoomBinding.kt"):
                 self.assertNotIn("AndroidBackupPreferenceWriter.originalOwned(", raw, str(path))
             if path in state_holders:
                 self.assertEqual(raw.count("OriginalOrdinaryPreferenceWriter.submit("), 1, str(path))

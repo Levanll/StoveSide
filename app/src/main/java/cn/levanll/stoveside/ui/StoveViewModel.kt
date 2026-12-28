@@ -104,7 +104,11 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     // 用户下拉通知确认完回到 App 还会被同一个到点再问一次。
 
     /** 试听不关联步骤，用一个独立开关驱动同一个弹窗 */
-    private var previewing = false
+    @Volatile private var previewing = false
+
+    /** Point-in-time actual preview/prompt state; not a complete import authority. */
+    internal fun importPromptClear(app: cn.levanll.stoveside.StoveApp): Boolean =
+        getApplication<android.app.Application>() === app && !previewing && _alarmPrompt.value == null
 
     // The first refresh can resume on IO before the constructor returns.
     init {

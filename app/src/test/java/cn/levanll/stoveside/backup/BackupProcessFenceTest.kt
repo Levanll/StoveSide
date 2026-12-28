@@ -214,4 +214,26 @@ class BackupProcessFenceTest {
         assertFalse(f.canPublishRead(known))
         assertNull(begin(f))
     }
+    @Test fun strictImportReadEpochRequiresFullIdleWithoutChangingOrdinaryRead() {
+        val f=BackupProcessFence()
+        val first=checkNotNull(f.importPreflightEpoch())
+        val service=checkNotNull(f.beginServiceRequest(Service.ALARM))
+        assertNotNull(f.readEpoch())
+        assertNull(f.importPreflightEpoch())
+        assertFalse(f.canUseImportPreflight(first))
+        assertTrue(f.serviceRequestFailed(service,true))
+        val second=checkNotNull(f.importPreflightEpoch())
+        assertNotSame(first,second)
+        assertTrue(f.canUseImportPreflight(second))
+        val ordinary=checkNotNull(f.beginOrdinary(Work.PREFERENCE))
+        assertNull(f.importPreflightEpoch())
+        assertFalse(f.canUseImportPreflight(second))
+        assertTrue(f.finishWork(ordinary,true))
+        val third=checkNotNull(f.importPreflightEpoch())
+        val owner=checkNotNull(f.beginImport(third,idle))
+        assertNull(f.importPreflightEpoch())
+        assertFalse(f.canUseImportPreflight(third))
+        assertTrue(f.finishPrecommit(owner,true))
+        assertNotNull(f.importPreflightEpoch())
+    }
 }

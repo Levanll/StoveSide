@@ -1,6 +1,24 @@
 package cn.levanll.stoveside.backup
 
 import android.os.Process
+import android.app.NotificationManager
+import android.os.Looper
+import android.database.Cursor
+import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
+import cn.levanll.stoveside.i18n.I18n
+import cn.levanll.stoveside.service.AlarmPrefs
+import cn.levanll.stoveside.ui.StoveViewModel
+import cn.levanll.stoveside.backup.BackupStateWitness.Cell
+import cn.levanll.stoveside.backup.BackupStateWitness.Row
+import cn.levanll.stoveside.backup.BackupStateWitness.Query
+import cn.levanll.stoveside.backup.BackupStateWitness.Fence
+import cn.levanll.stoveside.backup.BackupStateWitness.Prefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.util.Collections
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructStat
@@ -26,6 +44,118 @@ internal class OriginalRoomBinding private constructor(
             observe(app) == paths && StoveDatabase.peekExistingOpen() === database &&
             currentApp() === app
     } ?: false
+
+    /** No commit authority. Current old direct settings writes remain until cutover. */
+    internal class ReadObservation internal constructor(
+        val ready: BackupStateWitness.Result.Ready,
+        internal val epoch: BackupRuntimeBridge.ImportPreflight,
+    )
+
+    private class ReadProbe(val app: StoveApp,val vm: StoveViewModel,
+        val epoch: BackupRuntimeBridge.ImportPreflight,val writer: AndroidBackupPreferenceWriter,
+        val lang: String,val alarm: String) {
+        fun own() {
+            check(allWriterCutoverProven()) // cannot manufacture mutation exclusion yet
+            check(app.backupRuntime.importPreflightStillValid(epoch) && vm.importPromptClear(app) &&
+                writer.originalStillOwnedBy(app))
+            val manager=checkNotNull(app.getSystemService(NotificationManager::class.java))
+            // Any own notification is conservative activity/unknown. Never cancel it.
+            check(manager.activeNotifications.isEmpty())
+            check(app.backupRuntime.importPreflightStillValid(epoch) && vm.importPromptClear(app))
+        }
+        fun prefs(): Prefs {
+            own()
+            val state=checkNotNull(writer.observeOriginalRawBlocking(app)).prefs
+            check(state.effectiveLang == lang && state.effectiveAlarmMode == alarm)
+            own()
+            return state
+        }
+        fun fence(): Fence {
+            own()
+            return Fence(epoch,true,true,true,BackupImportAdmission.LiveState.QUIESCENT)
+        }
+    }
+
+    private suspend fun readOnly(probe: ReadProbe): BackupStateWitness.Result.Ready {
+        check(stillSameOpenedRoom() && !database.inTransaction())
+        probe.own()
+        val result=database.withTransaction {
+            val thread=Thread.currentThread()
+            val sql=database.openHelper.writableDatabase
+            fun owned() {
+                probe.own()
+                check(stillSameOpenedRoom() && Thread.currentThread() === thread &&
+                    database.inTransaction() && sql.inTransaction() &&
+                    database.openHelper.writableDatabase === sql &&
+                    File(checkNotNull(sql.path)).canonicalFile == paths.file.canonical)
+            }
+            owned()
+            currentCoroutineContext().ensureActive()
+            val witness=BackupStateWitness.capture(object:BackupStateWitness.Source {
+                override fun withCoherentRead(read:(BackupStateWitness.Session)->Unit):Boolean {
+                    owned()
+                    var totalText=0L
+                    read(object:BackupStateWitness.Session {
+                        override fun fence():Fence { owned(); return probe.fence() }
+                        override fun prefs():Prefs { owned(); return probe.prefs() }
+                        override fun query(query:Query):List<Row> {
+                            owned()
+                            return readRows(sql,query) { n ->
+                                totalText += n
+                                check(totalText <= BackupV1Decoder.MAX_BYTES.toLong())
+                            }
+                        }
+                    })
+                    owned()
+                    return true
+                }
+            })
+            owned()
+            check(witness is BackupStateWitness.Result.Ready && witness.detail != null)
+            witness
+        }
+        currentCoroutineContext().ensureActive()
+        check(stillSameOpenedRoom() && !database.inTransaction())
+        probe.own()
+        return result
+    }
+
+    private fun rank(t:Throwable) = when {
+        t !is Exception -> 3
+        t is CancellationException -> 2
+        else -> 1
+    }
+    private fun readRows(sql:SupportSQLiteDatabase,q:Query,text:(Int)->Unit):List<Row> {
+        val cursor=sql.query(q.sql)
+        val body=runCatching {
+            check(cursor.columnCount == q.columns)
+            val rows=ArrayList<Row>()
+            while(cursor.moveToNext()) {
+                check(rows.size < q.maxRows)
+                val cells=ArrayList<Cell>()
+                for(i in 0 until cursor.columnCount) {
+                    cells.add(when(cursor.getType(i)) {
+                        Cursor.FIELD_TYPE_INTEGER -> Cell.Integer(cursor.getLong(i))
+                        Cursor.FIELD_TYPE_STRING -> {
+                            val value=cursor.getString(i)
+                            check(value.length <= BackupV1Decoder.MAX_STRING)
+                            text(value.toByteArray(Charsets.UTF_8).size)
+                            Cell.Text(value)
+                        }
+                        Cursor.FIELD_TYPE_NULL -> Cell.Null
+                        else -> error("unsupported storage")
+                    })
+                }
+                rows.add(Row(Collections.unmodifiableList(cells)))
+            }
+            Collections.unmodifiableList(rows)
+        }
+        val close=runCatching { cursor.close() }.exceptionOrNull()
+        val failure=body.exceptionOrNull()
+        if (close != null && (failure == null || rank(close)>rank(failure))) throw close
+        if (failure != null) throw failure
+        return body.getOrThrow()
+    }
 
     private data class Identity(val dev: Long, val ino: Long, val mode: Int, val uid: Int, val links: Long)
     private data class Entry(val canonical: File, val identity: Identity)
@@ -64,6 +194,41 @@ internal class OriginalRoomBinding private constructor(
             val again = observe(app) ?: return@bounded null
             if (first != again || StoveDatabase.peekExistingOpen() !== db || currentApp() !== app) return@bounded null
             OriginalRoomBinding(app,db,first)
+        }
+
+        // No caller-supplied Boolean or RuntimeFacts can enable this lane.
+        // A future reviewed concrete all-writer/current-VM authority must
+        // replace this absent proof, not merely flip an activation flag.
+        private fun allWriterCutoverProven(): Boolean = false
+
+        /** Actual bounded read-only preflight; no URI/Room write, no process owner exposed. */
+        internal suspend fun capturePreflight(vm:StoveViewModel): ReadObservation? {
+            check(Looper.myLooper() === Looper.getMainLooper())
+            if (!allWriterCutoverProven()) return null // no C1 Ready while legacy direct writers exist
+            return try {
+                val app=currentApp() ?: return null
+                val binding=capture() ?: return null
+                val writer=AndroidBackupPreferenceWriter.originalOwned() ?: return null
+                val epoch=app.backupRuntime.beginImportPreflight() ?: return null
+                val lang=if(I18n.lang==I18n.Lang.EN) "en" else "zh"
+                val alarm=when(AlarmPrefs.mode) {
+                    AlarmPrefs.Mode.SOUND_AND_VIBRATE -> "sound_vibrate"
+                    AlarmPrefs.Mode.VIBRATE_ONLY -> "vibrate"
+                    AlarmPrefs.Mode.NOTIFICATION_ONLY -> "notification"
+                }
+                val probe=ReadProbe(app,vm,epoch,writer,lang,alarm)
+                val result=withContext(Dispatchers.IO) { binding.readOnly(probe) }
+                currentCoroutineContext().ensureActive()
+                probe.own()
+                check(binding.stillSameOpenedRoom() && lang==(if(I18n.lang==I18n.Lang.EN) "en" else "zh") &&
+                    alarm==when(AlarmPrefs.mode) {
+                        AlarmPrefs.Mode.SOUND_AND_VIBRATE -> "sound_vibrate"
+                        AlarmPrefs.Mode.VIBRATE_ONLY -> "vibrate"
+                        AlarmPrefs.Mode.NOTIFICATION_ONLY -> "notification"
+                    })
+                ReadObservation(result,epoch)
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) { null }
         }
 
         private fun identity(s: StructStat) = Identity(s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_nlink)
