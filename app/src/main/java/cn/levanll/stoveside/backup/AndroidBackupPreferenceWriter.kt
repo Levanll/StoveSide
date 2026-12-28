@@ -6,6 +6,9 @@ import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Process
 import cn.levanll.stoveside.BuildConfig
+import cn.levanll.stoveside.StoveApp
+import cn.levanll.stoveside.i18n.I18n
+import cn.levanll.stoveside.service.AlarmPrefs
 import cn.levanll.stoveside.backup.BackupPreferenceTransition.Captured
 import cn.levanll.stoveside.backup.BackupPreferenceTransition.Key
 import cn.levanll.stoveside.backup.BackupRuntimeBridge.PreferenceTicket
@@ -16,31 +19,44 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.CancellationException
 
 /**
- * Inactive actual Android preference adapter, synthetic debug fixture only.
- * No production preference factory or setter/import callsite. One exact
+ * Inactive actual Android preference adapter. Separately bound synthetic
+ * debug fixture or exact existing original preference object; no current
+ * production setter/import callsite. One exact
  * B3A physical ticket, one actual fixed-key commit, no compensation.
  */
 internal class AndroidBackupPreferenceWriter private constructor(
     private val bridge: BackupRuntimeBridge,
     private val prefs: SharedPreferences,
-    private val afterReservationForFixture: suspend () -> Unit
+    private val afterReservationForFixture: (suspend () -> Unit)?,
+    private val originalApp: StoveApp? = null,
 ) {
+    init { check((originalApp == null) == (afterReservationForFixture != null)) }
+
+    private fun requireOriginalStillBound() {
+        val app = originalApp ?: return // only the private synthetic factory can create this lane
+        check(exactOriginalApp() === app && app.backupRuntime === bridge &&
+            I18n.peekExistingPreferences(app) === prefs && AlarmPrefs.peekExistingPreferences(app) === prefs)
+    }
     enum class Outcome { VERIFIED, COMMIT_FALSE, UNCONFIRMED, WRITE_UNCONFIRMED }
 
     /** The bridge remains the physical lifetime owner across this IO boundary. */
     suspend fun persist(ticket: PreferenceTicket,key: Key,value: String): Outcome {
+        requireOriginalStillBound()
         val permit=bridge.reservePreferenceWrite(ticket,this,key,value)
         // Synthetic-only checkpoint, reserved before this suspension; a
         // second adapter cannot edit while the first exact permit is held.
-        afterReservationForFixture()
+        afterReservationForFixture?.invoke()
+        requireOriginalStillBound()
         bridge.requirePreferenceWrite(ticket,permit,this,key,value)
-        return withContext(Dispatchers.IO) {
+        val result = withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
+            requireOriginalStillBound()
             bridge.requirePreferenceWrite(ticket,permit,this@AndroidBackupPreferenceWriter,key,value)
             val before = observe()
             // Ordinary exact user choice may still proceed if an unrelated
             // raw key is malformed; this can never prove import authority.
             currentCoroutineContext().ensureActive()
+            requireOriginalStillBound()
             bridge.requirePreferenceWrite(ticket,permit,this@AndroidBackupPreferenceWriter,key,value)
             val committed = try {
                 prefs.edit().putString(key.wire,value).commit()
@@ -51,8 +67,10 @@ internal class AndroidBackupPreferenceWriter private constructor(
             // Actual commit is synchronous; a canceled IO result is not a
             // positive receipt even if Android physically applied the write.
             currentCoroutineContext().ensureActive()
+            requireOriginalStillBound()
             bridge.requirePreferenceWrite(ticket,permit,this@AndroidBackupPreferenceWriter,key,value)
             val after = observe()
+            requireOriginalStillBound()
             bridge.requirePreferenceWrite(ticket,permit,this@AndroidBackupPreferenceWriter,key,value)
             currentCoroutineContext().ensureActive()
             when {
@@ -61,6 +79,10 @@ internal class AndroidBackupPreferenceWriter private constructor(
                 else -> Outcome.UNCONFIRMED
             }
         }
+        requireOriginalStillBound()
+        currentCoroutineContext().ensureActive()
+        bridge.requirePreferenceWrite(ticket,permit,this,key,value)
+        return result
     }
 
     private fun observe(): Captured? = try {
@@ -71,9 +93,52 @@ internal class AndroidBackupPreferenceWriter private constructor(
     }
 
     /** Non-authoritative fixture read only, never an import observation. */
-    suspend fun observeSynthetic(): Captured? = withContext(Dispatchers.IO) { observe() }
+    suspend fun observeSynthetic(): Captured? {
+        check(originalApp == null)
+        return withContext(Dispatchers.IO) { observe() }
+    }
+
+    /** Point-in-time original raw observation; no process import or live-state authority. */
+    suspend fun observeOriginalRaw(): Captured? {
+        check(originalApp != null)
+        val result = withContext(Dispatchers.IO) {
+            currentCoroutineContext().ensureActive()
+            requireOriginalStillBound()
+            observe().also { requireOriginalStillBound(); currentCoroutineContext().ensureActive() }
+        }
+        requireOriginalStillBound()
+        currentCoroutineContext().ensureActive()
+        return result
+    }
 
     companion object {
+        private const val ORIGINAL = "cn.levanll.stoveside"
+        private fun exactOriginalApp(): StoveApp? {
+            if (BuildConfig.APPLICATION_ID != ORIGINAL) return null
+            val app = StoveApp.instance
+            return app.takeIf {
+                it.applicationContext === it && it.packageName == ORIGINAL &&
+                    it.applicationInfo.packageName == ORIGINAL &&
+                    it.applicationInfo.uid == Process.myUid() && !it.isDeviceProtectedStorage
+            }
+        }
+
+        /**
+         * Original reference-only binding; both old initialized accessors
+         * must point to the same already-owned stoveside_prefs object.
+         * No Context, callback, arbitrary prefs or bridge accepted.
+         */
+        fun originalOwned(): AndroidBackupPreferenceWriter? {
+            return try {
+                val app = exactOriginalApp() ?: return null
+                val existing = I18n.peekExistingPreferences(app) ?: return null
+                if (AlarmPrefs.peekExistingPreferences(app) !== existing) return null
+                AndroidBackupPreferenceWriter(app.backupRuntime,existing,null,app)
+                    .also { it.requireOriginalStillBound() }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+        }
+
         internal const val SYNTHETIC_NAME = "stoveside-preference-fixture-v1"
 
         fun syntheticFixture(context: Context,bridge: BackupRuntimeBridge,

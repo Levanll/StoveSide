@@ -17,15 +17,26 @@ object I18n {
     private const val PREF = "stoveside_prefs"
     private const val KEY_LANG = "lang"
 
-    private var prefs: android.content.SharedPreferences? = null
+    @Volatile private var prefs: android.content.SharedPreferences? = null
+    private data class Initialized(val owner: Context, val prefs: android.content.SharedPreferences)
+    @Volatile private var initialized: Initialized? = null
+
+    /** Reference-only witness from a completed init by the exact application. */
+    internal fun peekExistingPreferences(owner: Context): android.content.SharedPreferences? {
+        val observed = initialized ?: return null
+        return observed.prefs.takeIf { observed.owner === owner && it === prefs && initialized === observed }
+    }
 
     var lang by mutableStateOf(Lang.ZH)
         private set
 
     fun init(ctx: Context) {
-        val p = ctx.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        initialized = null
+        val owner = ctx.applicationContext
+        val p = owner.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         prefs = p
         lang = if (p.getString(KEY_LANG, "zh") == "en") Lang.EN else Lang.ZH
+        initialized = Initialized(owner,p)
     }
 
     fun set(target: Lang) {

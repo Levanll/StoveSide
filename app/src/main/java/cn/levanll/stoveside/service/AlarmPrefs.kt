@@ -18,20 +18,31 @@ object AlarmPrefs {
     private const val PREF = "stoveside_prefs"
     private const val KEY_MODE = "alarm_mode"
 
-    private var prefs: android.content.SharedPreferences? = null
+    @Volatile private var prefs: android.content.SharedPreferences? = null
+    private data class Initialized(val owner: Context, val prefs: android.content.SharedPreferences)
+    @Volatile private var initialized: Initialized? = null
+
+    /** Reference-only witness from a completed init by the exact application. */
+    internal fun peekExistingPreferences(owner: Context): android.content.SharedPreferences? {
+        val observed = initialized ?: return null
+        return observed.prefs.takeIf { observed.owner === owner && it === prefs && initialized === observed }
+    }
 
     /** 默认「响铃 + 震动」：灶台场景最常见的诉求是「我离得远也要听见」。 */
     var mode by mutableStateOf(Mode.SOUND_AND_VIBRATE)
         private set
 
     fun init(ctx: Context) {
-        val p = ctx.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        initialized = null
+        val owner = ctx.applicationContext
+        val p = owner.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         prefs = p
         mode = when (p.getString(KEY_MODE, null)) {
             "vibrate" -> Mode.VIBRATE_ONLY
             "notification" -> Mode.NOTIFICATION_ONLY
             else -> Mode.SOUND_AND_VIBRATE
         }
+        initialized = Initialized(owner,p)
     }
 
     fun set(target: Mode) {

@@ -77,6 +77,17 @@ REVIEWED_E3B2_RUNTIME = {
     ),
 }
 
+# E3d1 only exposes exact existing initialized preference references.
+# Old setters/init semantics remain; no original writer callsite enabled.
+REVIEWED_E3D1_RUNTIME = {
+    "app/src/main/java/cn/levanll/stoveside/i18n/I18n.kt": (
+        "8f50794a11a5a99cc9a5bd100124b7fb6b2e99dc", "fcb7f3213ce4a11cdfdcde80200d5c6dc4615919",
+    ),
+    "app/src/main/java/cn/levanll/stoveside/service/AlarmPrefs.kt": (
+        "20c39b2210d9e9534ab8a5e949574485a38b3f76", "66fd94b6051744ebf41e8ceb89cd70faa5e18510",
+    ),
+}
+
 def git_blob(path):
     raw = path.read_bytes()
     return hashlib.sha1(f"blob {len(raw)}\0".encode("ascii") + raw).hexdigest()
@@ -147,7 +158,14 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
             "app/src/main/java/cn/levanll/stoveside/data/StoveDatabase.kt",
         })
         self.assertFalse(set(REVIEWED_E3B2_RUNTIME) & (set(REVIEWED_B1_RUNTIME) | set(REVIEWED_B2_RUNTIME)))
-        reviewed_runtime = {**REVIEWED_B1_RUNTIME, **REVIEWED_B2_RUNTIME, **REVIEWED_E3B2_RUNTIME}
+        self.assertEqual(set(REVIEWED_E3D1_RUNTIME), {
+            "app/src/main/java/cn/levanll/stoveside/i18n/I18n.kt",
+            "app/src/main/java/cn/levanll/stoveside/service/AlarmPrefs.kt",
+        })
+        self.assertFalse(set(REVIEWED_E3D1_RUNTIME) &
+                         (set(REVIEWED_B1_RUNTIME) | set(REVIEWED_B2_RUNTIME) | set(REVIEWED_E3B2_RUNTIME)))
+        reviewed_runtime = {**REVIEWED_B1_RUNTIME, **REVIEWED_B2_RUNTIME, **REVIEWED_E3B2_RUNTIME,
+                            **REVIEWED_E3D1_RUNTIME}
         for name, expected in PRESERVED.items():
             if name in reviewed_runtime:
                 historical, reviewed = reviewed_runtime[name]
@@ -174,6 +192,25 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
             if path == binding:
                 continue
             self.assertNotIn("OriginalRoomBinding", path.read_text(encoding="utf-8"), str(path))
+
+    def test_original_preference_binding_remains_inactive_and_reference_only(self):
+        source_root = ROOT / "app/src/main/java/cn/levanll/stoveside"
+        for path in ("i18n/I18n.kt", "service/AlarmPrefs.kt"):
+            source = (source_root / path).read_text(encoding="utf-8")
+            self.assertIn('private const val PREF = "stoveside_prefs"', source)
+            self.assertIn("internal fun peekExistingPreferences(owner: Context)", source)
+            self.assertEqual(source.count("getSharedPreferences("), 1)
+            self.assertEqual(source.count("?.apply()"), 1)
+        binding = source_root / "backup/AndroidBackupPreferenceWriter.kt"
+        source = binding.read_text(encoding="utf-8")
+        original = source.split("fun originalOwned()", 1)[1].split("internal const val SYNTHETIC_NAME", 1)[0]
+        self.assertIn("I18n.peekExistingPreferences(app)", original)
+        self.assertIn("AlarmPrefs.peekExistingPreferences(app) !== existing", original)
+        self.assertIn("AndroidBackupPreferenceWriter(app.backupRuntime,existing,null,app)", original)
+        self.assertNotIn("getSharedPreferences(", original)
+        for path in source_root.rglob("*.kt"):
+            if path != binding:
+                self.assertNotIn("AndroidBackupPreferenceWriter.originalOwned(", path.read_text(encoding="utf-8"), str(path))
 
     def test_original_manifest_retains_backup_and_provider_identity(self):
         source = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
