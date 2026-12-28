@@ -1,6 +1,7 @@
 package cn.levanll.stoveside.update
 
 import android.content.Context
+import android.content.IntentSender
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.os.SystemClock
@@ -13,8 +14,8 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Inactive PackageInstaller staging boundary. No commit, IntentSender, user
- * prompt, permission-setting, package installation or UI caller in this file.
+ * Inactive PackageInstaller staging and exact commit boundary. No actual caller,
+ * user prompt, permission setting, callback registration or UI integration.
  * Future exact C3 accepted receipt supplies the anchored source; never a path.
  * A prepared session is not consent or an install permit.
  */
@@ -25,6 +26,7 @@ internal class OriginalPackageSessionStage(
     private val source: () -> InputStream,
     private val onUnconfirmed: () -> Unit,
     private val port: Port,
+    private val commitInspector:AndroidOriginalArchiveInspector?=null,
 ) {
     enum class PreparedIdentity { Exact, Unsupported, ChangedOrUnknown }
 
@@ -46,6 +48,12 @@ internal class OriginalPackageSessionStage(
         fun openReader(): InputStream
     }
 
+    /** Only the actual native Session implementation supplies this boundary. */
+    internal interface CommitSession:Session {
+        fun commit(sender:IntentSender,worker:OriginalUpdateProcessSession.Worker)
+    }
+    enum class CommitResult { NotAdmitted, HeldWithoutRequest, RequestReturned, RequestOutcomeUnknown }
+
     class Prepared internal constructor(val sessionId: Int,val bytes: Long,val sha256: String)
     /** Fresh bounded independent readback, not a commit/install permit. */
     class FreshReadback internal constructor(internal val prepared:Prepared,internal val ordinal:Int)
@@ -66,6 +74,8 @@ internal class OriginalPackageSessionStage(
     private val readbackIdentities=ArrayList<InputStream>(3)
     private var recheckCount=0
     private var recheckFailed=false
+    private var lastFresh:FreshReadback?=null
+    private var commitAdmissionAttempted=false
 
     private fun requireSafe(ok:Boolean) {
         if (!ok) throw IOException("Original install session refused")
@@ -180,12 +190,55 @@ internal class OriginalPackageSessionStage(
                 checkpoint()
                 requirePreparedIdentity(current)
                 checkpoint()
-                return FreshReadback(current,recheckCount)
+                return FreshReadback(current,recheckCount).also { lastFresh=it }
             } catch(t:Throwable) {
                 recheckFailed=true
                 if(t is CancellationException || t !is Exception)throw t
                 return null
             }
+        } finally { gate.set(false) }
+    }
+
+    /**
+     * Exact final reread and native identity, after actual durable receipt and
+     * consent checks in the inspector. No raw external sender is accepted.
+     * The Worker reservation must occur in its exact actual Job.
+     * If reservation wins, even a failed final availability check retains risk;
+     * detach from abandon BEFORE the single actual request, then close the exact
+     * handle once. Neither a synchronous return nor throw proves installation.
+     */
+    internal suspend fun requestCommit(current:Prepared,fresh:FreshReadback,
+        worker:OriginalUpdateProcessSession.Worker,
+        taken:AndroidOriginalCommitStatusSender.Taken):CommitResult {
+        if(!gate.compareAndSet(false,true))return CommitResult.NotAdmitted
+        try {
+            if(prepared!==current||lastFresh!==fresh||fresh.prepared!==current||fresh.ordinal!=2||
+                unknown||recheckFailed||commitAdmissionAttempted||commitInspector==null)
+                return CommitResult.NotAdmitted
+            commitAdmissionAttempted=true
+            checkpoint()
+            val opened=session as? CommitSession ?:return CommitResult.NotAdmitted
+            if(id!=current.sessionId)return CommitResult.NotAdmitted
+            val observed=try { opened.id } catch(t:Throwable) {
+                session=null;throw markUnconfirmed(t)
+            }
+            if(observed!=current.sessionId) {
+                session=null;throw markUnconfirmed(IOException("Original session handle mismatch"))
+            }
+            val request={opened.commit(taken.sender,worker)}
+            val close={opened.close()}
+            val closeUnknown:(Throwable)->Throwable={t->markUnconfirmed(t)}
+            checkpoint()
+            requirePreparedIdentity(current)
+            checkpoint()
+            if(!commitInspector.finalCommitIdentity(this,current,fresh,worker,taken))return CommitResult.NotAdmitted
+            val admitted=worker.reserveIrreversibleCommit()
+            if(!worker.hasCommitReservation())return CommitResult.NotAdmitted
+            // No external callback/suspension/checkpoint after reservation before
+            // the potential native commit. Even false after CAS is held.
+            id=null;session=null;prepared=null;lastFresh=null
+            sourceIdentity=null;readbackIdentities.clear()
+            return finishReserved(admitted,request,close,closeUnknown)
         } finally { gate.set(false) }
     }
 
@@ -246,7 +299,7 @@ internal class OriginalPackageSessionStage(
         val ownedId=id
         val opened=session
         // Detach exact refs before the only cleanup attempt.
-        id=null;session=null;prepared=null
+        id=null;session=null;prepared=null;lastFresh=null
         sourceIdentity=null;readbackIdentities.clear()
         var failure=t
         if (opened != null) {
@@ -283,10 +336,34 @@ internal class OriginalPackageSessionStage(
         else { first.addSuppressed(next);first }
     }
 
-    private companion object {
-        val DIGEST=Regex("[0-9a-f]{64}")
-        const val HEX="0123456789abcdef"
-        fun hex(data:ByteArray):String=buildString(data.size*2) {
+    internal companion object {
+        /** Pure effect-order seam used only after reservation and exact detach.
+         * No abandonment/retry; any close failure marks sticky uncertainty.
+         * CE/fatal survives actual close, ordinary request throw is unknown. */
+        internal fun finishReserved(admitted:Boolean,request:()->Unit,close:()->Unit,
+            onCloseUnknown:(Throwable)->Throwable):CommitResult {
+            var failure:Throwable?=null
+            if(admitted)try { request() } catch(t:Throwable) { failure=t }
+            try { close() } catch(t:Throwable) {
+                val observed=try { onCloseUnknown(t) } catch(signal:Throwable) { combine(t,signal) }
+                failure=failure?.let { combine(it,observed) } ?: observed
+            }
+            val terminal=failure
+            if(terminal is CancellationException||terminal!=null&&terminal !is Exception)throw checkNotNull(terminal)
+            return if(!admitted) CommitResult.HeldWithoutRequest
+                else if(terminal!=null) CommitResult.RequestOutcomeUnknown else CommitResult.RequestReturned
+        }
+        private fun priorityOf(t:Throwable)=when {
+            t !is Exception->3;t is CancellationException->2;else->1
+        }
+        private fun combine(first:Throwable,next:Throwable):Throwable {
+            if(first===next)return first
+            return if(priorityOf(next)>priorityOf(first)){next.addSuppressed(first);next}
+            else {first.addSuppressed(next);first}
+        }
+        private val DIGEST=Regex("[0-9a-f]{64}")
+        private const val HEX="0123456789abcdef"
+        private fun hex(data:ByteArray):String=buildString(data.size*2) {
             for (b in data) { val u=b.toInt() and 255;append(HEX[u ushr 4]);append(HEX[u and 15]) }
         }
     }
@@ -296,7 +373,7 @@ internal class OriginalPackageSessionStage(
  * Actual public Android PackageInstaller port. The known own .debug package
  * is permitted only for isolated stage/hash/abandon diagnostics; production
  * C3 acceptance still requires exact original package/signature/nondebug.
- * This port deliberately has no commit method.
+ * Exact native commit is dormant behind the reviewed final stage gate.
  */
 internal class AndroidOriginalPackageSessionPort(context:Context): OriginalPackageSessionStage.Port {
     private val app=context.applicationContext
@@ -366,9 +443,10 @@ internal class AndroidOriginalPackageSessionPort(context:Context): OriginalPacka
         opened=true
         val exactId=id
         val native=installer.openSession(exactId)
-        try { return object:OriginalPackageSessionStage.Session {
+        try { return object:OriginalPackageSessionStage.CommitSession {
             override val id=exactId
             private val closed=AtomicBoolean(false)
+            private val commitAttempted=AtomicBoolean(false)
             override fun openWriter(bytes:Long):OutputStream {
                 check(!closed.get())
                 return native.openWrite("base.apk",0L,bytes)
@@ -381,6 +459,11 @@ internal class AndroidOriginalPackageSessionPort(context:Context): OriginalPacka
             }
             override fun openReader():InputStream {
                 check(!closed.get());return native.openRead("base.apk")
+            }
+            override fun commit(sender:IntentSender,worker:OriginalUpdateProcessSession.Worker) {
+                check(!closed.get()&&worker.hasCommitReservation()&&app.packageName=="cn.levanll.stoveside"&&Build.VERSION.SDK_INT==34&&
+                    commitAttempted.compareAndSet(false,true))
+                native.commit(sender)
             }
             override fun close() { if (closed.compareAndSet(false,true)) native.close() }
         } } catch (t:Throwable) {

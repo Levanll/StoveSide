@@ -68,11 +68,14 @@ class OriginalSourceRetirementDispositionTest {
     @Test fun retiredStageAttemptClaimsBeforeFirstObservationAndNullNeverRetries() {
         val attempt=AndroidOriginalArchiveInspector.RetiredStageAttempt()
         var installedReads=0;var readbacks=0
+        assertTrue(attempt.isUnused())
         val initial=attempt.run<String> {
             installedReads++
+            assertFalse(attempt.isUnused())
             null // deterministic installed unavailable, before staged readback
         }
         assertNull(initial)
+        assertFalse(attempt.isUnused())
         assertNull(attempt.run { readbacks++;"unexpected" })
         assertEquals(1,installedReads);assertEquals(0,readbacks)
     }
@@ -81,14 +84,17 @@ class OriginalSourceRetirementDispositionTest {
         for(error in listOf<Throwable>(IOException("fixture"),CancellationException("fixture"),AssertionError("fixture"))) {
             val attempt=AndroidOriginalArchiveInspector.RetiredStageAttempt()
             var calls=0
+            assertTrue(attempt.isUnused())
             try {
                 attempt.run<String> {
                     calls++
+                    assertFalse(attempt.isUnused())
                     assertNull(attempt.run { calls++;"reentrant" })
                     throw error
                 }
                 fail("throw translated")
             } catch(t:Throwable){assertSame(error,t)}
+            assertFalse(attempt.isUnused())
             assertNull(attempt.run { calls++;"later" })
             assertEquals(1,calls)
         }

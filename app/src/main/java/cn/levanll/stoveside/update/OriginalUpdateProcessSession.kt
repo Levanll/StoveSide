@@ -112,6 +112,7 @@ internal class OriginalUpdateProcessSession(
         }
 
         internal fun invalidate() { authority.compareAndSet(Authority.Active,Authority.Revoked) }
+        internal fun hasCommitReservation():Boolean = authority.get()==Authority.CommitReserved
         internal fun mayStart(): Boolean = authority.get()==Authority.Active && !processQuarantined.get() && !processCommitRisk.get()
         internal fun disposition(): Disposition = disposition.get()
     }

@@ -74,6 +74,7 @@ internal class AndroidOriginalInstallFenceStore(
         @Volatile private var uncertain=false
         private var preexisting=false
         private var claimWritten=false
+        private var commitAdmissionAttempted=false
         private var last:Receipt?=null
         @Volatile private var consumed=false
         @Volatile private var releaseWorker:OriginalUpdateProcessSession.Worker?=null
@@ -365,6 +366,22 @@ internal class AndroidOriginalInstallFenceStore(
             append(worker,expected,Slot.Ready,OriginalInstallFenceWire.encodeReady(value))
         fun writeCommitAttempted(worker:OriginalUpdateProcessSession.Worker,expected:Receipt,value:OriginalInstallFenceWire.CommitAttempted)=
             append(worker,expected,Slot.Commit,OriginalInstallFenceWire.encodeCommit(value))
+
+        /** Exact live receipt and durable readback, consumed once before final reservation.
+         * No disk mutation or terminal/installer authority. A copied receipt is not admitted. */
+        internal fun consumeCommitAdmission(worker:OriginalUpdateProcessSession.Worker,expected:Receipt,
+            claim:OriginalInstallFenceWire.Claim,sessionId:Int):Boolean =
+            effect(worker,false) {
+                safe(!commitAdmissionAttempted&&claimWritten&&!preexisting&&expected===last&&
+                    expected.owner===this)
+                commitAdmissionAttempted=true
+                val held=expected.observation as? OriginalInstallFenceWire.Observation.Held
+                safe(held!=null&&held.stage==OriginalInstallFenceWire.Stage.CommitAttempted&&held.claim==claim&&
+                    held.known?.sessionId==sessionId)
+                withRoots(false) { dirs,root->safe(same(snapshot(dirs,checkNotNull(root)),expected)) }
+                ownerCheck()
+                true
+            }
 
         private fun detachedExact(fd:FileDescriptor,path:File,record:Record,dirs:List<Dir>) {
             rootsExact(dirs)

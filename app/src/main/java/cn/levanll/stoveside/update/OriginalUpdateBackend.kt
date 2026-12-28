@@ -46,6 +46,13 @@ internal class OriginalUpdateWorkerBinding(private val unboundQuarantine: () -> 
         }
     }
 
+    /** Exact bound worker, not merely an active handle from another actor.
+     * Future native commit caller must keep this same non-suspending slot. */
+    internal fun exactCommitWorker(worker:OriginalUpdateProcessSession.Worker):Boolean {
+        val slot=active.get()
+        return slot!=null&&slot.worker===worker&&slot.thread===Thread.currentThread()
+    }
+
     fun checkpoint() {
         val slot=active.get()
         if(slot==null || slot.thread!==Thread.currentThread())
@@ -128,7 +135,7 @@ internal class AndroidOriginalUpdateBackend(
             val actualTransport=OriginalHttpsTransport(binding::checkpoint,onUnconfirmedClose=binding::unconfirmed)
             transport=actualTransport
             val native=AndroidOriginalArchiveInspector(app,ticket,binding::checkpoint,System::nanoTime,
-                actualTransport.artifactSource(ticket),binding::unconfirmed)
+                actualTransport.artifactSource(ticket),binding::unconfirmed,binding)
             inspector=native
             val result=binding.normal(worker) { native.download() }
             val local=(result as? OriginalPrivateApkStage.Result.Ready)?.receipt ?: return null

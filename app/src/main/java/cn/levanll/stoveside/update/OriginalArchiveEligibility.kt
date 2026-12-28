@@ -125,13 +125,31 @@ internal class OriginalArchiveEligibilityOwner(private val requireMain: () -> Un
     /** One-use pure handoff marker; not an OS install permission or file lease. */
     class Install internal constructor(internal val accepted: Accepted)
 
+    /** Exact Main C1 one-use marker consumption; not an OS commit permit. */
+    class CommitConsent private constructor(internal val accepted:Accepted) {
+        private val live=AtomicBoolean(true)
+        internal fun claim(expected:Accepted):Boolean =
+            accepted===expected && live.compareAndSet(true,false)
+        internal fun revoke() { live.set(false) }
+        companion object {
+            internal fun consume(owner:OriginalArchiveEligibilityOwner,marker:Install):CommitConsent? {
+                if(!owner.consumeInstall(marker))return null
+                owner.commitConsent?.revoke()
+                return CommitConsent(marker.accepted).also { owner.commitConsent=it }
+            }
+        }
+    }
+
     private var checking: Check? = null
     private var offer: Offer? = null
     private var download: Download? = null
     private var accepted: Accepted? = null
     private var install: Install? = null
+    private var commitConsent:CommitConsent?=null
+    private fun revokeConsent() { commitConsent?.revoke();commitConsent=null }
 
     private fun clear() {
+        revokeConsent()
         checking = null
         offer = null
         download = null
@@ -175,6 +193,7 @@ internal class OriginalArchiveEligibilityOwner(private val requireMain: () -> Un
         requireMain()
         if (offer !== current || download != null) return denied(OriginalEligibilityFailure.StaleOwner)
         // A new explicit download invalidates any prior accepted file/install marker.
+        revokeConsent()
         accepted = null
         install = null
         val pin = trusted?.fullCurrent ?: return denied(OriginalEligibilityFailure.TrustUnavailable)
@@ -215,6 +234,7 @@ internal class OriginalArchiveEligibilityOwner(private val requireMain: () -> Un
         if (accepted !== current || offer !== current.download.offer || download != null) {
             return denied(OriginalEligibilityFailure.StaleOwner)
         }
+        revokeConsent()
         install = null // a new attempt invalidates any prior unconsumed handoff
         val failure = candidateFailure(current.download, trusted, installed, archive, file)
         if (failure != null) return denied(failure)

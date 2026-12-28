@@ -24,6 +24,7 @@ internal class AndroidOriginalArchiveInspector(
     source: OriginalPrivateApkStage.ArtifactSource,
     /** Actual integration must bind exact process worker sticky quarantine. */
     private val onUnconfirmedCleanup: () -> Unit = {},
+    private val commitBinding:OriginalUpdateWorkerBinding?=null,
 ) {
     private val app = context.applicationContext
     private val store = AndroidPrivateApkStore(app)
@@ -34,6 +35,11 @@ internal class AndroidOriginalArchiveInspector(
     private var stagedReceipt: OriginalPackageSessionStage.Prepared? = null
     private var stagedSource:OriginalPrivateApkStage.Receipt?=null
     private var stagedVerified:VerifiedInputs?=null
+    private var stagedAccepted:OriginalArchiveEligibilityOwner.Accepted?=null
+    private var finalCommitAttempted=false
+    private var finalCommitWorker:OriginalUpdateProcessSession.Worker?=null
+    private var finalCommitFresh:OriginalPackageSessionStage.FreshReadback?=null
+    private var finalCommitSender:AndroidOriginalCommitStatusSender.Taken?=null
     private var sourceRetirementAttempted=false
     private var retiredSource:SourceRetirement?=null
     private var retiredStageWitness:RetiredStageWitness?=null
@@ -54,6 +60,7 @@ internal class AndroidOriginalArchiveInspector(
      * observation. A refusal/null/throw never reopens this exact attempt. */
     internal class RetiredStageAttempt {
         private val attempted=AtomicBoolean(false)
+        fun isUnused():Boolean=!attempted.get()
         fun <T> run(block:()->T?):T? = if(attempted.compareAndSet(false,true))block() else null
     }
     internal class RetiredStageWitness internal constructor(
@@ -281,7 +288,8 @@ internal class AndroidOriginalArchiveInspector(
             val target = OriginalPackageSessionStage(bytes,digest,checkpoint,
                 source = { checkpoint();store.openExactSealedRead(ticket.fileToken) },
                 onUnconfirmed = onUnconfirmedCleanup,
-                port = AndroidOriginalPackageSessionPort(app))
+                port = AndroidOriginalPackageSessionPort(app),
+                commitInspector=this@AndroidOriginalArchiveInspector)
             val ready = (target.prepare() as? OriginalPackageSessionStage.Result.Ready)?.prepared ?: return@safe null
             var keep = false
             var terminal: Throwable? = null
@@ -293,6 +301,8 @@ internal class AndroidOriginalArchiveInspector(
                     stagedReceipt = ready
                     stagedSource=receipt
                     stagedVerified=verified
+                    stagedAccepted=accepted
+                    finalCommitAttempted=false
                     sourceRetirementAttempted=false
                     retiredSource=null
                     retiredStageWitness=null
@@ -357,26 +367,111 @@ internal class AndroidOriginalArchiveInspector(
      * source is physically gone. Historical file evidence is not revalidated
      * as a live path. No permission, commit, C1 reservation or handoff. */
     internal fun recheckRetiredSource(current:SourceRetirement):RetiredStageWitness? =
-        serialized<RetiredStageWitness?>(null) {
-            safe {
-                if(retiredSource!==current || stagedInstall!==current.prepared || retiredStageWitness!=null)return@safe null
-                retiredStageAttempt.run attempt@ {
-                    val target=stagedTarget?:return@attempt null
-                    val ready=stagedReceipt?:return@attempt null
-                    val source=stagedSource?:return@attempt null
-                    if(current.stagedReadback.prepared!==ready ||
-                        stage.physicalDisposition(source)!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return@attempt null
-                    checkpoint()
-                    val before=installed()?:return@attempt null
-                    if(before!=current.verified.installed)return@attempt null
-                    val proof=target.recheckPrepared(ready)?:return@attempt null
-                    if(proof.prepared!==ready || installed()!=before ||
-                        stage.physicalDisposition(source)!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return@attempt null
-                    checkpoint()
-                    RetiredStageWitness(current,proof,before).also { retiredStageWitness=it }
+        serialized<RetiredStageWitness?>(null) { safe { recheckRetiredSourceLocked(current) } }
+
+    private fun recheckRetiredSourceLocked(current:SourceRetirement):RetiredStageWitness? {
+        if(retiredSource!==current||stagedInstall!==current.prepared||retiredStageWitness!=null)return null
+        return retiredStageAttempt.run attempt@ {
+            val target=stagedTarget?:return@attempt null
+            val ready=stagedReceipt?:return@attempt null
+            val source=stagedSource?:return@attempt null
+            if(current.stagedReadback.prepared!==ready||
+                stage.physicalDisposition(source)!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return@attempt null
+            checkpoint()
+            val before=installed()?:return@attempt null
+            if(before!=current.verified.installed)return@attempt null
+            val proof=target.recheckPrepared(ready)?:return@attempt null
+            if(proof.prepared!==ready||installed()!=before||
+                stage.physicalDisposition(source)!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return@attempt null
+            checkpoint()
+            RetiredStageWitness(current,proof,before).also { retiredStageWitness=it }
+        }
+    }
+
+    /** Exact concrete final admission: invoked by the same private Stage after
+     * its fresh full unsealed SessionInfo and before Worker CAS. Not an arbitrary
+     * callback or cached installed/permission evidence. */
+    internal fun finalCommitIdentity(target:OriginalPackageSessionStage,
+        ready:OriginalPackageSessionStage.Prepared,fresh:OriginalPackageSessionStage.FreshReadback,
+        worker:OriginalUpdateProcessSession.Worker,taken:AndroidOriginalCommitStatusSender.Taken):Boolean {
+        if(!gate.get()||stagedTarget!==target||stagedReceipt!==ready||
+            finalCommitWorker!==worker||finalCommitFresh!==fresh||finalCommitSender!==taken||
+            commitBinding?.exactCommitWorker(worker)!=true)return false
+        val witness=retiredStageWitness?:return false
+        val source=stagedSource?:return false
+        val accepted=stagedAccepted?:return false
+        if(witness.stagedReadback!==fresh||witness.retirement!==retiredSource||
+            witness.retirement.prepared!==stagedInstall||accepted.download!==ticket||
+            Build.VERSION.SDK_INT!=34||app.packageName!=PACKAGE)return false
+        checkpoint();worker.checkpoint()
+        if(!app.packageManager.canRequestPackageInstalls()||
+            installed()!=witness.installed||
+            stage.physicalDisposition(source)!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return false
+        checkpoint();worker.checkpoint()
+        return commitBinding?.exactCommitWorker(worker)==true
+    }
+
+    /** Dormant actual native request. No historical detached second digest
+     * is admitted. Consume exact C1 and durable same-Lease CommitAttempted
+     * receipt, take exact private sender, then perform second independent
+     * staged readback INSIDE this same gate and bound Worker. */
+    internal suspend fun requestRetiredCommit(current:SourceRetirement,
+        consent:OriginalArchiveEligibilityOwner.CommitConsent,
+        lease:AndroidOriginalInstallFenceStore.Lease,
+        receipt:AndroidOriginalInstallFenceStore.Receipt,
+        worker:OriginalUpdateProcessSession.Worker,
+        sender:AndroidOriginalCommitStatusSender):OriginalPackageSessionStage.CommitResult {
+        val refused=OriginalPackageSessionStage.CommitResult.NotAdmitted
+        if(!gate.compareAndSet(false,true))return refused
+        try {
+            if(worker.kind!=OriginalUpdateProcessSession.Kind.Operation||
+                commitBinding?.exactCommitWorker(worker)!=true)return refused
+            val accepted=stagedAccepted?:return refused
+            val target=stagedTarget?:return refused
+            val ready=stagedReceipt?:return refused
+            val source=stagedSource?:return refused
+            if(finalCommitAttempted||retiredStageWitness!=null||!retiredStageAttempt.isUnused()||
+                retiredSource!==current||stagedInstall!==current.prepared||
+                current.stagedReadback.prepared!==ready||accepted.download!==ticket||
+                Build.VERSION.SDK_INT!=34||app.packageName!=PACKAGE)return refused
+            finalCommitAttempted=true
+            checkpoint();worker.checkpoint()
+            if(!app.packageManager.canRequestPackageInstalls())return refused
+            checkpoint();worker.checkpoint()
+            val actual=installed()?:return refused
+            if(actual!=current.verified.installed||current.verified.archive!=accepted.archive||
+                current.verified.file!=accepted.file||
+                stage.physicalDisposition(source)!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return refused
+            val held=receipt.observation as? OriginalInstallFenceWire.Observation.Held ?:return refused
+            val claim=OriginalInstallFenceWire.Claim(held.claim.token,
+                actual.versionName?:return refused,actual.versionCode?:return refused,
+                accepted.archive.versionName?:return refused,accepted.archive.versionCode?:return refused,
+                accepted.file.length?:return refused,accepted.file.sha256?:return refused)
+            if(held.stage!=OriginalInstallFenceWire.Stage.CommitAttempted||held.claim!=claim||
+                held.known?.sessionId!=ready.sessionId||claim.size!=ready.bytes||claim.sha256!=ready.sha256)return refused
+            val address=OriginalInstallCallbackParser.Address.create(app.packageName,ready.sessionId,claim.token)
+                ?:return refused
+            if(!consent.claim(accepted))return refused
+            if(!lease.consumeCommitAdmission(worker,receipt,claim,ready.sessionId))return refused
+            checkpoint();worker.checkpoint()
+            val taken=sender.take(address,worker)?:return refused
+            checkpoint();worker.checkpoint()
+            // Second fresh digest is NOT supplied by the caller; never reuse
+            // earlier diagnostic/detached second readback. Attempt stays one-use.
+            val witness=recheckRetiredSourceLocked(current)?:return refused
+            if(witness.installed!=actual||commitBinding?.exactCommitWorker(worker)!=true)return refused
+            finalCommitWorker=worker;finalCommitFresh=witness.stagedReadback;finalCommitSender=taken
+            try {
+                return target.requestCommit(ready,witness.stagedReadback,worker,taken)
+            } finally {
+                finalCommitWorker=null;finalCommitFresh=null;finalCommitSender=null
+                if(worker.hasCommitReservation()) {
+                    stagedInstall=null;stagedTarget=null;stagedReceipt=null;stagedSource=null
+                    stagedVerified=null;stagedAccepted=null;retiredSource=null;retiredStageWitness=null
                 }
             }
-        }
+        } finally { gate.set(false) }
+    }
 
     /** Exact session first, then caller may explicitly discard exact APK receipt. */
     internal fun discardInstallSession(current: PreparedInstallSession): OriginalPackageSessionStage.Result =
@@ -388,7 +483,7 @@ internal class AndroidOriginalArchiveInspector(
                 stagedInstall = null
                 stagedTarget = null
                 stagedReceipt = null
-                stagedSource=null;stagedVerified=null;retiredSource=null;retiredStageWitness=null
+                stagedSource=null;stagedVerified=null;stagedAccepted=null;retiredSource=null;retiredStageWitness=null
                 retiredStageAttempt=RetiredStageAttempt();sourceRetirementAttempted=false
                 if (target == null || receipt == null) {
                     onUnconfirmedCleanup()

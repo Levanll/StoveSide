@@ -312,4 +312,25 @@ class OriginalArchiveEligibilityTest {
         permitted=true
         assertTrue(o.consumeInstall(marker))
     }
+
+    @Test fun commitConsentExactMainMarkerOnlyOnceAndInvalidatesBeforeClaim() {
+        val o=owner();val ready=accepted(o);val f=file(ready.download.fileToken)
+        val marker=allowed(o.prepareInstall(ready,trusted,installed,archive,f))
+        assertNull(OriginalArchiveEligibilityOwner.CommitConsent.consume(o,OriginalArchiveEligibilityOwner.Install(ready)))
+        val consent=checkNotNull(OriginalArchiveEligibilityOwner.CommitConsent.consume(o,marker))
+        assertFalse(o.consumeInstall(marker))
+        assertNull(OriginalArchiveEligibilityOwner.CommitConsent.consume(o,marker))
+        assertFalse(consent.claim(OriginalArchiveEligibilityOwner.Accepted(ready.download,ready.archive,ready.file)))
+        assertTrue(consent.claim(ready));assertFalse(consent.claim(ready))
+        val next=allowed(o.prepareInstall(ready,trusted,installed,archive,f))
+        val stale=checkNotNull(OriginalArchiveEligibilityOwner.CommitConsent.consume(o,next))
+        o.invalidate()
+        assertFalse(stale.claim(ready))
+        val target=accepted(o);val tf=file(target.download.fileToken)
+        val a=checkNotNull(OriginalArchiveEligibilityOwner.CommitConsent.consume(o,
+            allowed(o.prepareInstall(target,trusted,installed,archive,tf))))
+        val b=allowed(o.prepareInstall(target,trusted,installed,archive,tf))
+        assertFalse(a.claim(target))
+        assertTrue(checkNotNull(OriginalArchiveEligibilityOwner.CommitConsent.consume(o,b)).claim(target))
+    }
 }
