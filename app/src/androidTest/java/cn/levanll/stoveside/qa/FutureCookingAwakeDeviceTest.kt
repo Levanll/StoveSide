@@ -478,46 +478,71 @@ class FutureCookingAwakeDeviceTest {
 
     private fun settlePermission() {
         val allowedPkgs = setOf("com.google.android.permissioncontroller", "com.android.permissioncontroller")
-        // Fixed last-false reason from the existing short-circuit checks. No extra
-        // accessibility/permission queries, raw UI text, or additional click.
+        // Keep the existing current-controller admission. Prior actual-green API34
+        // permission QA resolved both exact resource namespaces under that same
+        // controller and counted only visible nodes. No broad selector or raw UI.
+        data class Match(val resourcePrefix: String, val node: androidx.test.uiautomator.UiObject2, val bounds: Rect)
+        data class Prompt(
+            val owner: String, val message: Match, val allow: Match, val deny: Match,
+            val labels: List<String>
+        ) {
+            fun signature() = listOf(message, allow, deny).map { it.resourcePrefix to it.bounds } to labels
+        }
+        fun uniqueVisible(controller: String, id: String): Match? =
+            allowedPkgs.flatMap { resPackage ->
+                device.findObjects(By.pkg(controller).res(resPackage + ":id/" + id)).mapNotNull { node ->
+                    val bounds = Rect(node.visibleBounds)
+                    if (bounds.width() > 0 && bounds.height() > 0) Match(resPackage, node, bounds) else null
+                }
+            }.singleOrNull()
         var promptReason = "NOT_OBSERVED"
-        fun noPrompt(reason: String): androidx.test.uiautomator.UiObject2? {
+        fun noPrompt(reason: String): Prompt? {
             promptReason = reason
             return null
         }
-        fun permissionButton(): androidx.test.uiautomator.UiObject2? {
+        fun permissionPrompt(): Prompt? {
             val p = device.currentPackageName
             if (p !in allowedPkgs) return noPrompt("OWNER")
-            val message = device.findObjects(By.pkg(p).res(p, "permission_message")).singleOrNull()
-                ?: return noPrompt("MESSAGE_UNIQUE")
-            if (message.text !in setOf("Allow StoveSide to send you notifications?", "Allow 灶暖 to send you notifications?"))
+            val message = uniqueVisible(p, "permission_message") ?: return noPrompt("MESSAGE_UNIQUE")
+            val messageLabel = message.node.text ?: return noPrompt("MESSAGE_LABEL")
+            if (messageLabel !in setOf("Allow StoveSide to send you notifications?", "Allow 灶暖 to send you notifications?"))
                 return noPrompt("MESSAGE_LABEL")
-            val allow = device.findObjects(By.pkg(p).res(p, "permission_allow_button")).singleOrNull()
-                ?: return noPrompt("ALLOW_UNIQUE")
-            val deny = device.findObjects(By.pkg(p).res(p, "permission_deny_button")).singleOrNull()
-                ?: return noPrompt("DENY_UNIQUE")
-            if (!allow.isEnabled) return noPrompt("ALLOW_ENABLED")
-            if (!allow.isClickable) return noPrompt("ALLOW_CLICKABLE")
-            if (allow.text != "Allow") return noPrompt("ALLOW_LABEL")
-            if (deny.text != "Don't allow") return noPrompt("DENY_LABEL")
-            if (allow.visibleBounds.isEmpty) return noPrompt("ALLOW_BOUNDS")
-            if (deny.visibleBounds.isEmpty) return noPrompt("DENY_BOUNDS")
-            if (message.visibleBounds.isEmpty) return noPrompt("MESSAGE_BOUNDS")
-            if (Rect.intersects(allow.visibleBounds, deny.visibleBounds)) return noPrompt("BUTTON_OVERLAP")
-            return allow
+            val allow = uniqueVisible(p, "permission_allow_button") ?: return noPrompt("ALLOW_UNIQUE")
+            val deny = uniqueVisible(p, "permission_deny_button") ?: return noPrompt("DENY_UNIQUE")
+            if (!allow.node.isEnabled) return noPrompt("ALLOW_ENABLED")
+            if (!allow.node.isClickable) return noPrompt("ALLOW_CLICKABLE")
+            val allowLabel = allow.node.text ?: return noPrompt("ALLOW_LABEL")
+            val denyLabel = deny.node.text ?: return noPrompt("DENY_LABEL")
+            if (allowLabel != "Allow") return noPrompt("ALLOW_LABEL")
+            if (denyLabel != "Don't allow") return noPrompt("DENY_LABEL")
+            if (allow.bounds.isEmpty) return noPrompt("ALLOW_BOUNDS")
+            if (deny.bounds.isEmpty) return noPrompt("DENY_BOUNDS")
+            if (message.bounds.isEmpty) return noPrompt("MESSAGE_BOUNDS")
+            if (Rect.intersects(allow.bounds, deny.bounds)) return noPrompt("BUTTON_OVERLAP")
+            return Prompt(p, message, allow, deny, listOf(messageLabel, allowLabel, denyLabel))
         }
         check(app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+        var matched: Prompt? = null
         await("exact fresh notification prompt", timeoutLabel = { "PERMISSION_DIAG_V3:PROMPT_GATE:$promptReason" }) {
-            try { permissionButton() != null } catch (_: StaleObjectException) {
+            try {
+                matched = permissionPrompt()
+                matched != null
+            } catch (_: StaleObjectException) {
                 promptReason = "STALE"
+                matched = null
                 false
             }
         }
+        val first = checkNotNull(matched)
         val p = device.currentPackageName
-        check(p in allowedPkgs)
-        val button = checkNotNull(permissionButton())
-        val b = button.visibleBounds
-        check(device.currentPackageName == p && !b.isEmpty)
+        check(p in allowedPkgs && p == first.owner)
+        // Resolve the same controller's exact three controls again. Any owner,
+        // resource-prefix, geometry or live label drift prevents the single tap.
+        val fresh = checkNotNull(permissionPrompt())
+        check(fresh.owner == p && fresh.signature() == first.signature())
+        check(fresh.allow.node.text == fresh.labels[1] && fresh.allow.node.isEnabled && fresh.allow.node.isClickable)
+        val b = Rect(fresh.allow.node.visibleBounds)
+        check(device.currentPackageName == p && b == fresh.allow.bounds && !b.isEmpty)
         check(device.click(b.centerX(), b.centerY()))
         var returnReason = "NOT_OBSERVED"
         await("actual notification permission return", timeoutLabel = { "PERMISSION_DIAG_V3:RETURN_GATE:$returnReason" }) {

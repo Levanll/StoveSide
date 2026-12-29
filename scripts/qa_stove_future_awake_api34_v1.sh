@@ -142,7 +142,7 @@ own_kvm() {
      "$(realpath -e -- /dev/kvm)" == /dev/kvm &&
      "$(stat -Lc "%d:%i:%t:%T" -- /dev/kvm)" == "$kvm_id" ]]
 }
-diagnostic() { printf 'FUTURE_AWAKE_DEVICE_V5_CLEANUP_DIAGNOSTIC_%s=%s\n' "$1" "$2"; }
+diagnostic() { printf 'FUTURE_AWAKE_DEVICE_V7_CLEANUP_DIAGNOSTIC_%s=%s\n' "$1" "$2"; }
 wait_ports_free() {
   timeout --kill-after=5s 90s python3 - <<'PY'
 import re, socket, time
@@ -209,8 +209,8 @@ def exclusive_bind():
 
 def emit(label, states, bound):
     for port in ports:
-        print(f"FUTURE_AWAKE_DEVICE_V5_CLEANUP_DIAGNOSTIC_PORT_{port}_{label}_STATE={states[port]}", flush=True)
-        print(f"FUTURE_AWAKE_DEVICE_V5_CLEANUP_DIAGNOSTIC_PORT_{port}_{label}_BIND={'YES' if bound[port] else 'NO'}", flush=True)
+        print(f"FUTURE_AWAKE_DEVICE_V7_CLEANUP_DIAGNOSTIC_PORT_{port}_{label}_STATE={states[port]}", flush=True)
+        print(f"FUTURE_AWAKE_DEVICE_V7_CLEANUP_DIAGNOSTIC_PORT_{port}_{label}_BIND={'YES' if bound[port] else 'NO'}", flush=True)
 
 first = True
 while True:
@@ -225,11 +225,11 @@ while True:
     passed = all(bound[p] and states[p] in {"NONE", "TIME_WAIT_ONLY"} for p in ports)
     if passed and now < deadline:
         emit("TERMINAL", states, bound)
-        print("FUTURE_AWAKE_DEVICE_V5_CLEANUP_DIAGNOSTIC_PORT_WAIT=YES", flush=True)
+        print("FUTURE_AWAKE_DEVICE_V7_CLEANUP_DIAGNOSTIC_PORT_WAIT=YES", flush=True)
         raise SystemExit(0)
     if now >= deadline:
         emit("TERMINAL", states, bound)
-        print("FUTURE_AWAKE_DEVICE_V5_CLEANUP_DIAGNOSTIC_PORT_WAIT=NO", flush=True)
+        print("FUTURE_AWAKE_DEVICE_V7_CLEANUP_DIAGNOSTIC_PORT_WAIT=NO", flush=True)
         raise SystemExit(2)
     time.sleep(min(1, deadline - now))
 PY
@@ -378,15 +378,15 @@ cleanup() {
   diagnostic SCRATCH_ABSENT "$scratch_absent_gate"
   if [[ "$clean" == true ]]; then
     diagnostic CLEANUP YES
-    echo FUTURE_AWAKE_DEVICE_V5_CLEANUP=passed
+    echo FUTURE_AWAKE_DEVICE_V7_CLEANUP=passed
   else
     diagnostic CLEANUP NO
-    echo FUTURE_AWAKE_DEVICE_V5_CLEANUP=HOLD
+    echo FUTURE_AWAKE_DEVICE_V7_CLEANUP=HOLD
     status=1
   fi
   if [[ "$status" == 0 && "$clean" == true ]]; then
     diagnostic FINAL_GATE YES
-    echo FUTURE_AWAKE_DEVICE_V5_FINAL_GATE=passed
+    echo FUTURE_AWAKE_DEVICE_V7_FINAL_GATE=passed
   fi
   exit "$status"
 }
@@ -423,11 +423,11 @@ if [[ "$AWAKE_QA_METHOD" == actualCookingScreenAwakeLifecycleAndNarrowUi ]]; the
   host_memory="$(memory_pair < /proc/meminfo)" || exit 2
   IFS=';' read -r host_total host_available extra <<< "$host_memory"
   [[ "$host_total" =~ ^[1-9][0-9]{0,8}$ && "$host_available" =~ ^[1-9][0-9]{0,8}$ && -z "$extra" ]]
-  printf 'FUTURE_AWAKE_DEVICE_V5_HOST_MEMORY_KIB=%s;%s\n' "$host_total" "$host_available"
-  (( host_available >= 6*1024*1024 )) || { echo FUTURE_AWAKE_DEVICE_V5_HOST_MEMORY=HOLD; exit 2; }
-  echo FUTURE_AWAKE_DEVICE_V5_HOST_MEMORY=PASS
+  printf 'FUTURE_AWAKE_DEVICE_V7_HOST_MEMORY_KIB=%s;%s\n' "$host_total" "$host_available"
+  (( host_available >= 6*1024*1024 )) || { echo FUTURE_AWAKE_DEVICE_V7_HOST_MEMORY=HOLD; exit 2; }
+  echo FUTURE_AWAKE_DEVICE_V7_HOST_MEMORY=PASS
   memory_args=(-memory 3072)
-  echo FUTURE_AWAKE_DEVICE_V5_AVD_MEMORY_REQUEST_MB=3072
+  echo FUTURE_AWAKE_DEVICE_V7_AVD_MEMORY_REQUEST_MB=3072
 else
   exit 2
 fi
@@ -439,7 +439,7 @@ for _ in {1..10}; do
   sleep 0.5
 done
 [[ -n "$identity" ]] && same_process || exit 2
-echo FUTURE_AWAKE_DEVICE_V5_OWNED_PROCESS_GROUP=PASS
+echo FUTURE_AWAKE_DEVICE_V7_OWNED_PROCESS_GROUP=PASS
 booted=0
 deadline=$((SECONDS + 360))
 while (( SECONDS < deadline )); do
@@ -466,7 +466,7 @@ printf 'QA_ANDROID_API=%s\nQA_ANDROID_HARDWARE=%s\nQA_ANDROID_MODEL=%s\nQA_ANDRO
 [[ "$fingerprint" == google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys ]]
 echo ANDROID_API34_BOOT=passed
 
-stage() { printf 'FUTURE_AWAKE_DEVICE_V5_PREFLIGHT=%s\n' "$1"; }
+stage() { printf 'FUTURE_AWAKE_DEVICE_V7_PREFLIGHT=%s\n' "$1"; }
 shell() { timeout --kill-after=5s 20s "$adb" -s "$serial" shell "$@" 2>/dev/null | tr -d '\r'; }
 owned_now() {
     local found property
@@ -507,7 +507,7 @@ shell settings put global mobile_data 0 >/dev/null
 owned_now
 global_mobile_data="$(shell settings get global mobile_data)"
 [[ "$global_mobile_data" == 0 ]]
-echo FUTURE_AWAKE_DEVICE_V5_GLOBAL_MOBILE_DATA_READBACK=ZERO
+echo FUTURE_AWAKE_DEVICE_V7_GLOBAL_MOBILE_DATA_READBACK=ZERO
 owned_now
 offline() {
     local a m w d
@@ -560,20 +560,20 @@ readiness() {
     stage OFFLINE_READ_AIRPLANE
     a="$(poll_shell settings get global airplane_mode_on)" || return 2
     if test "$a" = 1; then aok=YES; fi
-    printf 'FUTURE_AWAKE_DEVICE_V5_OFFLINE_AIRPLANE=%s\n' "$aok"
+    printf 'FUTURE_AWAKE_DEVICE_V7_OFFLINE_AIRPLANE=%s\n' "$aok"
     stage OFFLINE_READ_MOBILE_DATA
     m="$(poll_shell settings get global mobile_data)" || return 2
     if test "$m" = 0; then mok=YES; fi
-    printf 'FUTURE_AWAKE_DEVICE_V5_OFFLINE_MOBILE_DATA=%s\n' "$mok"
+    printf 'FUTURE_AWAKE_DEVICE_V7_OFFLINE_MOBILE_DATA=%s\n' "$mok"
     stage OFFLINE_READ_WIFI
     w="$(poll_shell cmd wifi status)" || return 2
     if grep -qi 'Wifi is disabled' <<< "$w"; then wok=YES; else rc=$?; test "$rc" = 1 || return 2; fi
-    printf 'FUTURE_AWAKE_DEVICE_V5_OFFLINE_WIFI=%s\n' "$wok"
+    printf 'FUTURE_AWAKE_DEVICE_V7_OFFLINE_WIFI=%s\n' "$wok"
     stage OFFLINE_READ_DEFAULT_NETWORK
     d="$(poll_shell dumpsys connectivity)" || return 2
     normalized="$(printf '%s\n' "$d" | sed 's/^[[:space:]]*//')" || return 2
     if grep -Fxq 'Active default network: none' <<< "$normalized"; then dok=YES; else rc=$?; test "$rc" = 1 || return 2; fi
-    printf 'FUTURE_AWAKE_DEVICE_V5_OFFLINE_DEFAULT_NETWORK=%s\n' "$dok"
+    printf 'FUTURE_AWAKE_DEVICE_V7_OFFLINE_DEFAULT_NETWORK=%s\n' "$dok"
     poll_owned || return 2
     test "$SECONDS" -lt "$end" || return 2
     if test "$aok" = YES && test "$mok" = YES && test "$wok" = YES && test "$dok" = YES; then
@@ -585,20 +585,20 @@ stable=0
 while test "$SECONDS" -lt "$end"; do
     if readiness; then
         stable=$((stable+1))
-        printf 'FUTURE_AWAKE_DEVICE_V5_OFFLINE_STABLE_COUNT=%s\n' "$stable"
+        printf 'FUTURE_AWAKE_DEVICE_V7_OFFLINE_STABLE_COUNT=%s\n' "$stable"
         if test "$stable" = 2; then break; fi
     else
         rc=$?
-        if test "$rc" != 1; then echo FUTURE_AWAKE_DEVICE_V5_OFFLINE_READINESS=COMMAND_OR_OWNER_HOLD; exit 2; fi
+        if test "$rc" != 1; then echo FUTURE_AWAKE_DEVICE_V7_OFFLINE_READINESS=COMMAND_OR_OWNER_HOLD; exit 2; fi
         stable=0
-        echo FUTURE_AWAKE_DEVICE_V5_OFFLINE_READINESS=UNREADY
+        echo FUTURE_AWAKE_DEVICE_V7_OFFLINE_READINESS=UNREADY
     fi
     test "$SECONDS" -lt "$end" || exit 2
     sleep 1
 done
 test "$stable" = 2
 test "$SECONDS" -lt "$end"
-echo FUTURE_AWAKE_DEVICE_V5_OWNED_OFFLINE=PASS
+echo FUTURE_AWAKE_DEVICE_V7_OWNED_OFFLINE=PASS
 if [[ "$AWAKE_QA_METHOD" == actualCookingScreenAwakeLifecycleAndNarrowUi ]]; then
   # Read-only margin gate on the same owned offline guest. No retry
   # after shell/fork, owner, offline or parse errors. Await only
@@ -608,26 +608,26 @@ if [[ "$AWAKE_QA_METHOD" == actualCookingScreenAwakeLifecycleAndNarrowUi ]]; the
   mem_stable=0
   mem_attempts=0
   while (( SECONDS < mem_deadline && mem_attempts < 5 )); do
-    readiness || { echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_OWNER_OR_OFFLINE=HOLD; exit 2; }
+    readiness || { echo FUTURE_AWAKE_DEVICE_V7_RESOURCE_OWNER_OR_OFFLINE=HOLD; exit 2; }
     mem_attempts=$((mem_attempts+1))
-    guest_memory_raw="$(poll_shell cat /proc/meminfo)" || { echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_COMMAND=HOLD; exit 2; }
-    guest_memory="$(memory_pair <<< "$guest_memory_raw")" || { echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_PARSE=HOLD; exit 2; }
+    guest_memory_raw="$(poll_shell cat /proc/meminfo)" || { echo FUTURE_AWAKE_DEVICE_V7_RESOURCE_COMMAND=HOLD; exit 2; }
+    guest_memory="$(memory_pair <<< "$guest_memory_raw")" || { echo FUTURE_AWAKE_DEVICE_V7_RESOURCE_PARSE=HOLD; exit 2; }
     IFS=';' read -r guest_total guest_available extra <<< "$guest_memory"
     [[ "$guest_total" =~ ^[1-9][0-9]{0,8}$ && "$guest_available" =~ ^[1-9][0-9]{0,8}$ && -z "$extra" ]]
-    printf 'FUTURE_AWAKE_DEVICE_V5_GUEST_MEMORY_KIB=%s;%s;%s\n' "$mem_attempts" "$guest_total" "$guest_available"
-    readiness || { echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_OWNER_OR_OFFLINE=HOLD; exit 2; }
-    (( guest_total >= 2500*1024 )) || { echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_TOTAL=HOLD; exit 2; }
+    printf 'FUTURE_AWAKE_DEVICE_V7_GUEST_MEMORY_KIB=%s;%s;%s\n' "$mem_attempts" "$guest_total" "$guest_available"
+    readiness || { echo FUTURE_AWAKE_DEVICE_V7_RESOURCE_OWNER_OR_OFFLINE=HOLD; exit 2; }
+    (( guest_total >= 2500*1024 )) || { echo FUTURE_AWAKE_DEVICE_V7_RESOURCE_TOTAL=HOLD; exit 2; }
     if (( guest_available >= 512*1024 )); then
       mem_stable=$((mem_stable+1))
       if (( mem_stable == 2 )); then break; fi
     else
       mem_stable=0
     fi
-    (( SECONDS < mem_deadline )) || { echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_DEADLINE=HOLD; exit 2; }
+    (( SECONDS < mem_deadline )) || { echo FUTURE_AWAKE_DEVICE_V7_RESOURCE_DEADLINE=HOLD; exit 2; }
     sleep 2
   done
-  (( mem_stable == 2 && SECONDS < mem_deadline )) || { echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_READY=HOLD; exit 2; }
-  echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_READY=PASS
+  (( mem_stable == 2 && SECONDS < mem_deadline )) || { echo FUTURE_AWAKE_DEVICE_V7_RESOURCE_READY=HOLD; exit 2; }
+  echo FUTURE_AWAKE_DEVICE_V7_RESOURCE_READY=PASS
 fi
 # Fresh owned guest display configuration, not product state. Longer test
 # idle timeout avoids hardware/display assertions while observing only flags.
@@ -653,17 +653,17 @@ display_config() {
      "$font" == 2.0 && "$idle" == 600000 ]] || return 1
   owned_now && offline
 }
-display_config || { echo FUTURE_AWAKE_DEVICE_V5_DISPLAY_CONFIG=HOLD; exit 2; }
-echo FUTURE_AWAKE_DEVICE_V5_DISPLAY_CONFIG=PASS
+display_config || { echo FUTURE_AWAKE_DEVICE_V7_DISPLAY_CONFIG=HOLD; exit 2; }
+echo FUTURE_AWAKE_DEVICE_V7_DISPLAY_CONFIG=PASS
 # Fresh exact original ID with ephemeral debug signer only; no real data, current timer,
 # external network, release signer, install/update on user device or publication.
 for pkg in cn.levanll.stoveside cn.levanll.stoveside.test cn.levanll.stoveside.debug cn.levanll.stoveside.debug.test cn.levanll.stoveside.next cn.levanll.stoveside.next.test cn.levanll.stoveside.next.debug cn.levanll.stoveside.next.debug.test; do
-  printf 'FUTURE_AWAKE_DEVICE_V5_ABSENCE_CHECK=%s\n' "$pkg"
-  existing="$(timeout --kill-after=5s 12s "$adb" -s "$serial" shell pm list packages -u "$pkg" | tr -d '\r')" || { printf 'FUTURE_AWAKE_DEVICE_V5_ABSENCE_COMMAND_HOLD=%s\n' "$pkg"; exit 2; }
+  printf 'FUTURE_AWAKE_DEVICE_V7_ABSENCE_CHECK=%s\n' "$pkg"
+  existing="$(timeout --kill-after=5s 12s "$adb" -s "$serial" shell pm list packages -u "$pkg" | tr -d '\r')" || { printf 'FUTURE_AWAKE_DEVICE_V7_ABSENCE_COMMAND_HOLD=%s\n' "$pkg"; exit 2; }
   if grep -Fxq "package:$pkg" <<< "$existing"; then echo PACKAGE_ALREADY_PRESENT; exit 1; else
       test "$?" = 1 || exit 2
   fi
-  printf 'FUTURE_AWAKE_DEVICE_V5_ABSENT=%s\n' "$pkg"
+  printf 'FUTURE_AWAKE_DEVICE_V7_ABSENT=%s\n' "$pkg"
 done
 app=fixture/app/build/outputs/apk/debug/app-debug.apk
 test_apk=fixture/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
@@ -693,7 +693,7 @@ verify_local_pair() {
     verify_exact_apk "$test_apk" "$test_hash" "$test_bytes"
 }
 verify_local_pair || exit 2
-printf 'FUTURE_AWAKE_DEVICE_V5_LOCAL_PINNED_PAIR=%s;%s;%s;%s;%s\n' "$app_hash" "$test_hash" "$app_bytes" "$test_bytes" "$debug_cert"
+printf 'FUTURE_AWAKE_DEVICE_V7_LOCAL_PINNED_PAIR=%s;%s;%s;%s;%s\n' "$app_hash" "$test_hash" "$app_bytes" "$test_bytes" "$debug_cert"
 install_exact() {
     local output matched
     owned_now && offline && verify_local_pair || return 1
@@ -767,8 +767,8 @@ verify_installed() {
         verify_local_pair && verify_exact_apk "$scratch/installed.apk" "$expected" "$bytes" || return 1
         after="$(installed_observation "$pkg" "$bytes")" || return 1
         [[ "$after" == "$before" ]] || return 1
-        printf 'FUTURE_AWAKE_DEVICE_V5_INSTALLED_SHA256=%s:%s\n' "$pkg" "$expected"
-        printf 'FUTURE_AWAKE_DEVICE_V5_INSTALLED_BYTES=%s:%s\n' "$pkg" "$bytes"
+        printf 'FUTURE_AWAKE_DEVICE_V7_INSTALLED_SHA256=%s:%s\n' "$pkg" "$expected"
+        printf 'FUTURE_AWAKE_DEVICE_V7_INSTALLED_BYTES=%s:%s\n' "$pkg" "$bytes"
         own_scratch || return 1
         rm -f -- "$scratch/installed.apk" || return 1
         test ! -e "$scratch/installed.apk" || return 1
@@ -796,7 +796,7 @@ offline
 shell input keyevent KEYCODE_WAKEUP >/dev/null
 shell wm dismiss-keyguard >/dev/null
 owned_now && offline && display_config
-echo FUTURE_AWAKE_DEVICE_V5_ADMISSION=passed
+echo FUTURE_AWAKE_DEVICE_V7_ADMISSION=passed
 case "$AWAKE_QA_METHOD" in
   actualCookingScreenAwakeLifecycleAndNarrowUi) ;;
   *) exit 2 ;;
@@ -809,7 +809,7 @@ for test_case in "${cases[@]}"; do
   own_scratch
   IFS='#' read -r test_class method extra <<< "$test_case"
   [[ -n "$test_class" && -n "$method" && -z "$extra" ]]
-  echo "FUTURE_AWAKE_DEVICE_V5_METHOD_START=$method"
+  echo "FUTURE_AWAKE_DEVICE_V7_METHOD_START=$method"
   log="$scratch/$method.log"
   test ! -e "$log" || exit 2
   test ! -L "$log" || exit 2
@@ -825,7 +825,7 @@ for test_case in "${cases[@]}"; do
   codes=("${PIPESTATUS[@]}")
   set -e
   [[ "$(wc -c < "$log")" -le 65536 ]]
-  printf 'FUTURE_AWAKE_DEVICE_V5_METHOD_EXIT=%s:%s:%s\n' "$method" "${codes[0]}" "${codes[1]}"
+  printf 'FUTURE_AWAKE_DEVICE_V7_METHOD_EXIT=%s:%s:%s\n' "$method" "${codes[0]}" "${codes[1]}"
   [[ "${#codes[@]}" == 2 ]]
   python3 - "$log" "$test_class" "$method" "${codes[0]}" "${codes[1]}" <<'PY'
 import os, re, sys
@@ -860,7 +860,7 @@ def parse(lines, command_exit, stream_exit, emit):
         direct=re.compile(r"^\s*at "+re.escape(expected_class+"."+expected_method)+r"\(FutureCookingAwakeDeviceTest\.kt:([1-9][0-9]{0,4})\)\s*$")
         f=next((m for line in stack_lines[1:] if (m:=frame.fullmatch(line))),None)
         d=next((m for line in stack_lines[1:] if (m:=direct.fullmatch(line))),None)
-        print("FUTURE_AWAKE_DEVICE_V5_FAILURE_RECEIPT="+method+":"+code+":"+state+":"+
+        print("FUTURE_AWAKE_DEVICE_V7_FAILURE_RECEIPT="+method+":"+code+":"+state+":"+
             (markers[-1] if markers else "NONE")+":"+(kind.group(1) if kind else "UNKNOWN")+":"+
             (f.group(1) if f else "UNKNOWN")+":"+(d.group(1) if d else "UNKNOWN"),flush=True)
     def require(condition, code="MALFORMED"):
@@ -894,7 +894,7 @@ def parse(lines, command_exit, stream_exit, emit):
                 marker=bundle["future_awake"]
                 require(len(markers)<len(expected) and marker==expected[len(markers)])
                 markers.append(marker); sequence.append("marker:"+marker)
-                if emit: print("FUTURE_AWAKE_DEVICE_V5_STAGE="+method+":"+marker,flush=True)
+                if emit: print("FUTURE_AWAKE_DEVICE_V7_STAGE="+method+":"+marker,flush=True)
             elif code in ("1","0"):
                 require(required_keys<=set(bundle)<=required_keys|{"stream"} and
                     (bundle["class"],bundle["test"],bundle["numtests"],bundle["current"],bundle["id"])==
@@ -1015,14 +1015,14 @@ def permission_failure_category(lines, command_exit, stream_exit):
                     # sites. The settlement call is either exact phase's source
                     # line; allow only its own bounded source expression span.
                     phase=authority.partition(":")[0]
-                    wanted=(range(510,516) if phase=="PROMPT_GATE" else range(523,534))
+                    wanted=(range(526,536) if phase=="PROMPT_GATE" else range(548,557))
                     frame=re.compile(r"^\s*at "+re.escape(cls)+
                                      r"\.(await|settlePermission|"+re.escape(method)+
                                      r")\(FutureCookingAwakeDeviceTest\.kt:([0-9]{1,5})\)\s*$")
                     found=[(match[1],int(match[2])) for row in stack[1:] if (match:=frame.fullmatch(row))]
                     insist(len(found)==3 and found[0]==("await",92) and
                            found[1][0]=="settlePermission" and found[1][1] in wanted and
-                           found[2]==(method,553))
+                           found[2]==(method,578))
                     state="failed"
                 else: raise Refused()
                 bundle={}; field=None; stack=[]
@@ -1095,11 +1095,11 @@ def parser_fixtures():
     stack_key="INSTRUMENTATION_STATUS: stack="
     code="-2"
     def actual_failure(diag,duplicate=True):
-        line="510" if diag.startswith("PROMPT_GATE:") else "523"
+        line="526" if diag.startswith("PROMPT_GATE:") else "548"
         frames=["\tat "+cls+".await(FutureCookingAwakeDeviceTest.kt:92)",
                 "\tat "+cls+".await$default(FutureCookingAwakeDeviceTest.kt:86)",
                 "\tat "+cls+".settlePermission(FutureCookingAwakeDeviceTest.kt:"+line+")",
-                "\tat "+cls+"."+method+"(FutureCookingAwakeDeviceTest.kt:553)"]
+                "\tat "+cls+"."+method+"(FutureCookingAwakeDeviceTest.kt:578)"]
         copy=[prefix+diag,*frames] if duplicate else []
         # AOSP instrumentation emits alphabetically sorted status keys; stream
         # and test can follow stack and its multiline stacktrace.
@@ -1140,10 +1140,10 @@ def parser_fixtures():
         replace_first(valid,"INSTRUMENTATION_STATUS: id=AndroidJUnitRunner","INSTRUMENTATION_STATUS: id=Other"),
         replace_first(valid,"INSTRUMENTATION_STATUS: future_awake="+expected[1],
                       "INSTRUMENTATION_STATUS: future_awake="+expected[0]),
-        replace_first(valid,"\tat "+cls+".settlePermission(FutureCookingAwakeDeviceTest.kt:510)",
-                      "\tat "+cls+".settlePermission(FutureCookingAwakeDeviceTest.kt:523)"),
-        replace_first(valid,"\tat "+cls+"."+method+"(FutureCookingAwakeDeviceTest.kt:553)",
-                      "\tat "+cls+".other(FutureCookingAwakeDeviceTest.kt:553)"),
+        replace_first(valid,"\tat "+cls+".settlePermission(FutureCookingAwakeDeviceTest.kt:526)",
+                      "\tat "+cls+".settlePermission(FutureCookingAwakeDeviceTest.kt:548)"),
+        replace_first(valid,"\tat "+cls+"."+method+"(FutureCookingAwakeDeviceTest.kt:578)",
+                      "\tat "+cls+".other(FutureCookingAwakeDeviceTest.kt:578)"),
         replace_first(valid,"FAILURES!!!","OK (1 test)"),
         replace_first(valid,"Tests run: 1,  Failures: 1","Tests run: 1,  Failures: 0"),
         replace_first(valid,"INSTRUMENTATION_RESULT: stream=","INSTRUMENTATION_RESULT: shortMsg=Process crashed"),
@@ -1178,7 +1178,7 @@ def parser_fixtures():
     assert permission_failure_category(good,"0","0") is None
     assert permission_failure_category(valid,"124","0") is None
     assert permission_failure_category(valid,"0","1") is None
-    print("FUTURE_AWAKE_DEVICE_V5_PARSER_FIXTURES=PASS",flush=True)
+    print("FUTURE_AWAKE_DEVICE_V7_PARSER_FIXTURES=PASS",flush=True)
 
 parser_fixtures()
 path=Path(file)
@@ -1193,10 +1193,10 @@ except Gate:
     except Exception:
         phase_reason=None
     if phase_reason is not None:
-        print("FUTURE_AWAKE_DEVICE_V5_PERMISSION_TIMEOUT_COMPLETE_BUNDLE="+method+":"+phase_reason,flush=True)
+        print("FUTURE_AWAKE_DEVICE_V7_PERMISSION_TIMEOUT_COMPLETE_BUNDLE="+method+":"+phase_reason,flush=True)
     raise SystemExit("Exact instrumentation acceptance refused")
-print("FUTURE_AWAKE_DEVICE_V5_RUNNER="+method+":id-AndroidJUnitRunner,status1,status0,current1,numtests1,direct-stream,OK1,code-1,zero-skips")
-print("FUTURE_AWAKE_DEVICE_V5_METHOD_PASS="+method)
+print("FUTURE_AWAKE_DEVICE_V7_RUNNER="+method+":id-AndroidJUnitRunner,status1,status0,current1,numtests1,direct-stream,OK1,code-1,zero-skips")
+print("FUTURE_AWAKE_DEVICE_V7_METHOD_PASS="+method)
 
 PY
 [[ "${codes[0]}" == 0 && "${codes[1]}" == 0 ]]
@@ -1207,5 +1207,5 @@ verify_installed
 owned_now
 offline
 display_config
-echo FUTURE_AWAKE_DEVICE_V5_TERMINAL_IDENTITY_OFFLINE=passed
-echo "FUTURE_AWAKE_DEVICE_V5_ACCEPTANCE=passed (1 exact fresh shard):$AWAKE_QA_METHOD"
+echo FUTURE_AWAKE_DEVICE_V7_TERMINAL_IDENTITY_OFFLINE=passed
+echo "FUTURE_AWAKE_DEVICE_V7_ACCEPTANCE=passed (1 exact fresh shard):$AWAKE_QA_METHOD"
