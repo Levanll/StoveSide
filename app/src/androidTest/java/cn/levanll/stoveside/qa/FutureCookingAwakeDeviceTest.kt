@@ -83,13 +83,13 @@ class FutureCookingAwakeDeviceTest {
         return checkNotNull(result.get()).getOrThrow()
     }
 
-    private fun await(label: String, ms: Long = 15000, condition: () -> Boolean) {
+    private fun await(label: String, ms: Long = 15000, timeoutLabel: (() -> String)? = null, condition: () -> Boolean) {
         val end = SystemClock.elapsedRealtime() + ms
         do {
             if (condition()) return
             SystemClock.sleep(125)
         } while (SystemClock.elapsedRealtime() < end)
-        error("Bounded witness not met: $label")
+        error("Bounded witness not met: ${timeoutLabel?.invoke() ?: label}")
     }
 
     private fun stable(label: String, ms: Long = 1800, condition: () -> Boolean) {
@@ -478,21 +478,40 @@ class FutureCookingAwakeDeviceTest {
 
     private fun settlePermission() {
         val allowedPkgs = setOf("com.google.android.permissioncontroller", "com.android.permissioncontroller")
+        // Fixed last-false reason from the existing short-circuit checks. No extra
+        // accessibility/permission queries, raw UI text, or additional click.
+        var promptReason = "NOT_OBSERVED"
+        fun noPrompt(reason: String): androidx.test.uiautomator.UiObject2? {
+            promptReason = reason
+            return null
+        }
         fun permissionButton(): androidx.test.uiautomator.UiObject2? {
             val p = device.currentPackageName
-            if (p !in allowedPkgs) return null
-            val message = device.findObjects(By.pkg(p).res(p, "permission_message")).singleOrNull() ?: return null
-            if (message.text !in setOf("Allow StoveSide to send you notifications?", "Allow 灶暖 to send you notifications?")) return null
-            val allow = device.findObjects(By.pkg(p).res(p, "permission_allow_button")).singleOrNull() ?: return null
-            val deny = device.findObjects(By.pkg(p).res(p, "permission_deny_button")).singleOrNull() ?: return null
-            if (!allow.isEnabled || !allow.isClickable || allow.text != "Allow" || deny.text != "Don't allow") return null
-            if (allow.visibleBounds.isEmpty || deny.visibleBounds.isEmpty || message.visibleBounds.isEmpty ||
-                Rect.intersects(allow.visibleBounds, deny.visibleBounds)) return null
+            if (p !in allowedPkgs) return noPrompt("OWNER")
+            val message = device.findObjects(By.pkg(p).res(p, "permission_message")).singleOrNull()
+                ?: return noPrompt("MESSAGE_UNIQUE")
+            if (message.text !in setOf("Allow StoveSide to send you notifications?", "Allow 灶暖 to send you notifications?"))
+                return noPrompt("MESSAGE_LABEL")
+            val allow = device.findObjects(By.pkg(p).res(p, "permission_allow_button")).singleOrNull()
+                ?: return noPrompt("ALLOW_UNIQUE")
+            val deny = device.findObjects(By.pkg(p).res(p, "permission_deny_button")).singleOrNull()
+                ?: return noPrompt("DENY_UNIQUE")
+            if (!allow.isEnabled) return noPrompt("ALLOW_ENABLED")
+            if (!allow.isClickable) return noPrompt("ALLOW_CLICKABLE")
+            if (allow.text != "Allow") return noPrompt("ALLOW_LABEL")
+            if (deny.text != "Don't allow") return noPrompt("DENY_LABEL")
+            if (allow.visibleBounds.isEmpty) return noPrompt("ALLOW_BOUNDS")
+            if (deny.visibleBounds.isEmpty) return noPrompt("DENY_BOUNDS")
+            if (message.visibleBounds.isEmpty) return noPrompt("MESSAGE_BOUNDS")
+            if (Rect.intersects(allow.visibleBounds, deny.visibleBounds)) return noPrompt("BUTTON_OVERLAP")
             return allow
         }
         check(app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-        await("exact fresh notification prompt") {
-            try { permissionButton() != null } catch (_: StaleObjectException) { false }
+        await("exact fresh notification prompt", timeoutLabel = { "PERMISSION_DIAG_V3:PROMPT_GATE:$promptReason" }) {
+            try { permissionButton() != null } catch (_: StaleObjectException) {
+                promptReason = "STALE"
+                false
+            }
         }
         val p = device.currentPackageName
         check(p in allowedPkgs)
@@ -500,9 +519,15 @@ class FutureCookingAwakeDeviceTest {
         val b = button.visibleBounds
         check(device.currentPackageName == p && !b.isEmpty)
         check(device.click(b.centerX(), b.centerY()))
-        await("actual notification permission return") {
-            device.currentPackageName == pkg && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED
+        var returnReason = "NOT_OBSERVED"
+        await("actual notification permission return", timeoutLabel = { "PERMISSION_DIAG_V3:RETURN_GATE:$returnReason" }) {
+            if (device.currentPackageName != pkg) {
+                returnReason = "APP_NOT_FOREGROUND"
+                false
+            } else if (app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                returnReason = "NOT_GRANTED"
+                false
+            } else true
         }
     }
 
