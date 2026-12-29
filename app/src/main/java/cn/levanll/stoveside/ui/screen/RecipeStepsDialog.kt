@@ -36,6 +36,39 @@ internal fun recipeStepsOverview(steps: List<Step>?, translate: (String, String)
     )
 }
 
+/**
+ * Sum only explicitly configured positive step durations from the already-loaded
+ * recipe. This is not a completion estimate: untimed work and overlap are unknown.
+ */
+internal fun recipeConfiguredTimerSum(steps: List<Step>?, translate: (String, String) -> String): String? {
+    if (steps == null || steps.isEmpty()) return null
+    // Each duration is an Int and List.size is an Int, so even the largest
+    // possible list of positive durations has a sum below Long.MAX_VALUE.
+    val seconds = steps.sumOf { it.durationSec.toLong().coerceAtLeast(0L) }
+    if (seconds == 0L) return translate(
+        "配置计时合计：无（所有步骤均不计时）。不代表实际烹饪总耗时。",
+        "Configured timer sum: none (all steps untimed). Not total cooking time.",
+    )
+    val hours = seconds / 3600L
+    val minutes = (seconds % 3600L) / 60L
+    val remainingSeconds = seconds % 60L
+    val parts = mutableListOf<String>()
+    if (hours > 0L) parts += translate(
+        "${hours} 小时", if (hours == 1L) "1 hour" else "${hours} hours",
+    )
+    if (minutes > 0L) parts += translate(
+        "${minutes} 分钟", if (minutes == 1L) "1 minute" else "${minutes} minutes",
+    )
+    if (remainingSeconds > 0L) parts += translate(
+        "${remainingSeconds} 秒", if (remainingSeconds == 1L) "1 second" else "${remainingSeconds} seconds",
+    )
+    val duration = parts.joinToString(" ")
+    return translate(
+        "配置计时合计：${duration}。不代表实际烹饪总耗时；未计时步骤、重叠计时等会影响实际耗时。",
+        "Configured timer sum: ${duration}. Not total cooking time; untimed work and overlapping timers can affect actual elapsed time.",
+    )
+}
+
 private sealed interface RecipeStepsRead {
     data object Loading : RecipeStepsRead
     data class Loaded(val steps: List<Step>) : RecipeStepsRead
@@ -57,7 +90,9 @@ internal fun RecipeStepsDialog(
         currentCoroutineContext().ensureActive()
         value = result
     }
-    val overview = recipeStepsOverview((read as? RecipeStepsRead.Loaded)?.steps, I18n::t)
+    val loadedSteps = (read as? RecipeStepsRead.Loaded)?.steps
+    val overview = recipeStepsOverview(loadedSteps, I18n::t)
+    val configuredTimerSum = recipeConfiguredTimerSum(loadedSteps, I18n::t)
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(I18n.t("食谱步骤", "Recipe steps")) },
@@ -74,6 +109,9 @@ internal fun RecipeStepsDialog(
                     )
                 }
                 overview?.let { summary ->
+                    item { Text(summary, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+                configuredTimerSum?.let { summary ->
                     item { Text(summary, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 if (recipe.note.isNotBlank()) item { Text(recipe.note) }

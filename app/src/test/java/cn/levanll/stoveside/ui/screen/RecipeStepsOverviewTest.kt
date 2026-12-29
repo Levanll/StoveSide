@@ -48,6 +48,69 @@ class RecipeStepsOverviewTest {
     }
 
     @Test
+    fun configuredTimerSumNotLoadedAndEmptyDoNotInventAValue() {
+        assertNull(recipeConfiguredTimerSum(null) { _, _ -> error("no translation before loaded") })
+        assertNull(recipeConfiguredTimerSum(emptyList()) { _, _ -> error("no translation for empty list") })
+    }
+
+    @Test
+    fun configuredTimerSumAllUntimedIsExplicitInBothLanguages() {
+        val source = steps(Int.MIN_VALUE, -1, 0)
+        assertEquals(
+            "Configured timer sum: none (all steps untimed). Not total cooking time.",
+            recipeConfiguredTimerSum(source, en),
+        )
+        assertEquals(
+            "配置计时合计：无（所有步骤均不计时）。不代表实际烹饪总耗时。",
+            recipeConfiguredTimerSum(source, zh),
+        )
+    }
+
+    @Test
+    fun configuredTimerSumIsAnExactPositiveSumAndNotACompletionEstimate() {
+        val source = steps(Int.MIN_VALUE, -1, 0, 1, 59, 61)
+        val before = source.map { it.copy() }
+        assertEquals(
+            "Configured timer sum: 2 minutes 1 second. Not total cooking time; untimed work and overlapping timers can affect actual elapsed time.",
+            recipeConfiguredTimerSum(source, en),
+        )
+        assertEquals(
+            "配置计时合计：2 分钟 1 秒。不代表实际烹饪总耗时；未计时步骤、重叠计时等会影响实际耗时。",
+            recipeConfiguredTimerSum(source, zh),
+        )
+        assertEquals(
+            "Configured timer sum: 1 hour 1 minute 1 second. Not total cooking time; untimed work and overlapping timers can affect actual elapsed time.",
+            recipeConfiguredTimerSum(steps(3661), en),
+        )
+        assertEquals(
+            "配置计时合计：1 小时 1 分钟 1 秒。不代表实际烹饪总耗时；未计时步骤、重叠计时等会影响实际耗时。",
+            recipeConfiguredTimerSum(steps(3661), zh),
+        )
+        assertEquals(
+            "Configured timer sum: 1 second. Not total cooking time; untimed work and overlapping timers can affect actual elapsed time.",
+            recipeConfiguredTimerSum(steps(1), en),
+        )
+        assertEquals(
+            "Configured timer sum: 1 hour. Not total cooking time; untimed work and overlapping timers can affect actual elapsed time.",
+            recipeConfiguredTimerSum(steps(3600), en),
+        )
+        assertEquals(before, source)
+    }
+
+    @Test
+    fun configuredTimerSumExceedingIntMaxDoesNotOverflowOrDropSeconds() {
+        val source = steps(Int.MAX_VALUE, Int.MAX_VALUE, 0)
+        assertEquals(
+            "Configured timer sum: 1193046 hours 28 minutes 14 seconds. Not total cooking time; untimed work and overlapping timers can affect actual elapsed time.",
+            recipeConfiguredTimerSum(source, en),
+        )
+        assertEquals(
+            "配置计时合计：1193046 小时 28 分钟 14 秒。不代表实际烹饪总耗时；未计时步骤、重叠计时等会影响实际耗时。",
+            recipeConfiguredTimerSum(source, zh),
+        )
+    }
+
+    @Test
     fun sameExactDurationFormatterUsesBilingualUnitsWithoutRounding() {
         val cases = listOf(
             Triple(Int.MIN_VALUE, "不计时", "No timer"),
