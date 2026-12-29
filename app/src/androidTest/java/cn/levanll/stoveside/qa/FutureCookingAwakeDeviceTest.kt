@@ -514,7 +514,7 @@ class FutureCookingAwakeDeviceTest {
             val allowLabel = allow.node.text ?: return noPrompt("ALLOW_LABEL")
             val denyLabel = deny.node.text ?: return noPrompt("DENY_LABEL")
             if (allowLabel != "Allow") return noPrompt("ALLOW_LABEL")
-            if (denyLabel != "Don't allow") return noPrompt("DENY_LABEL")
+            if (denyLabel !in setOf("Don't allow", "Don’t allow")) return noPrompt("DENY_LABEL")
             if (allow.bounds.isEmpty) return noPrompt("ALLOW_BOUNDS")
             if (deny.bounds.isEmpty) return noPrompt("DENY_BOUNDS")
             if (message.bounds.isEmpty) return noPrompt("MESSAGE_BOUNDS")
