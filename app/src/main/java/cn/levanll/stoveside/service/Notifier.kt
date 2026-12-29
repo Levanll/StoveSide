@@ -35,7 +35,7 @@ object Notifier {
 
     const val ACTION_DISMISS_ALARM = "cn.levanll.stoveside.DISMISS_ALARM"
 
-    fun ensureChannels(ctx: Context) {
+    private fun ensureOngoingChannel(ctx: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = ctx.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
@@ -45,6 +45,12 @@ object Notifier {
                 NotificationManager.IMPORTANCE_LOW,
             ).apply { setShowBadge(false) }
         )
+    }
+
+    fun ensureChannels(ctx: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = ctx.getSystemService(NotificationManager::class.java)
+        ensureOngoingChannel(ctx)
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_DUE,
@@ -139,6 +145,27 @@ object Notifier {
         } ?: return false
         NotificationManagerCompat.from(ctx).notify("stove-due",id,buildDue(ctx,title,text,CHANNEL_DUE,token=token))
         return true
+    }
+
+    /**
+     * Required transient foreground notification for a cold request that
+     * has no admitted alarm occurrence. No due text, alert, vibration,
+     * action/intent or acknowledgement authority; a genuinely admitted
+     * later occurrence can replace the same service notification id.
+     */
+    internal fun buildRejectedColdStart(ctx:Context):android.app.Notification {
+        ensureOngoingChannel(ctx)
+        return NotificationCompat.Builder(ctx,CHANNEL_ONGOING)
+            .setSmallIcon(R.drawable.ic_stat_timer)
+            .setContentTitle(I18n.t("灶暖","StoveSide"))
+            .setContentText(I18n.t("正在结束已失效的提醒请求","Closing an outdated reminder request"))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .build()
     }
 
     internal fun buildDue(

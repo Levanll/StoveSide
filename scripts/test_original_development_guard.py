@@ -212,6 +212,16 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
             historical, intermediate = reviewed_runtime.get(name,(PRESERVED[name],PRESERVED[name]))
             self.assertEqual(intermediate,previous,name)
             reviewed_runtime[name]=(historical,new)
+        # Actual API34 rejected-cold startForegroundService crash correction.
+        # Keep the exact prior D V5 pins as the transition input.
+        reviewed_rejected_cold_fgs = {
+            "app/src/main/java/cn/levanll/stoveside/service/AlarmService.kt": ("46e2f3a47b1fb01613053cc169039478836dc316", "29a720d40f21ca26a1788553bf47d87a1deb6960"),
+            "app/src/main/java/cn/levanll/stoveside/service/Notifier.kt": ("5673023c0cafc13dbcda800ad58acc93bc5e8498", "72591bbf20d314009b919156c8493c684b1482df"),
+        }
+        for name,(previous,new) in reviewed_rejected_cold_fgs.items():
+            historical, intermediate = reviewed_runtime[name]
+            self.assertEqual(intermediate,previous,name)
+            reviewed_runtime[name]=(historical,new)
         for name, expected in PRESERVED.items():
             if name in reviewed_runtime:
                 historical, reviewed = reviewed_runtime[name]
@@ -356,6 +366,58 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         self.assertNotIn("AlarmService.stop(",vm)
         self.assertIn("AlarmDismissAuthority.cancelCook(cook.id)",vm)
         self.assertEqual(vm.count("AlarmDismissAuthority.cancelExact(step.cookId,step.id,step.dueAt)"),3)
+
+    def test_original_rejected_cold_alarm_fgs_contract(self):
+        source_root = ROOT / "app/src/main/java/cn/levanll/stoveside"
+        alarm = (source_root / "service/AlarmService.kt").read_text(encoding="utf-8")
+        notifier = (source_root / "service/Notifier.kt").read_text(encoding="utf-8")
+        rejected = alarm.split("if(token==null) {", 1)[1].split("// A newer", 1)[0]
+        # Existing real owner/ack branch remains distinct. No accepted token
+        # enters the neutral cold path or a broad stop operation.
+        self.assertIn("if(pendingAck!=null && currentDismiss===pendingAck)", rejected)
+        self.assertIn("requestAcknowledgedStop()", rejected)
+        self.assertIn("if(ringing) return START_STICKY", rejected)
+        self.assertLess(rejected.index("if(ringing) return START_STICKY"),
+                        rejected.index("finishRejectedColdDelivery(startId)"))
+        self.assertNotIn("stopSelfResult(", rejected)
+        self.assertEqual(alarm.count("finishRejectedColdDelivery(startId)"), 1)
+        self.assertEqual(alarm.count("Notifier.buildRejectedColdStart(this)"), 1)
+        cold = alarm.split("private fun finishRejectedColdDelivery(startId:Int) {", 1)[1].split(
+            "private fun acceptOccurrence", 1)[0]
+        for required in ("check(!ringing && currentDismiss==null && pendingAck==null &&",
+                         "AlarmDismissAuthority.currentSound()==null",
+                         "if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.O)",
+                         "startForeground(Notifier.ID_ALARM,Notifier.buildRejectedColdStart(this))",
+                         "ownership?.stopRequested()", "stopSelfResult(startId)",
+                         "catch(t:Throwable)", "markResourcesUnconfirmed()", "throw t"):
+            self.assertIn(required, cold)
+        self.assertLess(cold.index("check(!ringing"), cold.index("startForeground("))
+        self.assertLess(cold.index("startForeground("), cold.index("ownership?.stopRequested()"))
+        self.assertLess(cold.index("ownership?.stopRequested()"), cold.index("stopSelfResult(startId)"))
+        self.assertEqual(cold.count("startForeground("), 1)
+        self.assertEqual(cold.count("stopSelfResult("), 1)
+        for forbidden in ("stopForeground(", "stopSelf()", "stopService(", "startRinging(",
+                          "acquireWakeLock(", "AlarmAck.mark(", "completeSound", ".cancel(",
+                          "currentDismiss=", "ringing="):
+            # The equality assertions above are not assignments.
+            self.assertNotIn(forbidden, cold.replace("currentDismiss==", "").replace("!ringing", ""))
+        neutral = notifier.split("internal fun buildRejectedColdStart(ctx:Context)", 1)[1].split(
+            "internal fun buildDue(", 1)[0]
+        for required in ("ensureOngoingChannel(ctx)", "NotificationCompat.Builder(ctx,CHANNEL_ONGOING)",
+                         ".setSmallIcon(R.drawable.ic_stat_timer)",
+                         'I18n.t("灶暖","StoveSide")',
+                         'I18n.t("正在结束已失效的提醒请求","Closing an outdated reminder request")',
+                         ".setPriority(NotificationCompat.PRIORITY_LOW)",
+                         ".setCategory(NotificationCompat.CATEGORY_SERVICE)", ".setSilent(true)",
+                         ".setOnlyAlertOnce(true)", ".setOngoing(true)", ".setShowWhen(false)"):
+            self.assertIn(required, neutral)
+        for forbidden in ("CHANNEL_DUE", "CATEGORY_ALARM", "buildDue(", "AlarmAck",
+                          "AlarmDismissAuthority", ".addAction(", ".setContentIntent(",
+                          ".setDeleteIntent(", ".setFullScreenIntent(", ".setSound(",
+                          ".setVibrate(", ".setDefaults(", ".notify("):
+            self.assertNotIn(forbidden, neutral)
+        self.assertIn("NotificationManagerCompat.from(this).cancel(Notifier.ID_ALARM)", alarm)
+        self.assertIn("clean = stopRequests.terminalDrainConfirmed(resources)", alarm)
 
     def test_original_manifest_retains_backup_and_provider_identity(self):
         source = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")

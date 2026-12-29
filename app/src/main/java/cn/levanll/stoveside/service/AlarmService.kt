@@ -83,7 +83,7 @@ class AlarmService : Service() {
                 return START_NOT_STICKY
             }
             if(ringing) return START_STICKY
-            ownership?.stopRequested(); stopSelfResult(startId)
+            finishRejectedColdDelivery(startId)
             return START_NOT_STICKY
         }
         // A newer, genuinely admitted occurrence owns the shared sound.
@@ -122,6 +122,34 @@ class AlarmService : Service() {
         startRinging()
         ringing = true
         return START_STICKY
+    }
+
+    /**
+     * A rejected cold request still arrived via startForegroundService on O+.
+     * Android requires actual foreground promotion before stopping it:
+     * stopping first crashed an API34 process after a Room writer invalidated
+     * the already dispatched occurrence. This is never an alarm/ack.
+     */
+    private fun finishRejectedColdDelivery(startId:Int) {
+        try {
+            // Main service callbacks are serialized. Never replace a real
+            // admitted occurrence's notification with the neutral one.
+            check(!ringing && currentDismiss==null && pendingAck==null &&
+                AlarmDismissAuthority.currentSound()==null)
+            if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.O) {
+                startForeground(Notifier.ID_ALARM,Notifier.buildRejectedColdStart(this))
+            }
+            ownership?.stopRequested()
+            // Exact delivered id only. False means a newer Android start may
+            // still be pending: keep the foreground state/neutral id until
+            // its genuine occurrence (if any) resolves on this service.
+            stopSelfResult(startId)
+        } catch(t:Throwable) {
+            // Promotion/stop may partly succeed. No positive native drain
+            // or acknowledged occurrence can be manufactured here.
+            markResourcesUnconfirmed()
+            throw t
+        }
     }
 
     private fun acceptOccurrence(nonce:String?,stepId:Long,dueAt:Long)=
