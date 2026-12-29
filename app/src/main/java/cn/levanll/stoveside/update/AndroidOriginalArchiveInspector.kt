@@ -120,6 +120,8 @@ internal class AndroidOriginalArchiveInspector(
             else stage.discard(receipt)
         }
 
+    internal data class InstalledArtifact(val installed:OriginalInstalledEvidence,val bytes:Long,val sha256:String)
+
     companion object {
         private const val PACKAGE = "cn.levanll.stoveside"
         private const val DEBUG_PACKAGE = "cn.levanll.stoveside.debug"
@@ -177,8 +179,6 @@ internal class AndroidOriginalArchiveInspector(
             return OriginalInstalledEvidence(observed.metadata.packageName,
                 observed.metadata.versionName, observed.metadata.versionCode, observed.currentSigners)
         }
-
-        internal data class InstalledArtifact(val installed:OriginalInstalledEvidence,val bytes:Long,val sha256:String)
 
         /** Exact installed monolithic original base APK, bounded read and sole close. */
         internal fun installedOriginalArtifact(context:Context,expectedBytes:Long,checkpoint:()->Unit):InstalledArtifact? {
