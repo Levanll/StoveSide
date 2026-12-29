@@ -1,0 +1,547 @@
+name: StoveSide original exact unsigned APK artifact handoff (isolated)
+
+on:
+  push:
+    branches: [qa/stove-original-unsigned-handoff-20261229-r5]
+
+permissions: {}
+
+jobs:
+  unsigned-handoff:
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-original-unsigned-handoff-20261229-r5' && github.run_attempt == '1'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Admit unique first hosted attempt
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$(id -u)" != 0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify isolated workflow parent and detach exact frozen product
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA 0b78f93637decdaea8a752a14543fa6a9c0daa61"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test "$(git diff --name-status HEAD^1 HEAD)" = "$(printf 'A\t.github/workflows/qa-stove-original-unsigned-handoff.yml')"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git checkout --detach 0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test "$(git rev-parse HEAD)" = 0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test "$(git rev-parse 'HEAD^{tree}')" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test "$(git rev-parse HEAD:app/build.gradle.kts)" = 276a5c2b7d16757177e7e86d208b0cb4f518429e
+          test "$(git rev-parse HEAD:app/src/main/AndroidManifest.xml)" = 21363f9f0320a1c84e40415a6388531efcdf98f8
+          test "$(git rev-parse HEAD:build.gradle.kts)" = 38bac25b37d856269a894f5fdb2fdd0c31356d64
+          test "$(git rev-parse HEAD:settings.gradle.kts)" = 7a8d00f9039a1f0a4b9b783e0fa439db4e39aadd
+          test "$(git rev-parse HEAD:gradle.properties)" = 7813833a34a781e83089ff0e2b0b73ccbb4670ba
+          test "$(git rev-parse HEAD:.github/workflows/android-pr-checks.yml)" = 25a4886efcdeddfbfead50d46d61ce25bb4f5cdc
+          test "$(git rev-parse HEAD:scripts/test_original_development_guard.py)" = f55ab0f0be152c0c52793c0067b773ceb48f5838
+          test "$(git rev-parse HEAD:scripts/published_apk_baseline.json)" = c78af4462b0e725249ec723989615125cf1d52ca
+          test ! -e keystore/keystore.properties && test ! -L keystore/keystore.properties
+          test ! -e keystore/release.jks && test ! -L keystore/release.jks
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo STOVE_UNSIGNED_HANDOFF_EXACT_PRODUCT=PASS
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17.0.21+2'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Repeat exact formal source guards and existing Android tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test "$(git rev-parse 'HEAD^{tree}')" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test ! -e keystore/keystore.properties && test ! -L keystore/keystore.properties
+          test ! -e keystore/release.jks && test ! -L keystore/release.jks
+          python3 -m unittest discover -s scripts -p 'test_original_development_guard.py'
+          python3 -m unittest discover -s scripts -p 'test_*release*.py'
+          python3 -m unittest discover -s scripts -p 'test_check_upgrade_metadata.py'
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK unavailable}}"
+          test -f "$sdk/platforms/android-34/android.jar"
+          test -x "$sdk/build-tools/34.0.0/aapt"
+          test -x "$sdk/build-tools/34.0.0/apksigner"
+          test -x "$sdk/cmdline-tools/latest/bin/apkanalyzer"
+      - name: Repeat exact formal debug compile JVM and unsigned release build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test "$(git rev-parse 'HEAD^{tree}')" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test ! -e app/build && test ! -L app/build
+          test ! -e keystore/keystore.properties && test ! -L keystore/keystore.properties
+          test ! -e keystore/release.jks && test ! -L keystore/release.jks
+          timeout 17m gradle --no-daemon --no-configuration-cache --no-build-cache --rerun-tasks --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleRelease
+      - name: Compare independently rebuilt content and verify exact unsigned pair
+        id: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK unavailable}}"
+          tools="$sdk/build-tools/34.0.0"
+          analyzer="$sdk/cmdline-tools/latest/bin/apkanalyzer"
+          product=0b78f93637decdaea8a752a14543fa6a9c0daa61
+          product_tree=2a8038fb91b07e95ce7c868686ee720877c4ac53
+          apk_rel=app/build/outputs/apk/release/app-release-unsigned.apk
+          first="$(pwd -P)/$apk_rel"
+          readonly product product_tree apk_rel first
+          test -x "$tools/zipalign"
+          test "$(git rev-parse HEAD)" = "$product"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$product_tree"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          # Historical bytes were not retained. V1 exact-source formal rebuild
+          # succeeded but same length/different hash; no old APK for entry diff.
+          echo STOVE_UNSIGNED_HANDOFF_HISTORICAL_FORMAL=5dd82c2c86b7fc21be16c366e149f9b7e17d7b5501e651e529ab8319fae0a53a:10556861
+          echo STOVE_UNSIGNED_HANDOFF_HISTORICAL_V1_REBUILD=ddccc106222ddc04efe611d00d7a3a9978d9a75a7eff67d46ea32097e8a1bced:10556861
+          echo STOVE_UNSIGNED_HANDOFF_HISTORICAL_BYTE_REPRODUCIBILITY=NOT_ESTABLISHED
+          runner_temp="$(realpath -e -- "$RUNNER_TEMP")"
+          scratch="$(mktemp -d "$runner_temp/stove-unsigned-pair.XXXXXXXX")"
+          scratch="$(realpath -e -- "$scratch")"
+          scratch_id="$(stat -c '%d:%i' -- "$scratch")"
+          second_root="$scratch/second"
+          second="$second_root/$apk_rel"
+          readonly runner_temp scratch scratch_id second_root second
+          worktree_created=false
+          own_scratch() {
+            test -d "$scratch" && test ! -L "$scratch" &&
+            test "$(realpath -e -- "$scratch")" = "$scratch" &&
+            test "$(dirname -- "$scratch")" = "$runner_temp" &&
+            [[ "$(basename -- "$scratch")" == stove-unsigned-pair.* ]] &&
+            test "$(stat -c '%d:%i' -- "$scratch")" = "$scratch_id"
+          }
+          cleanup_pair() {
+            local rc=$?
+            trap - EXIT
+            if [[ "$worktree_created" == true ]]; then
+              if own_scratch && [[ -d "$second_root" && ! -L "$second_root" &&
+                   "$(realpath -e -- "$second_root")" == "$second_root" &&
+                   "$(git -C "$second_root" rev-parse HEAD)" == "$product" ]]; then
+                timeout 30s git worktree remove --force -- "$second_root" || rc=2
+                test ! -e "$second_root" && test ! -L "$second_root" || rc=2
+              else rc=2; fi
+            fi
+            if own_scratch && [[ -z "$(find "$scratch" -xdev -type l -print -quit)" ]] && own_scratch; then
+              timeout 25s rm -rf --one-file-system -- "$scratch" || rc=2
+              test ! -e "$scratch" && test ! -L "$scratch" || rc=2
+            else rc=2; fi
+            exit "$rc"
+          }
+          trap cleanup_pair EXIT
+          verify_one_file() {
+            local root="$1" path="$2" d
+            [[ "$path" == "$root/$apk_rel" ]]
+            for d in app app/build app/build/outputs app/build/outputs/apk app/build/outputs/apk/release; do
+              test -d "$root/$d" && test ! -L "$root/$d"
+            done
+            test -z "$(find "$root/app/build/outputs/apk/release" -type l -print -quit)"
+            test "$(find "$root/app/build/outputs/apk/release" -type f -name '*.apk' -print)" = "$path"
+            test -f "$path" && test ! -L "$path" && test -s "$path"
+            test "$(stat -c %s "$path")" -le 67108864
+          }
+          verify_one_file "$(pwd -P)" "$first"
+          first_sha="$(sha256sum -- "$first")"; first_sha="${first_sha%% *}"
+          first_bytes="$(stat -c %s "$first")"
+          [[ "$first_sha" =~ ^[0-9a-f]{64}$ && "$first_bytes" =~ ^[1-9][0-9]{0,8}$ ]]
+          readonly first_sha first_bytes
+          verify_first_unchanged() {
+            verify_one_file "$(pwd -P)" "$first" &&
+            [[ "$(stat -c %s "$first")" == "$first_bytes" &&
+               "$(sha256sum -- "$first" | cut -d ' ' -f1)" == "$first_sha" ]]
+          }
+          own_scratch && verify_first_unchanged
+          test ! -e "$second_root" && test ! -L "$second_root"
+          git worktree add --detach "$second_root" "$product"
+          worktree_created=true
+          own_scratch
+          test "$(git -C "$second_root" rev-parse HEAD)" = "$product"
+          test "$(git -C "$second_root" rev-parse 'HEAD^{tree}')" = "$product_tree"
+          test -z "$(git -C "$second_root" status --porcelain --untracked-files=all)"
+          test ! -e "$second_root/app/build" && test ! -L "$second_root/app/build"
+          test ! -e "$second_root/keystore/keystore.properties" && test ! -L "$second_root/keystore/keystore.properties"
+          test ! -e "$second_root/keystore/release.jks" && test ! -L "$second_root/keystore/release.jks"
+          echo STOVE_UNSIGNED_HANDOFF_SECOND_FRESH_WORKTREE=PASS
+          # Separate source/build directory, no task/output cache reuse.
+          # Shared downloaded dependency cache is not reused task outputs.
+          (cd "$second_root" && timeout 17m gradle --no-daemon --no-configuration-cache --no-build-cache --rerun-tasks --stacktrace :app:assembleRelease)
+          own_scratch && verify_first_unchanged
+          test "$(git -C "$second_root" rev-parse HEAD)" = "$product"
+          test "$(git -C "$second_root" rev-parse 'HEAD^{tree}')" = "$product_tree"
+          test -z "$(git -C "$second_root" status --porcelain --untracked-files=all)"
+          verify_one_file "$second_root" "$second"
+          second_sha="$(sha256sum -- "$second")"; second_sha="${second_sha%% *}"
+          second_bytes="$(stat -c %s "$second")"
+          [[ "$second_sha" =~ ^[0-9a-f]{64}$ && "$second_bytes" =~ ^[1-9][0-9]{0,8}$ ]]
+          readonly second_sha second_bytes
+          verify_second_unchanged() {
+            verify_one_file "$second_root" "$second" &&
+            [[ "$(stat -c %s "$second")" == "$second_bytes" &&
+               "$(sha256sum -- "$second" | cut -d ' ' -f1)" == "$second_sha" ]]
+          }
+          verify_first_unchanged && verify_second_unchanged && own_scratch
+          printf 'STOVE_UNSIGNED_HANDOFF_FIRST_APK_SHA256=%s\nSTOVE_UNSIGNED_HANDOFF_FIRST_APK_BYTES=%s\n' "$first_sha" "$first_bytes"
+          printf 'STOVE_UNSIGNED_HANDOFF_SECOND_APK_SHA256=%s\nSTOVE_UNSIGNED_HANDOFF_SECOND_APK_BYTES=%s\n' "$second_sha" "$second_bytes"
+          for role in first second; do
+            path="$first"; [[ "$role" == first ]] || path="$second"
+            own_scratch && verify_first_unchanged && verify_second_unchanged
+            (ulimit -f 2048; timeout 30s "$tools/aapt" dump badging "$path" > "$scratch/$role.badging" 2> "$scratch/$role.aapt-error")
+            own_scratch && verify_first_unchanged && verify_second_unchanged
+            (ulimit -f 2048; timeout 30s "$analyzer" manifest print "$path" > "$scratch/$role.manifest.xml" 2> "$scratch/$role.analyzer-error")
+            own_scratch && verify_first_unchanged && verify_second_unchanged
+            (ulimit -f 2048; timeout 60s "$tools/zipalign" -c -v 4 "$path" > "$scratch/$role.align" 2>&1)
+            own_scratch && verify_first_unchanged && verify_second_unchanged
+            set +e
+            (ulimit -f 128; timeout 60s "$tools/apksigner" verify --min-sdk-version 24 "$path" > "$scratch/$role.signer" 2>&1)
+            rc=$?
+            set -e
+            test "$rc" = 1
+            own_scratch && verify_first_unchanged && verify_second_unchanged
+          done
+          python3 - "$first" "$second" "$scratch" "$first_sha" "$second_sha" <<'PY'
+          import hashlib,json,pathlib,re,stat,struct,sys,xml.etree.ElementTree as ET,zipfile,zlib
+          root=pathlib.Path(sys.argv[3])
+          MAX_ENTRIES=4096
+          MAX_TOTAL=128*1024*1024
+          MAX_LOG=2*1024*1024
+          def need(ok):
+              if not ok:raise ValueError("unsigned pair gate")
+          def digest(b):return hashlib.sha256(b).hexdigest()
+          def canonical(x):return json.dumps(x,ensure_ascii=True,sort_keys=True,separators=(",",":")).encode("ascii")
+          def bounded(name,cap):
+              p=root/name;s=p.lstat()
+              need(stat.S_ISREG(s.st_mode) and 0<=s.st_size<=cap)
+              with p.open("rb") as f:b=f.read(cap+1)
+              need(len(b)==s.st_size and len(b)<=cap)
+              return b
+          def identity(role):
+              need(role in ("first","second"))
+              prefix="STOVE_UNSIGNED_HANDOFF_IDENTITY_"+role.upper()+"_"
+              # Fixed local diagnostic labels only: never print raw tool output,
+              # actual manifest values, exception text or untrusted field names.
+              def step(label,operation):
+                  try:
+                      value=operation()
+                  except Exception:
+                      print(prefix+label+"=HOLD",flush=True)
+                      raise ValueError("identity subcondition") from None
+                  print(prefix+label+"=PASS",flush=True)
+                  return value
+              def check(label,condition):
+                  step(label,lambda:need(condition()))
+              lines=step("BADGING_READ",lambda:bounded(role+".badging",1048576).decode("utf-8").splitlines())
+              pkg=[x for x in lines if x.startswith("package:")]
+              check("BADGING_PACKAGE_COUNT",lambda:len(pkg)==1)
+              check("BADGING_IDENTITY",lambda:re.match(r"^package: name='cn[.]levanll[.]stoveside' versionCode='11' versionName='1[.]0[.]10'(?:\s|$)",pkg[0]))
+              check("BADGING_MIN_SDK",lambda:lines.count("sdkVersion:'24'")==1)
+              check("BADGING_TARGET_SDK",lambda:lines.count("targetSdkVersion:'34'")==1)
+              check("BADGING_NONDEBUG",lambda:not any(x.startswith("application-debuggable") for x in lines))
+              step("AAPT_STDERR_BOUNDED",lambda:bounded(role+".aapt-error",1048576))
+              step("ANALYZER_STDERR_BOUNDED",lambda:bounded(role+".analyzer-error",1048576))
+              mf=step("MANIFEST_PARSE",lambda:ET.fromstring(bounded(role+".manifest.xml",1048576)))
+              a="{http://schemas.android.com/apk/res/android}"
+              check("MANIFEST_ROOT_PACKAGE",lambda:mf.tag=="manifest" and mf.get("package")=="cn.levanll.stoveside")
+              check("MANIFEST_VERSION_CODE",lambda:mf.get(a+"versionCode")=="11")
+              check("MANIFEST_VERSION_NAME",lambda:mf.get(a+"versionName")=="1.0.10")
+              sdks=mf.findall("uses-sdk")
+              check("MANIFEST_SDK_COUNT",lambda:len(sdks)==1)
+              check("MANIFEST_MIN_SDK",lambda:sdks[0].get(a+"minSdkVersion")=="24")
+              check("MANIFEST_TARGET_SDK",lambda:sdks[0].get(a+"targetSdkVersion")=="34")
+              apps=mf.findall("application")
+              check("MANIFEST_APPLICATION_COUNT",lambda:len(apps)==1)
+              check("MANIFEST_ALLOW_BACKUP",lambda:apps[0].get(a+"allowBackup")=="true")
+              check("MANIFEST_NONDEBUG",lambda:apps[0].get(a+"debuggable") in (None,"false"))
+              check("MANIFEST_NETWORK_CONFIG_ABSENT",lambda:apps[0].get(a+"networkSecurityConfig") is None)
+              providers=[p for p in apps[0].findall("provider") if p.get(a+"name")=="androidx.core.content.FileProvider"]
+              check("MANIFEST_PROVIDER_COUNT",lambda:len(providers)==1)
+              check("MANIFEST_PROVIDER_AUTHORITIES",lambda:providers[0].get(a+"authorities")=="cn.levanll.stoveside.fileprovider")
+              check("MANIFEST_PROVIDER_NONEXPORTED",lambda:providers[0].get(a+"exported")=="false")
+              check("MANIFEST_PROVIDER_GRANT_URI",lambda:providers[0].get(a+"grantUriPermissions")=="true")
+              receivers=[r for r in apps[0].findall("receiver") if r.get(a+"name") in ("cn.levanll.stoveside.update.OriginalInstallStatusReceiver",".update.OriginalInstallStatusReceiver")]
+              check("MANIFEST_RECEIVER_COUNT",lambda:len(receivers)==1)
+              check("MANIFEST_RECEIVER_NONEXPORTED",lambda:receivers[0].get(a+"exported")=="false")
+              align=step("ZIPALIGN_READ",lambda:bounded(role+".align",1048576).decode("utf-8"))
+              check("ZIPALIGN_WITNESS",lambda:"Verification successful" in align)
+              signer=step("APKSIGNER_READ",lambda:bounded(role+".signer",65536).decode("utf-8"))
+              check("APKSIGNER_UNSIGNED_WITNESS",lambda:"DOES NOT VERIFY" in signer)
+          def sha_range(raw,start,end):
+              need(0<=start<=end)
+              raw.seek(start);h=hashlib.sha256();left=end-start
+              while left:
+                  block=raw.read(min(left,65536));need(bool(block))
+                  h.update(block);left-=len(block)
+              return h.hexdigest()
+          ZIP_MAGIC=(b"PK\x03\x04",b"PK\x01\x02",b"PK\x05\x06",b"PK\x07\x08",b"PK\x06\x06",b"PK\x06\x07",b"PK\x05\x05",b"PK\x06\x08")
+          MAX_ZERO_PAD=16384
+          def exact(raw,n):
+              b=raw.read(n);need(len(b)==n);return b
+          def extras(extra,data_offset=None):
+              # APK alignment field d935 (AOSP apkzlib/apksig); old
+              # zipalign zero-filled extra is also recognized. All other
+              # valid TLVs are opaque and must match raw bytes across builds.
+              need(not any(m in extra for m in ZIP_MAGIC))
+              i=0;seen=set();opaque=[]
+              while i<len(extra):
+                  if not any(extra[i:]):need(len(extra)-i<=MAX_ZERO_PAD);break
+                  need(i+4<=len(extra))
+                  tag,n=struct.unpack_from("<HH",extra,i);i+=4
+                  need(tag not in seen and tag not in (0,1) and i+n<=len(extra))
+                  seen.add(tag);payload=extra[i:i+n];i+=n
+                  if tag==0xd935:
+                      need(n>=2)
+                      align=struct.unpack_from("<H",payload)[0]
+                      need(align>0 and align<=32768 and align&(align-1)==0 and not any(payload[2:]))
+                      if data_offset is not None:need(data_offset%align==0)
+                  else:opaque.append((tag,payload))
+              return opaque
+          def raw_payload(raw,start,end,info,decoded_sha):
+              # Independently consume every declared compressed byte.
+              # ZipExtFile alone can ignore a trailing STORE/DEFLATE suffix.
+              raw.seek(start);remaining=end-start
+              decoded=hashlib.sha256();compressed=hashlib.sha256()
+              count=0;crc=0
+              def accept(block):
+                  nonlocal count,crc
+                  count+=len(block);need(count<=info.file_size)
+                  decoded.update(block);crc=zlib.crc32(block,crc)
+              if info.compress_type==zipfile.ZIP_STORED:
+                  need(remaining==info.file_size)
+                  while remaining:
+                      block=exact(raw,min(remaining,65536));remaining-=len(block)
+                      compressed.update(block);accept(block)
+              else:
+                  need(info.compress_type==zipfile.ZIP_DEFLATED and remaining>0)
+                  decoder=zlib.decompressobj(-15)
+                  while remaining:
+                      need(not decoder.eof)
+                      pending=exact(raw,min(remaining,65536));remaining-=len(pending)
+                      compressed.update(pending)
+                      while pending:
+                          before=len(pending)
+                          block=decoder.decompress(pending,min(65536,info.file_size-count+1));accept(block)
+                          pending=decoder.unconsumed_tail
+                          need(not decoder.unused_data)
+                          if decoder.eof:
+                              need(not pending and remaining==0);break
+                          need(len(pending)<before or bool(block))
+                  # Bounded output drain only; no flush that could mask truncation.
+                  while not decoder.eof:
+                      block=decoder.decompress(b"",min(65536,info.file_size-count+1));accept(block)
+                      need(not decoder.unused_data and not decoder.unconsumed_tail)
+                      if not block:break
+                  need(decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail)
+              need(remaining==0 and raw.tell()==end and count==info.file_size and crc==info.CRC and decoded.hexdigest()==decoded_sha)
+              return compressed.hexdigest()
+          def compare_record(path,expected_sha):
+              size=path.stat().st_size
+              need(22<=size<=67108864)
+              content=[];meta=[];compressed=[];opaque={};central={};decoded_hashes={}
+              with path.open("rb") as raw,zipfile.ZipFile(path) as archive:
+                  need(sha_range(raw,0,size)==expected_sha)
+                  infos=archive.infolist()
+                  need(0<len(infos)<=MAX_ENTRIES and sum(i.file_size for i in infos)<=MAX_TOTAL)
+                  names=[i.filename for i in infos]
+                  need(len(names)==len(set(names)))
+                  need(all(i.flag_bits&~0x80e==0 and i.compress_type in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED) for i in infos))
+                  for info in infos:
+                      name=info.filename
+                      need(re.fullmatch(r"[A-Za-z0-9_./+$@-]{1,256}",name) is not None)
+                      need(not name.startswith("/") and all(part not in ("",".","..") for part in name.rstrip("/").split("/")))
+                      need(not(name.upper().startswith("META-INF/") and name.upper().endswith((".SF",".RSA",".DSA",".EC"))))
+                      need(not name.lower().endswith((".key",".p12",".jks",".keystore",".pfx")))
+                      need(not stat.S_ISLNK(info.external_attr>>16))
+                  # Exact ZIP32 EOCD at final 22 bytes; no comments, ZIP64,
+                  # appended tail, multipart archive or undeclared central record.
+                  raw.seek(size-22)
+                  end=exact(raw,22)
+                  sig,disk,cd_disk,ndisk,n,cd_size,cd_off,comment=struct.unpack("<4s4H2LH",end)
+                  need(sig==ZIP_MAGIC[2] and disk==cd_disk==0 and ndisk==n==len(infos) and comment==0 and archive.comment==b"")
+                  need(cd_off==archive.start_dir and cd_off>0 and cd_off+cd_size==size-22)
+                  need(cd_off>=16)
+                  raw.seek(cd_off-16);need(exact(raw,16)!=b"APK Sig Block 42")
+                  raw.seek(cd_off)
+                  for info in infos:
+                      need(raw.tell()+46<=size-22)
+                      fixed=exact(raw,46)
+                      sig,made,version,flags,method,mt,md,crc,csz,usz,nlen,xlen,clen,disknum,internal,external,offset=struct.unpack("<4s6H3L5H2L",fixed)
+                      need(sig==ZIP_MAGIC[1] and clen==0 and info.comment==b"" and disknum==info.volume==0)
+                      need(raw.tell()+nlen+xlen+clen<=size-22)
+                      nb=exact(raw,nlen);extra=exact(raw,xlen)
+                      need(nb.decode("utf-8" if flags&0x800 else "cp437")==info.filename)
+                      need(made==(info.create_system<<8|info.create_version) and version==(info.reserved<<8|info.extract_version))
+                      need((flags,method,crc,csz,usz,internal,external,offset)==(info.flag_bits,info.compress_type,info.CRC,info.compress_size,info.file_size,info.internal_attr,info.external_attr,info.header_offset))
+                      need(extra==info.extra)
+                      opaque[(info.filename,"central")]=extras(extra)
+                      central[info.filename]=(version,flags,method,mt,md)
+                  need(raw.tell()==size-22)
+                  # Full canonical uncompressed digest, CRC checked by
+                  # ZipExtFile when the entry is completely read.
+                  for info in infos:
+                      h=hashlib.sha256();count=0
+                      with archive.open(info) as stream:
+                          while True:
+                              chunk=stream.read(65536)
+                              if not chunk:break
+                              count+=len(chunk);need(count<=info.file_size);h.update(chunk)
+                      need(count==info.file_size)
+                      decoded_hashes[info.filename]=h.hexdigest()
+                      content.append({"name":info.filename,"size":count,"sha256":decoded_hashes[info.filename]})
+                  ordered=sorted(infos,key=lambda i:i.header_offset)
+                  need(ordered[0].header_offset==0) # no executable/prefix/opaque bytes
+                  cursor=0
+                  for index,info in enumerate(ordered):
+                      start=info.header_offset
+                      next_start=ordered[index+1].header_offset if index+1<len(ordered) else cd_off
+                      need(cursor==start and start+30<=next_start<=cd_off)
+                      raw.seek(start);fixed=exact(raw,30)
+                      sig,ver,flags,method,mt,md,crc,csz,usz,nlen,xlen=struct.unpack("<4s5H3L2H",fixed)
+                      need(sig==ZIP_MAGIC[0] and (ver,flags,method,mt,md)==central[info.filename])
+                      need(raw.tell()+nlen+xlen<=next_start)
+                      name_bytes=exact(raw,nlen);extra=exact(raw,xlen)
+                      need(name_bytes.decode("utf-8" if flags&0x800 else "cp437")==info.filename)
+                      data=start+30+nlen+xlen;end=data+info.compress_size
+                      need(data<=end<=next_start)
+                      opaque[(info.filename,"local")]=extras(extra,data)
+                      expected=(info.CRC,info.compress_size,info.file_size)
+                      if flags&8:
+                          need(crc in (0,expected[0]) and csz in (0,expected[1]) and usz in (0,expected[2]))
+                      else:need((crc,csz,usz)==expected)
+                      raw.seek(end)
+                      need(next_start-end<=MAX_ZERO_PAD+16)
+                      tail=exact(raw,next_start-end)
+                      if flags&8:
+                          # Exactly one valid ZIP32 descriptor interpretation:
+                          # CRC/sizes, with optional 4-byte descriptor signature.
+                          candidates=[]
+                          if len(tail)>=12 and struct.unpack("<3L",tail[:12])==expected:candidates.append(12)
+                          if len(tail)>=16 and tail[:4]==ZIP_MAGIC[3] and struct.unpack("<3L",tail[4:16])==expected:candidates.append(16)
+                          candidates=[n for n in candidates if len(tail)-n<=MAX_ZERO_PAD and not any(tail[n:])]
+                          need(len(candidates)==1);descriptor=candidates[0]
+                      else:
+                          need(len(tail)<=MAX_ZERO_PAD and not any(tail));descriptor=0
+                      compressed.append({"name":info.filename,"size":info.compress_size,"sha256":raw_payload(raw,data,end,info,decoded_hashes[info.filename])})
+                      meta.append({"name":info.filename,"offset":start,"data_offset":data,
+                          "descriptor_bytes":descriptor,"descriptor_sha256":digest(tail[:descriptor]),
+                          "zero_pad_bytes":len(tail)-descriptor,"zero_pad_sha256":digest(tail[descriptor:]),
+                          "local_header_sha256":digest(fixed+name_bytes+extra),
+                          "timestamp":list(info.date_time),"flags":info.flag_bits,
+                          "compression":info.compress_type,"compressed_size":info.compress_size,
+                          "uncompressed_size":info.file_size,"crc32":f"{info.CRC:08x}",
+                          "create_system":info.create_system,"create_version":info.create_version,
+                          "extract_version":info.extract_version,"internal_attr":info.internal_attr,
+                          "external_attr":info.external_attr,"volume":info.volume,
+                          "central_extra_sha256":digest(info.extra)})
+                      cursor=next_start
+                  need(cursor==cd_off)
+                  container={"entry_order":names,"local_order":meta,
+                     "central_start":cd_off,"central_and_end_sha256":sha_range(raw,cd_off,size),
+                     "archive_comment_bytes":0,"apk_bytes":size}
+              content.sort(key=lambda x:x["name"]);compressed.sort(key=lambda x:x["name"])
+              opaque_log=[{"name":name,"section":section,"fields":[{"id":f"{tag:04x}","size":len(data),"sha256":digest(data)} for tag,data in fields]}
+                  for (name,section),fields in sorted(opaque.items()) if fields]
+              return {"content":content,"compressed":compressed,"container":container,"opaque_log":opaque_log},opaque
+          stage="IDENTITY_FIRST"
+          try:
+              identity("first");print("STOVE_UNSIGNED_HANDOFF_FIRST_UNSIGNED_IDENTITY_ZIPALIGN=PASS",flush=True)
+              stage="IDENTITY_SECOND";identity("second");print("STOVE_UNSIGNED_HANDOFF_SECOND_UNSIGNED_IDENTITY_ZIPALIGN=PASS",flush=True)
+              stage="ENTRY_FIRST";first,first_opaque=compare_record(pathlib.Path(sys.argv[1]),sys.argv[4])
+              stage="ENTRY_SECOND";second,second_opaque=compare_record(pathlib.Path(sys.argv[2]),sys.argv[5])
+              stage="MANIFEST_LOG_CAP"
+              # Full manifests in bounded logs, not artifact attachments.
+              # Entry names are restricted paths, no content bytes or credentials.
+              records=[(role,key,canonical(value)) for role,x in (("first",first),("second",second)) for key,value in x.items()]
+              need(sum(len(x[2]) for x in records)<=MAX_LOG)
+              lines=[]
+              for role,key,data in records:
+                  lines.append(f"STOVE_UNSIGNED_HANDOFF_MANIFEST_{role.upper()}_{key.upper()}_SHA256={digest(data)}")
+                  # Keep individual log lines bounded, including large container lists.
+                  if key=="container":
+                      container=json.loads(data);items=container.pop("local_order");order=container.pop("entry_order")
+                      lines.append(f"STOVE_UNSIGNED_HANDOFF_META_{role.upper()}_SUMMARY="+canonical(container).decode("ascii"))
+                      for name in order:lines.append(f"STOVE_UNSIGNED_HANDOFF_META_{role.upper()}_CENTRAL_ORDER="+canonical(name).decode("ascii"))
+                      for item in items:lines.append(f"STOVE_UNSIGNED_HANDOFF_META_{role.upper()}_ENTRY="+canonical(item).decode("ascii"))
+                  else:
+                      for item in json.loads(data):lines.append(f"STOVE_UNSIGNED_HANDOFF_{role.upper()}_{key.upper()}_ENTRY="+canonical(item).decode("ascii"))
+              need(all(len(line)<=4096 for line in lines) and sum(len(line)+1 for line in lines)<=MAX_LOG)
+              for line in lines:print(line,flush=True)
+              stage="OPAQUE_EXTRA_EQUIVALENCE"
+              need(first_opaque==second_opaque)
+              print("STOVE_UNSIGNED_HANDOFF_OPAQUE_EXTRA_BYTES=EXACT_MATCH",flush=True)
+              stage="CONTENT_EQUIVALENCE"
+              if first["content"]!=second["content"]:
+                  a={x["name"]:(x["size"],x["sha256"]) for x in first["content"]}
+                  b={x["name"]:(x["size"],x["sha256"]) for x in second["content"]}
+                  print(f"STOVE_UNSIGNED_HANDOFF_CONTENT_DIFF_COUNT={sum(a.get(k)!=b.get(k) for k in a.keys()|b.keys())}",flush=True)
+                  raise ValueError("different uncompressed content")
+              same_payload=first["compressed"]==second["compressed"]
+              same_container=first["container"]==second["container"]
+              stage="PAIR_PARTITION_CONSISTENCY"
+              same_bytes=sys.argv[4]==sys.argv[5] and first["container"]["apk_bytes"]==second["container"]["apk_bytes"]
+              need(same_bytes==(same_payload and same_container))
+              print("STOVE_UNSIGNED_HANDOFF_CANONICAL_CONTENT_EQUIVALENCE=PASS",flush=True)
+              diff="EXACT_PAIR_BYTES" if same_bytes else ("RECOGNIZED_ZIP_STRUCTURE_NONPAYLOAD_DIFFERENCE" if same_payload else "COMPRESSED_PAYLOAD_OR_CONTAINER_DIFFERENCE")
+              print("STOVE_UNSIGNED_HANDOFF_PAIR_DIFFERENCE="+diff,flush=True)
+              print("STOVE_UNSIGNED_HANDOFF_COMPRESSED_PAYLOADS="+("MATCH" if same_payload else "DIFFER"),flush=True)
+              print("STOVE_UNSIGNED_HANDOFF_ZIP_CONTAINER_METADATA="+("MATCH" if same_container else "DIFFER"),flush=True)
+          except Exception:
+              print("STOVE_UNSIGNED_HANDOFF_PAIR_HOLD="+stage,flush=True)
+              sys.exit(2)
+          PY
+          own_scratch && verify_first_unchanged && verify_second_unchanged
+          if [[ "$first_sha" == "$second_sha" && "$first_bytes" == "$second_bytes" ]]; then
+            echo STOVE_UNSIGNED_HANDOFF_PAIR_BYTE_IDENTITY=MATCH_THIS_PAIR_ONLY
+          else
+            echo STOVE_UNSIGNED_HANDOFF_PAIR_BYTE_IDENTITY=DIFFER
+            echo STOVE_UNSIGNED_HANDOFF_PAIR_INTERPRETATION=UNCOMPRESSED_CONTENT_MATCH_SEE_COMPRESSED_AND_CONTAINER_RECEIPTS
+          fi
+          echo STOVE_UNSIGNED_HANDOFF_HISTORICAL_BYTE_REPRODUCIBILITY=NOT_ESTABLISHED
+          # Exact verified first APK only. Not a normalized/repacked APK, not
+          # either historical digest, not a signed release or tag.
+          printf 'apk=%s\nsha=%s\nbytes=%s\n' "$first" "$first_sha" "$first_bytes" >> "$GITHUB_OUTPUT"
+          echo STOVE_UNSIGNED_HANDOFF_UNSIGNED_CANDIDATE_ONLY=PASS
+      - name: One exact unsigned artifact, no release or tag
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stove-original-1.0.10-unsigned-0b78f936-v5
+          path: ${{ steps.candidate.outputs.apk }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: false
+          include-hidden-files: false
+      - name: Confirm exact artifact source bytes and ID
+        shell: bash
+        env:
+          APK: ${{ steps.candidate.outputs.apk }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+          BYTES: ${{ steps.candidate.outputs.bytes }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test "$(git rev-parse 'HEAD^{tree}')" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test "$APK" = "$(pwd -P)/app/build/outputs/apk/release/app-release-unsigned.apk"
+          [[ "$SHA" =~ ^[0-9a-f]{64}$ && "$BYTES" =~ ^[1-9][0-9]{0,8}$ ]]
+          test "$BYTES" -le 67108864
+          test -f "$APK" && test ! -L "$APK"
+          test "$(stat -c %s "$APK")" = "$BYTES"
+          actual="$(sha256sum -- "$APK")"; test "${actual%% *}" = "$SHA"
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          printf 'STOVE_UNSIGNED_HANDOFF_ARTIFACT_ID=%s\nSTOVE_UNSIGNED_HANDOFF_ARTIFACT_ZIP_SHA256=%s\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST"
+          echo STOVE_UNSIGNED_HANDOFF_ONE_UNSIGNED_ARTIFACT=PASS
