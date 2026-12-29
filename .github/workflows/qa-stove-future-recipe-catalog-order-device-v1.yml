@@ -1,14 +1,14 @@
-name: StoveSide future recipe catalog order actual Room and local events API34 (isolated QA V4 complete diagnostic)
+name: StoveSide future recipe catalog order actual Room and local events API34 (isolated QA V6 tagged controls)
 
 on:
   push:
-    branches: [qa/stove-future-recipe-catalog-order-device-v5-20261229]
+    branches: [qa/stove-future-recipe-catalog-order-device-v6-20261229]
 
 permissions: {}
 
 jobs:
   runtime:
-    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-future-recipe-catalog-order-device-v5-20261229' && github.run_attempt == '1'
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-future-recipe-catalog-order-device-v6-20261229' && github.run_attempt == '1'
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -27,16 +27,16 @@ jobs:
           uid="$(id -u)" || exit 2
           [[ "$uid" =~ ^[1-9][0-9]*$ ]]
           [[ "$CATALOG_ORDER_QA_METHOD" == actualRecipeCatalogRoomOrderAndFixtureEvents ]]
-          echo FUTURE_CATALOG_ORDER_DEVICE_V4_FRESH_METHOD=actualRecipeCatalogRoomOrderAndFixtureEvents
+          echo FUTURE_CATALOG_ORDER_DEVICE_V6_FRESH_METHOD=actualRecipeCatalogRoomOrderAndFixtureEvents
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
           path: fixture
 
-      - name: Verify exact frozen/formal/V2 chain and diagnostic-only event fixture QA scope
+      - name: Verify exact frozen/formal/V2/V5 chain and tagged event fixture QA scope
         shell: bash
         working-directory: fixture
         run: |
@@ -55,6 +55,8 @@ jobs:
           parent_tree="1f1fae4e66a0085b9a29debb4206a2b51e43b84f"
           prior="89681ea32b726183669a93c895f7b61f1efebeda"
           prior_tree="0ecbdac2d3c459656c6bc380d497fb22a2061d44"
+          previous="66615110fdcf90ed6de567378d4dd5b0a1fe0519"
+          previous_tree="8a30e6c197ef518de3001141d9ae48b8789127dd"
           head=os.environ["GITHUB_SHA"]
           def git(*args):
               return subprocess.run(["git",*args],check=True,capture_output=True,timeout=30).stdout
@@ -86,14 +88,16 @@ jobs:
                   return hashlib.sha1(b"tree "+str(len(data)).encode()+b"\0"+data).hexdigest()
               return encode(root)
           assert git("rev-parse","HEAD").decode().strip()==head
-          assert git("rev-list","--parents","-n1","HEAD").decode().split()==[head,prior]
+          assert git("rev-list","--parents","-n1","HEAD").decode().split()==[head,previous]
+          assert git("rev-list","--parents","-n1",previous).decode().split()==[previous,prior]
+          assert git("rev-parse",previous+"^{tree}").decode().strip()==previous_tree
           assert git("rev-list","--parents","-n1",prior).decode().split()==[prior,parent]
           assert git("rev-parse",prior+"^{tree}").decode().strip()==prior_tree
           assert git("rev-list","--parents","-n1",parent).decode().split()==[parent,base]
           assert git("rev-parse",parent+"^{tree}").decode().strip()==parent_tree
           assert git("rev-parse",base+"^{tree}").decode().strip()==base_tree
           assert git("status","--porcelain","--untracked-files=all")==b""
-          old=entries(base); actual=entries(head); formal=entries(parent); prior_actual=entries(prior)
+          old=entries(base); actual=entries(head); formal=entries(parent); prior_actual=entries(prior); previous_actual=entries(previous)
           assert len(old)==259 and hash_tree(old)==base_tree
           assert old["app/src/main/AndroidManifest.xml"]=="21363f9f0320a1c84e40415a6388531efcdf98f8"
           future=dict(old)
@@ -126,6 +130,12 @@ jobs:
           qa["app/src/androidTest/java/cn/levanll/stoveside/qa/FutureRecipeCatalogOrderDeviceTest.kt"]="508c7c2f086b1d3203e3d7a1435023f983bd628d"
           qa["scripts/qa_stove_future_recipe_catalog_order_api34_v1.sh"]="08db38f7b3affd14a0ef72fb1f39fa522b46ff05"
           expected.update(qa)
+          expected[workflow]="8e54a5640fb40c593742fc09704f2ca36f0fac5b"
+          assert len(previous_actual)==268 and previous_actual==expected and hash_tree(previous_actual)==previous_tree
+          qa["app/src/debug/java/cn/levanll/stoveside/qa/RecipeCatalogOrderQaActivity.kt"]="d9db08cb9561db44d64472eca821de52e2f88ace"
+          qa["app/src/androidTest/java/cn/levanll/stoveside/qa/FutureRecipeCatalogOrderDeviceTest.kt"]="efc0aa8f0d0a01fddb5f6fe159ad2fbc58eb051b"
+          qa["scripts/qa_stove_future_recipe_catalog_order_api34_v1.sh"]="8b55ec348bc3ded8ec30a5e3540e61410f4899a7"
+          expected.update(qa)
           expected[workflow]=actual[workflow]  # exact workflow blob pinned externally with QA commit/tree
           assert len(actual)==268 and actual==expected
           assert hash_tree(actual)==git("rev-parse","HEAD^{tree}").decode().strip()
@@ -151,7 +161,7 @@ jobs:
               '    androidTestImplementation(composeBom)\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")\n'
           ).replace('            applicationIdSuffix = ".debug"\n','            // Isolated hosted synthetic QA only: use actual original application ID with debug signer.\n')
           assert overlay==Path("app/build.gradle.kts").read_text(encoding="utf-8")
-          print("FUTURE_CATALOG_ORDER_DEVICE_V4_EXACT_PRODUCT_AND_QA_SCOPE=PASS")
+          print("FUTURE_CATALOG_ORDER_DEVICE_V6_EXACT_PRODUCT_AND_QA_SCOPE=PASS")
           PY
           bash -n scripts/qa_stove_future_recipe_catalog_order_api34_v1.sh
 
@@ -214,8 +224,8 @@ jobs:
                   timeout --kill-after=5s 30s rm -rf --one-file-system -- "$dir" || status=2
                   test ! -e "$dir" && test ! -L "$dir" || status=2
               else status=2; fi
-              if test "$status" = 0; then echo FUTURE_CATALOG_ORDER_DEVICE_V4_METADATA_CLEANUP=PASS
-              else echo FUTURE_CATALOG_ORDER_DEVICE_V4_METADATA_CLEANUP=HOLD; fi
+              if test "$status" = 0; then echo FUTURE_CATALOG_ORDER_DEVICE_V6_METADATA_CLEANUP=PASS
+              else echo FUTURE_CATALOG_ORDER_DEVICE_V6_METADATA_CLEANUP=HOLD; fi
               exit "$status"
           }
           trap cleanup_reports EXIT
@@ -338,7 +348,7 @@ jobs:
           printf 'QA_DEBUG_APK_SHA256=%s;%s\nQA_DEBUG_APK_BYTES=%s;%s\n' "$app_sha" "$test_sha" "$app_bytes" "$test_bytes"
           printf 'CATALOG_ORDER_QA_APP_SHA=%s\nCATALOG_ORDER_QA_TEST_SHA=%s\nCATALOG_ORDER_QA_APP_BYTES=%s\nCATALOG_ORDER_QA_TEST_BYTES=%s\nCATALOG_ORDER_QA_DEBUG_CERT=%s\n' \
             "$app_sha" "$test_sha" "$app_bytes" "$test_bytes" "$cert" >> "$GITHUB_ENV"
-          echo FUTURE_CATALOG_ORDER_DEVICE_V4_RUNTIME_BUILD_ACCEPTANCE=passed
+          echo FUTURE_CATALOG_ORDER_DEVICE_V6_RUNTIME_BUILD_ACCEPTANCE=passed
       - name: Install official Android emulator and API 34 SDK system image
         shell: bash
         run: |
@@ -356,7 +366,7 @@ jobs:
         run: |
           set -euo pipefail
           test ! -L "fixture/scripts/qa_stove_future_recipe_catalog_order_api34_v1.sh" || exit 2
-          [[ "$(git -C fixture hash-object "scripts/qa_stove_future_recipe_catalog_order_api34_v1.sh")" == 08db38f7b3affd14a0ef72fb1f39fa522b46ff05 ]]
+          [[ "$(git -C fixture hash-object "scripts/qa_stove_future_recipe_catalog_order_api34_v1.sh")" == 8b55ec348bc3ded8ec30a5e3540e61410f4899a7 ]]
           bash "fixture/scripts/qa_stove_future_recipe_catalog_order_api34_v1.sh"
 
       - name: Verify exact source remained unchanged after actual guest cleanup
@@ -372,4 +382,4 @@ jobs:
           test ! -L keystore/keystore.properties || exit 2
           test ! -e keystore/release.jks || exit 2
           test ! -L keystore/release.jks || exit 2
-          echo FUTURE_CATALOG_ORDER_DEVICE_V4_EXACT_SOURCE_TERMINAL=PASS
+          echo FUTURE_CATALOG_ORDER_DEVICE_V6_EXACT_SOURCE_TERMINAL=PASS

@@ -1,6 +1,7 @@
 package cn.levanll.stoveside.qa
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.NotificationManager
 import android.content.Context
 import android.content.ComponentName
@@ -370,18 +371,28 @@ class FutureRecipeCatalogOrderDeviceTest {
         check(metrics.width() == 900 && metrics.height() == 1600)
     }
 
-    private data class Ui(val id: Int, val all: List<AccessibilityNodeInfo>, val visible: List<AccessibilityNodeInfo>)
+    private data class Ui(val id: Int, val all: List<AccessibilityNodeInfo>,
+                          val visible: List<AccessibilityNodeInfo>,
+                          val parents: Map<AccessibilityNodeInfo, AccessibilityNodeInfo?>)
     private fun bounds(n: AccessibilityNodeInfo) = Rect().also { n.getBoundsInScreen(it) }
     private fun ui(a: RecipeCatalogOrderQaActivity): Ui? {
         if (!owner(a)) return null
-        val root = ins.uiAutomation.rootInActiveWindow ?: return null
+        // Android 14 UiAutomation already requests view IDs; only observe its
+        // existing flag, never broaden or reconfigure the accessibility service.
+        val automation = ins.uiAutomation
+        val service = checkNotNull(automation.serviceInfo)
+        check((service.flags and AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS) != 0)
+        val root = automation.rootInActiveWindow ?: return null
         if (root.packageName?.toString() != pkg || root.windowId < 0) return null
         val all = ArrayList<AccessibilityNodeInfo>()
         val visible = ArrayList<AccessibilityNodeInfo>()
+        val parents = HashMap<AccessibilityNodeInfo, AccessibilityNodeInfo?>()
         var rejected = false
-        fun visit(n: AccessibilityNodeInfo, depth: Int) {
+        fun visit(n: AccessibilityNodeInfo, parent: AccessibilityNodeInfo?, depth: Int) {
             check(all.size < 512 && depth <= 32)
             if (n.windowId != root.windowId || n.packageName?.toString() != pkg) { rejected = true; return }
+            check(!parents.containsKey(n))
+            parents[n] = parent
             all += n
             val b = bounds(n)
             if (n.isVisibleToUser && b.width() > 0 && b.height() > 0) {
@@ -390,12 +401,12 @@ class FutureRecipeCatalogOrderDeviceTest {
             }
             for (i in 0 until n.childCount) {
                 val child = n.getChild(i) ?: run { rejected = true; return }
-                visit(child, depth+1)
+                visit(child, n, depth+1)
             }
         }
-        visit(root, 0)
+        visit(root, null, 0)
         if (rejected || !owner(a)) return null
-        return Ui(root.windowId, all, visible)
+        return Ui(root.windowId, all, visible, parents)
     }
 
     private data class Words(val recent: String, val name: String, val search: String, val zh: Boolean)
@@ -420,29 +431,37 @@ class FutureRecipeCatalogOrderDeviceTest {
     }
 
     private fun clickNode(ui: Ui, label: String): AccessibilityNodeInfo {
-        val text = ui.visible.single { it.text?.toString() == label }
-        var current: AccessibilityNodeInfo? = text
-        // Record only the already evaluated short-circuit predicates in this
-        // exact search. N = not clickable (action never queried), C = clickable
-        // with no ACTION_CLICK. No extra accessibility probe or other action.
-        val path = StringBuilder(5)
-        for (i in 0..4) {
-            val n = current ?: break
-            check(n.windowId == ui.id && n.packageName?.toString() == pkg &&
-                n.isVisibleToUser && n.isEnabled)
-            if (n.isClickable) {
-                if (has(n, AccessibilityNodeInfo.ACTION_CLICK)) return n
-                path.append('C')
-            } else path.append('N')
-            current = n.parent
-        }
-        val target = when (label) {
-            en.recent, zh.recent -> "RECENT"
-            en.name, zh.name -> "NAME"
+        val tag = when (label) {
+            en.recent, zh.recent -> "QA_CATALOG_RECENT_BUTTON"
+            en.name, zh.name -> "QA_CATALOG_NAME_BUTTON"
             else -> error("Exact fixture action unavailable")
         }
-        val end = if (current == null) "END_CHAIN" else "DEPTH_BOUND"
-        error("CATALOG_CLICK_DIAG_V3:$target:$end:$path")
+        val tags = setOf("QA_CATALOG_RECENT_BUTTON", "QA_CATALOG_NAME_BUTTON")
+        val candidates = ui.all.filter { it.viewIdResourceName == tag }
+        check(candidates.size == 1)
+        val target = candidates.single()
+        check(ui.visible.count { it == target } == 1 &&
+            target.windowId == ui.id && target.packageName?.toString() == pkg &&
+            target.isVisibleToUser && target.isEnabled &&
+            target.isClickable && has(target, AccessibilityNodeInfo.ACTION_CLICK))
+        // The localized visible label must belong to this exact tagged button.
+        // Only use captured parent edges from the existing bounded root walk.
+        // There is no live ancestor search, alternate candidate or fallback.
+        val text = ui.all.single { it.text?.toString() == label }
+        check(ui.visible.count { it == text } == 1)
+        var node = text
+        for (i in 0..4) {
+            check(node.windowId == ui.id && node.packageName?.toString() == pkg &&
+                node.isVisibleToUser && node.isEnabled &&
+                ui.visible.count { it == node } == 1)
+            if (node == target) return target
+            check(node.viewIdResourceName?.let { it in tags } != true && !node.isClickable &&
+                !has(node, AccessibilityNodeInfo.ACTION_CLICK))
+            if (i == 4) break
+            check(ui.parents.containsKey(node))
+            node = checkNotNull(ui.parents[node])
+        }
+        error("Exact fixture label ownership unavailable")
     }
 
     private fun field(ui: Ui): AccessibilityNodeInfo {

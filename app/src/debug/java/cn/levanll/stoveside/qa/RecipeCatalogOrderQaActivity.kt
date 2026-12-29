@@ -21,10 +21,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import cn.levanll.stoveside.BuildConfig
 import cn.levanll.stoveside.StoveApp
@@ -58,6 +61,7 @@ private sealed interface FixtureRead {
     data class Loaded(val rows: List<Recipe>) : FixtureRead
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun CatalogEventFixture() {
     val read by produceState<FixtureRead>(FixtureRead.Loading) {
@@ -95,16 +99,20 @@ private fun CatalogEventFixture() {
                     singleLine = true, modifier = Modifier.fillMaxWidth()
                         .semantics { contentDescription = "QA_SEARCH_FIELD" },
                 )
-                Row(Modifier.fillMaxWidth()) {
+                // Fixture-only exact accessibility resource IDs. Existing
+                // TextButton callbacks and selected semantics stay unchanged.
+                Row(Modifier.fillMaxWidth().semantics { testTagsAsResourceId = true }) {
                     TextButton(
                         onClick = { order = RecipeCatalogOrder.Recent },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            .testTag("QA_CATALOG_RECENT_BUTTON")
                             .semantics { selected = p.order == RecipeCatalogOrder.Recent },
                     ) { Text(I18n.t("QA 最近", "QA Recent")) }
                     TextButton(
                         onClick = { order = RecipeCatalogOrder.Name },
                         enabled = p.nameAvailable,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            .testTag("QA_CATALOG_NAME_BUTTON")
                             .semantics { selected = p.order == RecipeCatalogOrder.Name },
                     ) { Text(I18n.t("QA 名称", "QA Name")) }
                 }
