@@ -558,6 +558,26 @@ internal class AndroidOriginalArchiveInspector(
         }
     }
 
+    /** Same actual reserved Stage and historical Known, with exact concrete
+     * terminal cleanup Worker and private registry admission. No Session
+     * mutation, ordinary checkpoint bypass or source/path cleanup. */
+    internal fun verifyReservedTerminalAbsence(current:PreparationAttempt,worker:OriginalUpdateProcessSession.Worker,
+        admission:OriginalInstallCallbackRegistry.TerminalAdmission,
+        expectedKnown:AndroidOriginalInstallFenceStore.Receipt):Boolean = serialized(false) {
+        if(preparationAttempt!==current||worker.kind!=OriginalUpdateProcessSession.Kind.TerminalCleanup||
+            commitBinding?.exactCommitWorker(worker)!=true)return@serialized false
+        val report=preparationDispositionLocked(current)
+        val risk=report.session as? OriginalPackageSessionStage.PhysicalDisposition.CommitRisk?:return@serialized false
+        val held=expectedKnown.observation as? OriginalInstallFenceWire.Observation.Held?:return@serialized false
+        if(report.known!==expectedKnown||held.stage!=OriginalInstallFenceWire.Stage.Known||
+            held.known?.sessionId!=risk.knownSessionId||risk.closeUnconfirmed)return@serialized false
+        val target=stagedTarget?:return@serialized false
+        worker.terminalCheckpoint(admission)
+        val absent=target.verifyTerminalAbsence(risk.knownSessionId){worker.terminalCheckpoint(admission)}
+        worker.terminalCheckpoint(admission)
+        absent&&preparationDispositionLocked(current)==report
+    }
+
     /** Exact referential Known receipt for the same retained prepared Session.
      * Report only; actual same-Lease append and physical source retirement are
      * independent prerequisites for Ready. No caller can synthesize a Known. */

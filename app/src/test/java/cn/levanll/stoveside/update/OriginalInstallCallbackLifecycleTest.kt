@@ -94,4 +94,63 @@ class OriginalInstallCallbackLifecycleTest {
             }
         }
     }
+
+    @Test fun terminalRecoveryPolicyOnlyActualReturnedCompletedNonSuccessAndNoConflict() {
+        val terminals=listOf<OriginalInstallCallbackParser.Terminal?>(null)+OriginalInstallCallbackParser.Terminal.entries
+        val completions=listOf<OriginalUpdateProcessSession.Completion?>(null)+OriginalUpdateProcessSession.Completion.entries
+        val requests=listOf<OriginalPackageSessionStage.CommitResult?>(null)+OriginalPackageSessionStage.CommitResult.entries
+        for(terminal in terminals) for(drain in completions) for(request in requests) for(conflict in listOf(false,true)) {
+            val expected=terminal!=null&&terminal!=OriginalInstallCallbackParser.Terminal.Success&&
+                drain==OriginalUpdateProcessSession.Completion.Completed&&
+                request==OriginalPackageSessionStage.CommitResult.RequestReturned&&!conflict
+            assertEquals(expected,OriginalTerminalRecoveryPolicy.permits(terminal,drain,request,conflict))
+        }
+    }
+
+    @Test fun equalBytesDifferentNodeBeforeTerminalStatusRefusesEveryEffect() {
+        val expected=AndroidOriginalInstallFenceStore.Record(
+            AndroidOriginalInstallFenceStore.Node(7,11),byteArrayOf(1,2,3))
+        var live=expected
+        val events=ArrayList<String>()
+        val changed=IOException("synthetic marker replaced")
+        fun witness(){
+            events.add("witness")
+            if(!expected.same(live))throw changed
+        }
+        try {
+            OriginalTerminalAnchorBoundary.effect(::witness) {
+                // A prior installed/session read is harmless, but an equal
+                // byte substitution with another node precedes status effect.
+                events.add("prior")
+                live=AndroidOriginalInstallFenceStore.Record(
+                    AndroidOriginalInstallFenceStore.Node(7,12),expected.bytes)
+                OriginalTerminalAnchorBoundary.effect(::witness){events.add("status")}
+            }
+            OriginalTerminalAnchorBoundary.effect(::witness){events.add("grant")}
+            events.add("remove")
+            fail("replacement was admitted")
+        } catch(t:Throwable){assertSame(changed,t)}
+        assertEquals(listOf("witness","prior","witness","witness"),events)
+        assertArrayEquals(expected.bytes,live.bytes)
+        assertFalse(expected.same(live))
+    }
+
+    @Test fun terminalAnchorBoundaryChecksBeforeAndAfterAndPreservesFatalPriority() {
+        for(primary in listOf<Throwable>(IOException("synthetic IO"),AssertionError("synthetic fatal"))) {
+            val revoke=CancellationException("synthetic anchor revoke")
+            var live=true
+            val events=ArrayList<String>()
+            try {
+                OriginalTerminalAnchorBoundary.effect({events.add("witness");if(!live)throw revoke}) {
+                    events.add("status");live=false;throw primary
+                }
+                fail("unconfirmed effect published")
+            } catch(t:Throwable){
+                val expected=if(primary is Error)primary else revoke
+                assertSame(expected,t)
+                assertTrue(t.suppressed.any{it===(if(primary is Error)revoke else primary)})
+            }
+            assertEquals(listOf("witness","status","witness"),events)
+        }
+    }
 }

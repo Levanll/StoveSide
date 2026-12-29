@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.lifecycle.Lifecycle
 import cn.levanll.stoveside.MainActivity
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CoroutineScope
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -50,6 +51,11 @@ internal class AndroidOriginalPreparedUpdate internal constructor(
     private var issuedSender:AndroidOriginalCommitStatusSender?=null
     private var commitMarker:AndroidOriginalInstallFenceStore.Receipt?=null
     private var statusSettled=false
+    private var terminalCleanupWorker:OriginalUpdateProcessSession.Worker?=null
+    private var terminalGrantAdmission:OriginalInstallCallbackRegistry.TerminalAdmission?=null
+    private var terminalGrantThread:Thread?=null
+    private var terminalGrantAttempted=false
+    @Volatile private var terminalRelease:AndroidOriginalInstallFenceStore.TerminalRelease?=null
     private val fence=AndroidOriginalInstallFenceStore(app,process,
         AndroidOriginalInstallFenceStore.TerminalAuthority(::grant))
 
@@ -234,6 +240,7 @@ internal class AndroidOriginalPreparedUpdate internal constructor(
             checkConsent(worker,current.consent)
             val actual=AndroidOriginalInstallCallbacks.registry.register(current.status)?:return false
             registration=actual // retained before any later checkpoint/handoff
+            if(!actual.bindTerminalActor(this,current.status)){worker.unconfirmed();return false}
             checkConsent(worker,current.consent)
             return true
         } finally {gate.set(false)}
@@ -374,6 +381,98 @@ internal class AndroidOriginalPreparedUpdate internal constructor(
         catch(_:Exception){ContinueResult.Unavailable}
     }
 
+    /** Main exact typed non-success terminal after genuine reserved drain.
+     * May be a retired/recreated root; independent scope retains no Activity.
+     * Callback reports cleanup only, never installed-success. */
+    internal fun startTerminalRecovery(scope:CoroutineScope,onFinished:(Boolean)->Unit):Boolean {
+        check(Looper.myLooper()===Looper.getMainLooper())
+        val reg=registration?:return false
+        val admission=reg.admitTerminal(this)?:return false
+        val handle=process.launchTerminal(admission,scope,{worker->terminalCleanup(worker,admission)},{report->
+            val proof=terminalRelease
+            val owner=lease
+            val done=proof!=null&&owner!=null&&proof.worker===report.worker&&
+                owner.releaseAfterTerminalDrain(report,proof)
+            onFinished(done)
+        })
+        return handle!=null
+    }
+
+    /** Current exact prior installed original identity, same source-cleared
+     * receipt and actual Stage's passive exact known-ID terminal absence. */
+    private fun terminalPriorAndAbsence(worker:OriginalUpdateProcessSession.Worker,
+        admission:OriginalInstallCallbackRegistry.TerminalAdmission):Boolean {
+        val current=attempt?:return false
+        val historicalKnown=known?:return false
+        val reg=registration?:return false
+        val marker=commitMarker?:return false
+        val held=marker.observation as? OriginalInstallFenceWire.Observation.Held?:return false
+        val report=inspector.preparationDisposition(current)
+        val risk=report.session as? OriginalPackageSessionStage.PhysicalDisposition.CommitRisk?:return false
+        if(admission.actor!==this||admission.registration!==reg||origin?.hasCommitReservation()!=true||
+            origin?.isPhysicallyAttached()!=false||marker!==latest||held.stage!=OriginalInstallFenceWire.Stage.CommitAttempted||
+            held.claim!=ownClaim||held.known?.sessionId!=risk.knownSessionId||risk.closeUnconfirmed||
+            report.known!==historicalKnown||sourceState()!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return false
+        worker.terminalCheckpoint(admission)
+        if(AndroidOriginalArchiveInspector.installedOriginal(app){worker.terminalCheckpoint(admission)}!=expected.installed)return false
+        if(!binding.cleanup(worker){inspector.verifyReservedTerminalAbsence(current,worker,admission,historicalKnown)})return false
+        if(sourceState()!=OriginalPrivateApkStage.PhysicalDisposition.Cleared)return false
+        return AndroidOriginalArchiveInspector.installedOriginal(app){worker.terminalCheckpoint(admission)}==expected.installed
+    }
+
+    /** Dedicated actual terminal cleanup only. Origin reservation remains
+     * held, exact status capability physically settled but risk not reset
+     * until genuine terminal Main drain of the exact consumed marker. */
+    private suspend fun terminalCleanup(worker:OriginalUpdateProcessSession.Worker,
+        admission:OriginalInstallCallbackRegistry.TerminalAdmission):Boolean {
+        if(!own(worker,OriginalUpdateProcessSession.Kind.TerminalCleanup)||!worker.exactActualJob()||
+            !gate.compareAndSet(false,true)){worker.unconfirmed();return false}
+        try {
+            if(terminalCleanupWorker!=null||cleanupAttempted||admission.actor!==this||
+                registration!==admission.registration||!admission.registration.terminalCurrent(admission,worker)){
+                worker.unconfirmed();return false
+            }
+            terminalCleanupWorker=worker
+            val exact=lease?:run{worker.unconfirmed();return false}
+            val marker=commitMarker?:run{worker.unconfirmed();return false}
+            terminalGrantAdmission=admission;terminalGrantThread=Thread.currentThread()
+            val cleared=try {
+                worker.withTerminalSynchronousOwner(admission) {
+                    exact.clearExactReservedTerminal(worker,marker,admission){witness->
+                        // Native marker/root/slot descriptors are already pinned.
+                        // Fresh prior installation and exact Session absence precede
+                        // the only actual status capability cancellation.
+                        witness()
+                        if(!terminalPriorAndAbsence(worker,admission))false
+                        else {
+                            witness()
+                            admission.registration.settleTerminalStatus(app,admission,worker,witness)
+                        }
+                    }
+                }
+            } finally{terminalGrantAdmission=null;terminalGrantThread=null}
+            if(!cleared){worker.unconfirmed();return false}
+            val proof=exact.terminalReleaseProof(worker,admission)?:run{worker.unconfirmed();return false}
+            terminalRelease=proof
+            if(!worker.markTerminalClear(proof)){worker.unconfirmed();return false}
+            return true
+        } catch(t:Throwable){worker.unconfirmed();if(t is CancellationException||t !is Exception)throw t;return false}
+        finally {gate.set(false)}
+    }
+
+    private fun grantTerminal(receipt:AndroidOriginalInstallFenceStore.Receipt,
+        worker:OriginalUpdateProcessSession.Worker,admission:OriginalInstallCallbackRegistry.TerminalAdmission):
+        AndroidOriginalInstallFenceStore.TerminalGrant? {
+        if(!gate.get()||terminalCleanupWorker!==worker||terminalGrantThread!==Thread.currentThread()||
+            terminalGrantAttempted||admission.actor!==this||receipt!==commitMarker||receipt!==latest||
+            receipt.owner!==lease||!admission.registration.terminalPhysicalProof(admission,worker))return null
+        terminalGrantAttempted=true
+        if(!terminalPriorAndAbsence(worker,admission)||
+            !admission.registration.terminalStatusAbsent(app,admission,worker)||
+            AndroidOriginalArchiveInspector.installedOriginal(app){worker.terminalCheckpoint(admission)}!=expected.installed)return null
+        return AndroidOriginalInstallFenceStore.TerminalGrant(receipt,worker)
+    }
+
     private fun sourceState():OriginalPrivateApkStage.PhysicalDisposition =
         attempt?.let{inspector.preparationSourceDisposition(it)}?:inspector.physicalDisposition(source)
 
@@ -397,6 +496,7 @@ internal class AndroidOriginalPreparedUpdate internal constructor(
      * actor while the marker store invokes its authority synchronously. */
     private fun grant(receipt:AndroidOriginalInstallFenceStore.Receipt,
         worker:OriginalUpdateProcessSession.Worker):AndroidOriginalInstallFenceStore.TerminalGrant? {
+        terminalGrantAdmission?.let{return grantTerminal(receipt,worker,it)}
         if(!gate.get()||cleanupWorker!==worker||grantExpected!==receipt||grantThread!==Thread.currentThread()||
             grantIssued||worker.hasCommitReservation()||worker.hasStatusCapabilityRisk())return null
         grantIssued=true

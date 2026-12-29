@@ -24,7 +24,7 @@ internal class OriginalUpdateProcessSession(
     private val postMain: (() -> Unit) -> Boolean,
 ) {
     internal class Ticket internal constructor()
-    enum class Kind { Operation, Cleanup }
+    enum class Kind { Operation, Cleanup, TerminalCleanup }
     enum class Disposition { NoEffect, PossibleResource, Retained, Cleared, Unconfirmed }
     enum class Completion { Completed, Cancelled, Failed, Unconfirmed }
 
@@ -36,11 +36,13 @@ internal class OriginalUpdateProcessSession(
         private val processCommitRisk: AtomicBoolean,
         private val statusCapabilityRisk:AtomicReference<OriginalInstallCallbackRegistry.Registration?>,
         private val coordinator:OriginalUpdateProcessSession,
+        private val terminalAdmission:OriginalInstallCallbackRegistry.TerminalAdmission?=null,
     ) {
         private enum class Authority { Active, Revoked, CommitReserved }
         private val authority = AtomicReference(Authority.Active)
         private val disposition = AtomicReference(initial)
         private val attachedJob = AtomicReference<Job?>(null)
+        private val terminalClear=AtomicReference<AndroidOriginalInstallFenceStore.TerminalRelease?>(null)
         internal fun attachJob(job:Job) { check(attachedJob.compareAndSet(null,job)) }
         internal fun detachJob(job:Job) { check(attachedJob.compareAndSet(job,null)) }
         /** Cleanup may run after cancellation but only before exact physical Job completion. */
@@ -51,6 +53,58 @@ internal class OriginalUpdateProcessSession(
             val actual=currentCoroutineContext()[Job] ?: return false
             return attachedJob.get()===actual
         }
+
+        // This scope bridges the suspend-only actual Job identity check to
+        // the synchronous native marker/PI effect. It is not a reusable permit:
+        // only this worker, attached Job and thread, for this dynamic extent.
+        private data class TerminalSynchronousOwner(val job:Job,val thread:Thread)
+        private val terminalSynchronousOwner=AtomicReference<TerminalSynchronousOwner?>(null)
+
+        internal suspend fun <T> withTerminalSynchronousOwner(
+            admission:OriginalInstallCallbackRegistry.TerminalAdmission,body:()->T):T {
+            val actual=currentCoroutineContext()[Job]
+                ?:throw CancellationException("Original terminal Job unavailable")
+            if(attachedJob.get()!==actual)
+                throw CancellationException("Original terminal Job mismatch")
+            terminalCheckpoint(admission)
+            val owner=TerminalSynchronousOwner(actual,Thread.currentThread())
+            if(!terminalSynchronousOwner.compareAndSet(null,owner))
+                throw CancellationException("Original terminal synchronous owner already active")
+            try {
+                terminalSynchronousCheckpoint(admission)
+                val result=body() // deliberately non-suspending
+                terminalSynchronousCheckpoint(admission)
+                return result
+            } finally {
+                check(terminalSynchronousOwner.compareAndSet(owner,null))
+            }
+        }
+
+        internal fun terminalSynchronousCheckpoint(admission:OriginalInstallCallbackRegistry.TerminalAdmission) {
+            val owner=terminalSynchronousOwner.get()
+            if(owner==null||owner.thread!==Thread.currentThread()||attachedJob.get()!==owner.job)
+                throw CancellationException("Original terminal synchronous owner unavailable")
+            terminalCheckpoint(admission)
+        }
+
+        /** Dedicated actual terminal cleanup only; ordinary checkpoint
+         * never ignores irreversible risk. No new acquisitions here. */
+        internal fun terminalCheckpoint(admission:OriginalInstallCallbackRegistry.TerminalAdmission) {
+            if(terminalAdmission!==admission||kind!=Kind.TerminalCleanup||authority.get()!=Authority.Active||
+                processQuarantined.get()||!processCommitRisk.get()||statusCapabilityRisk.get()!==admission.registration||
+                attachedJob.get()?.isActive!=true||!admission.registration.terminalCurrent(admission,this))
+                throw CancellationException("Original terminal recovery invalidated")
+        }
+
+        internal suspend fun markTerminalClear(proof:AndroidOriginalInstallFenceStore.TerminalRelease):Boolean {
+            val admission=terminalAdmission?:return false
+            if(!exactActualJob()||proof.admission!==admission||proof.worker!==this)return false
+            terminalCheckpoint(admission)
+            return proof.owner.exactTerminalRelease(proof)&&terminalClear.compareAndSet(null,proof)
+        }
+
+        internal fun terminalClearProof():AndroidOriginalInstallFenceStore.TerminalRelease?=terminalClear.get()
+        internal fun terminalAdmission():OriginalInstallCallbackRegistry.TerminalAdmission?=terminalAdmission
 
         /** Exact private status acquisition risk, retained independently of a
          * caller's generic resource disposition. Must precede any PI lookup/create. */
@@ -139,7 +193,11 @@ internal class OriginalUpdateProcessSession(
         internal fun invalidate() { authority.compareAndSet(Authority.Active,Authority.Revoked) }
         internal fun hasCommitReservation():Boolean = authority.get()==Authority.CommitReserved
         internal fun hasStatusCapabilityRisk():Boolean=statusCapabilityRisk.get()!=null
-        internal fun mayStart(): Boolean = authority.get()==Authority.Active && !processQuarantined.get() && !processCommitRisk.get()
+        internal fun mayStart(): Boolean =
+            authority.get()==Authority.Active&&!processQuarantined.get()&&
+                (if(kind==Kind.TerminalCleanup)terminalAdmission?.let {
+                    processCommitRisk.get()&&statusCapabilityRisk.get()===it.registration&&it.registration.terminalCurrent(it,this)
+                }==true else !processCommitRisk.get())
         internal fun disposition(): Disposition = disposition.get()
     }
 
@@ -174,6 +232,9 @@ internal class OriginalUpdateProcessSession(
     // Drained is a report, not authority: copies/forgeries are never accepted.
     private var cleanDelivery:Drained?=null
     private var reservedDelivery:Drained?=null
+    private var terminalDelivery:Drained?=null
+    private var terminalReleasing:AndroidOriginalInstallFenceStore.TerminalRelease?=null
+    private var terminalCompletedRelease:AndroidOriginalInstallFenceStore.TerminalRelease?=null
 
     /** Actual reserved worker drain only, not clean-release authority. One-use
      * exact callback-scoped identity, copies/forgeries/replays refused. */
@@ -193,6 +254,48 @@ internal class OriginalUpdateProcessSession(
         if(cleanDelivery!==report || report.worker!==expected || expected.isPhysicallyAttached() ||
             report.completion!=Completion.Completed || report.retained || quarantined.get() || commitRisk.get() || statusCapabilityRisk.get()!=null) return false
         cleanDelivery=null
+        return true
+    }
+
+    /** Exact reserved old holder after genuine drain, even if its UI
+     * retired. No generic new root/ordinary operation authority. */
+    internal fun isTerminalReservedCurrent(expected:Worker,registration:OriginalInstallCallbackRegistry.Registration):Boolean {
+        requireMain()
+        val h=holder?:return false
+        return h.ticket===expected.ticket&&h.worker==null&&h.retained&&
+            expected.belongsTo(this)&&expected.hasCommitReservation()&&!expected.isPhysicallyAttached()&&
+            commitRisk.get()&&!quarantined.get()&&statusCapabilityRisk.get()===registration
+    }
+
+    internal fun beginTerminalRelease(report:Drained,proof:AndroidOriginalInstallFenceStore.TerminalRelease):Boolean {
+        requireMain()
+        if(terminalDelivery!==report||terminalReleasing!=null||report.worker!==proof.worker||
+            report.completion!=Completion.Completed||!report.retained||proof.worker.isPhysicallyAttached()||
+            proof.worker.terminalClearProof()!==proof||quarantined.get()||!commitRisk.get()||
+            statusCapabilityRisk.get()!==proof.admission.registration||!proof.owner.exactTerminalRelease(proof))return false
+        terminalDelivery=null;terminalReleasing=proof
+        return true
+    }
+
+    internal fun terminalReleaseInFlight(proof:AndroidOriginalInstallFenceStore.TerminalRelease):Boolean {
+        requireMain()
+        return terminalReleasing===proof&&!quarantined.get()&&commitRisk.get()&&
+            statusCapabilityRisk.get()===proof.admission.registration
+    }
+
+    /** Last synchronous Main step, only after exact marker lease and exact
+     * terminal registry dropped. No generic latch reset. */
+    internal fun finishTerminalRelease(proof:AndroidOriginalInstallFenceStore.TerminalRelease):Boolean {
+        requireMain()
+        val h=holder?:return false
+        val reg=proof.admission.registration
+        if(!terminalReleaseInFlight(proof)||h.ticket!==proof.worker.ticket||h.worker!=null||
+            !h.retained||!reg.isExactTerminalDropped(proof)||!proof.owner.terminalLeaseReleased(proof))return false
+        if(!statusCapabilityRisk.compareAndSet(reg,null)||!commitRisk.compareAndSet(true,false)) {
+            quarantined.set(true);return false
+        }
+        terminalReleasing=null;terminalCompletedRelease=proof
+        h.retained=false;h.retired=true;holder=null
         return true
     }
 
@@ -255,15 +358,35 @@ internal class OriginalUpdateProcessSession(
         requireMain()
         val h = holder ?: return null
         if (h.ticket !== ticket || h.worker != null || quarantined.get() || commitRisk.get() || statusCapabilityRisk.get()!=null ||
-            (kind == Kind.Operation && h.retired) ||
+            kind==Kind.TerminalCleanup || (kind == Kind.Operation && h.retired) ||
             (kind == Kind.Cleanup && !h.retained)) return null
         val worker = Worker(ticket,kind,
             if (h.retained) Disposition.PossibleResource else Disposition.NoEffect,quarantined,commitRisk,statusCapabilityRisk,this)
         h.worker = worker
+        return launchAttached(h,worker,scope,block,onDrained)
+    }
+
+    internal fun launchTerminal(admission:OriginalInstallCallbackRegistry.TerminalAdmission,
+        scope:CoroutineScope,block:suspend (Worker)->Unit,onDrained:(Drained)->Unit):Handle? {
+        requireMain()
+        val reg=admission.registration
+        val origin=reg.worker
+        if(!isTerminalReservedCurrent(origin,reg))return null
+        val h=holder?:return null
+        val worker=Worker(h.ticket,Kind.TerminalCleanup,Disposition.PossibleResource,
+            quarantined,commitRisk,statusCapabilityRisk,this,admission)
+        if(!reg.claimTerminalWorker(admission,worker))return null
+        h.worker=worker
+        return launchAttached(h,worker,scope,block,onDrained)
+    }
+
+    private fun launchAttached(h:Holder,worker:Worker,scope:CoroutineScope,
+        block:suspend (Worker)->Unit,onDrained:(Drained)->Unit):Handle? {
         var job: Job? = null
         try {
             val actual = scope.launch(start = CoroutineStart.LAZY) {
-                if (kind == Kind.Operation) worker.checkpoint()
+                if (worker.kind == Kind.Operation) worker.checkpoint()
+                if (worker.kind == Kind.TerminalCleanup) worker.terminalCheckpoint(checkNotNull(worker.terminalAdmission()))
                 block(worker)
             }
             job = actual
@@ -326,15 +449,21 @@ internal class OriginalUpdateProcessSession(
         cleanDelivery=if(completion==Completion.Completed && !h.retained && !uncertain &&
             !worker.isPhysicallyAttached())report else null
         reservedDelivery=if(risk&&worker.hasCommitReservation()&&!worker.isPhysicallyAttached())report else null
+        val terminalProof=worker.terminalClearProof()
+        terminalDelivery=if(worker.kind==Kind.TerminalCleanup&&completion==Completion.Completed&&risk&&!uncertain&&
+            terminalProof!=null&&terminalProof.owner.exactTerminalRelease(terminalProof)&&!worker.isPhysicallyAttached())report else null
         try { callback(report) }
         catch (t: Throwable) {
             // If publication/retired cleanup routing failed with retained exact
             // authority, leave the process conservatively held.
-            if (report.retained) worker.unconfirmed()
+            if (report.retained && (terminalProof==null||terminalCompletedRelease!==terminalProof)) worker.unconfirmed()
             throw t
         } finally {
             if(cleanDelivery===report)cleanDelivery=null
             if(reservedDelivery===report)reservedDelivery=null
+            if(terminalDelivery===report)terminalDelivery=null
+            if(terminalProof!=null&&terminalCompletedRelease===terminalProof)terminalCompletedRelease=null
+            if(terminalReleasing?.worker===worker) {terminalReleasing=null;quarantined.set(true)}
         }
     }
 }

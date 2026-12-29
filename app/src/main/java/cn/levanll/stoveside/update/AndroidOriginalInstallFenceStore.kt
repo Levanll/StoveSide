@@ -14,6 +14,25 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
+/** Exact storage witness brackets every terminal status mutation and the
+ * final authority/removal boundary. Witness failures remain terminal. */
+internal object OriginalTerminalAnchorBoundary {
+    fun <T> effect(witness:()->Unit,body:()->T):T {
+        witness()
+        val value=try{body()}catch(t:Throwable){
+            try{witness()}catch(late:Throwable){
+                if(t===late)throw t
+                fun priority(x:Throwable)=when{x !is Exception->3;x is CancellationException->2;else->1}
+                if(priority(late)>priority(t)){late.addSuppressed(t);throw late}
+                t.addSuppressed(late)
+            }
+            throw t
+        }
+        witness()
+        return value
+    }
+}
+
 /**
  * Inactive private marker store; no updater/Settings/Session caller.
  * Trusted future integration supplies actual exact terminal authority. Native
@@ -36,6 +55,14 @@ internal class AndroidOriginalInstallFenceStore(
     }
     internal class TerminalGrant internal constructor(
         internal val receipt:Receipt,internal val worker:OriginalUpdateProcessSession.Worker,
+    )
+
+    /** Actual consumed fixed-slot marker and exact terminal status proof.
+     * Constructible copies are not the Lease's private retained reference. */
+    internal class TerminalRelease internal constructor(
+        internal val owner:Lease,
+        internal val worker:OriginalUpdateProcessSession.Worker,
+        internal val admission:OriginalInstallCallbackRegistry.TerminalAdmission,
     )
 
     internal class Receipt internal constructor(
@@ -116,9 +143,12 @@ internal class AndroidOriginalInstallFenceStore(
         private var commitAdmissionAttempted=false
         private var last:Receipt?=null
         private var restartObserved=false
+        private var reservedTerminalObserved=false
         private var restartReceipt:Receipt?=null
         @Volatile private var consumed=false
         @Volatile private var releaseWorker:OriginalUpdateProcessSession.Worker?=null
+        @Volatile private var terminalRelease:TerminalRelease?=null
+        @Volatile private var terminalReleased=false
 
         private fun safe(ok:Boolean) { if(!ok)throw IOException("Original update fence unavailable") }
         private fun ownerCheck() {
@@ -126,8 +156,11 @@ internal class AndroidOriginalInstallFenceStore(
             safe(active.get()===this && !consumed && !uncertain &&
                 thread===Thread.currentThread() && worker!=null &&
                 worker.ticket===ticket && worker.belongsTo(process) && worker.isPhysicallyAttached())
-            if(normal) {
-                checkNotNull(worker).checkpoint()
+            val current=checkNotNull(worker)
+            if(current.kind==OriginalUpdateProcessSession.Kind.TerminalCleanup) {
+                current.terminalSynchronousCheckpoint(checkNotNull(current.terminalAdmission()))
+            } else if(normal) {
+                current.checkpoint()
                 if(normalConsentRequired)requirePreparationConsent()
             }
         }
@@ -596,7 +629,8 @@ internal class AndroidOriginalInstallFenceStore(
 
         fun clearExactTerminal(worker:OriginalUpdateProcessSession.Worker,expected:Receipt):Boolean =
             effect(worker,true) {
-                safe(expected===last&&expected.owner===this&&expected.observation is OriginalInstallFenceWire.Observation.Held&&
+                safe(worker.kind!=OriginalUpdateProcessSession.Kind.TerminalCleanup&&expected===last&&
+                    expected.owner===this&&expected.observation is OriginalInstallFenceWire.Observation.Held&&
                     restartReceipt!==expected)
                 val grant=terminalAuthority.grant(expected,worker)
                 ownerCheck()
@@ -609,6 +643,85 @@ internal class AndroidOriginalInstallFenceStore(
                 last=null;consumed=true;releaseWorker=worker
                 true
             }
+
+        /**
+         * Reserved terminal non-success only. The commit receipt identifies
+         * this private process-exclusive lease and nonce, not a descriptor
+         * retained from commit time. From the first terminal observation keep
+         * the actual root and every fixed record read-only fd until exact
+         * removal/readback and mandatory close. No re-open or unanchored PI
+         * cancellation, no ordinary cleanup authority.
+         */
+        internal fun clearExactReservedTerminal(worker:OriginalUpdateProcessSession.Worker,
+            expected:Receipt,admission:OriginalInstallCallbackRegistry.TerminalAdmission,
+            beforeClear:(()->Unit)->Boolean):Boolean = effect(worker,true) {
+            safe(worker.kind==OriginalUpdateProcessSession.Kind.TerminalCleanup&&
+                worker.terminalAdmission()===admission&&!reservedTerminalObserved&&
+                expected===last&&expected.owner===this&&claimWritten&&!preexisting&&restartReceipt!==expected&&
+                (expected.observation as? OriginalInstallFenceWire.Observation.Held)?.stage==
+                    OriginalInstallFenceWire.Stage.CommitAttempted)
+            reservedTerminalObserved=true
+            withRoots(false){dirs,root->
+                val marker=checkNotNull(root)
+                val captured=dirs.map{it.node}
+                safe(captured.size==3&&expected.records.all{it!=null})
+                val anchors=ArrayList<Triple<Slot,Record,FileDescriptor>>(4)
+                val ownedFds=ArrayList<FileDescriptor>(4)
+                var primary:Throwable?=null
+                try {
+                    for(slot in Slot.entries) {
+                        rootsExact(dirs)
+                        val path=file(marker,slot)
+                        val record=checkNotNull(expected.records[slot.ordinal])
+                        val stat=checkNotNull(lstatOrAbsent(path))
+                        safe(regular(stat)&&node(stat)==record.node)
+                        ownerCheck()
+                        val fd=Os.open(path.path,OsConstants.O_RDONLY or OsConstants.O_NONBLOCK or
+                            OsConstants.O_NOFOLLOW or cloexec,0)
+                        ownedFds.add(fd)
+                        val pinned=call{Os.fstat(fd)}
+                        safe(regular(pinned)&&node(pinned)==record.node&&
+                            readExact(fd,path,record.node,dirs).contentEquals(record.bytes))
+                        anchors.add(Triple(slot,record,fd))
+                    }
+                    val removed=mutableSetOf<Slot>()
+                    fun witness() {
+                        ownerCheck();rootsExact(dirs)
+                        safe(restartRootsMatch(captured,dirs.map{it.node})&&anchors.size==4)
+                        for((slot,record,fd) in anchors) {
+                            val path=file(marker,slot)
+                            if(slot in removed)detachedExact(fd,path,record,dirs)
+                            else safe(readExact(fd,path,record.node,dirs).contentEquals(record.bytes))
+                        }
+                        ownerCheck()
+                    }
+                    safe(OriginalTerminalAnchorBoundary.effect(::witness){beforeClear(::witness)})
+                    val grant=OriginalTerminalAnchorBoundary.effect(::witness){terminalAuthority.grant(expected,worker)}
+                    safe(grant!=null&&grant.receipt===expected&&grant.worker===worker)
+                    // Remove only with the exact same retained fd; no path
+                    // reopen after the anchored status effect or authority.
+                    for((slot,record,fd) in anchors.asReversed()) {
+                        witness()
+                        val path=file(marker,slot)
+                        exactRecord(fd,path,record.node,dirs)
+                        call{Os.remove(path.path)}
+                        removed.add(slot)
+                        call{Os.fsync(dirs.last().fd)}
+                        witness()
+                    }
+                    safe(removed.size==4)
+                    witness()
+                } catch(t:Throwable){primary=t;throw t}
+                finally {
+                    var failure=primary
+                    for(fd in ownedFds.asReversed())try{Os.close(fd)}
+                    catch(close:Throwable){failure=failure?.let{merge(it,close)}?:close}
+                    if(failure!=null&&failure!==primary)throw checkNotNull(failure)
+                }
+            }
+            last=null;consumed=true;releaseWorker=worker
+            true
+        }
 
         internal fun clearExactRestartTerminal(worker:OriginalUpdateProcessSession.Worker,
             beforeClear:(Receipt,()->Unit)->Boolean):Boolean = effect(worker,true) {
@@ -696,12 +809,48 @@ internal class AndroidOriginalInstallFenceStore(
                 withRoots(false) { dirs,root->safe(same(snapshot(dirs,root),expected)&&!preexisting) }
                 last=null;consumed=true;releaseWorker=worker;true
             }
+        /** Exact post-reserve actual terminal cleanup has already consumed
+         * fixed slots with the private terminal grant. Keep storage and both
+         * process risks until genuine dedicated Main completion. */
+        internal fun terminalReleaseProof(worker:OriginalUpdateProcessSession.Worker,
+            admission:OriginalInstallCallbackRegistry.TerminalAdmission):TerminalRelease? {
+            if(active.get()!==this||!consumed||uncertain||busy.get()||releaseWorker!==worker||
+                worker.kind!=OriginalUpdateProcessSession.Kind.TerminalCleanup||
+                worker.ticket!==ticket||!worker.isPhysicallyAttached()||terminalRelease!=null||
+                !admission.registration.terminalPhysicalProof(admission,worker))return null
+            worker.terminalCheckpoint(admission)
+            return TerminalRelease(this,worker,admission).also{terminalRelease=it}
+        }
+
+        internal fun exactTerminalRelease(proof:TerminalRelease):Boolean =
+            terminalRelease===proof&&proof.owner===this&&active.get()===this&&consumed&&!uncertain&&!busy.get()&&
+                !terminalReleased&&releaseWorker===proof.worker&&
+                proof.admission.registration.terminalPhysicalProof(proof.admission,proof.worker)
+
+        internal fun terminalLeaseReleased(proof:TerminalRelease):Boolean =
+            terminalRelease===proof&&proof.owner===this&&terminalReleased&&active.get()!==this&&consumed&&!uncertain&&
+                releaseWorker===proof.worker
+
+        internal fun releaseAfterTerminalDrain(report:OriginalUpdateProcessSession.Drained,proof:TerminalRelease):Boolean {
+            if(android.os.Looper.myLooper()!==android.os.Looper.getMainLooper()||
+                !exactTerminalRelease(proof)||proof.worker.isPhysicallyAttached()||
+                !process.beginTerminalRelease(report,proof))return false
+            // Synchronous exact Main order: storage release, registry drop,
+            // final process latch release. No publication between these steps.
+            if(!active.compareAndSet(this,null)){process.quarantineUnbound();return false}
+            terminalReleased=true
+            if(!proof.admission.registration.dropAfterTerminalDrain(proof)||
+                !process.finishTerminalRelease(proof)){process.quarantineUnbound();return false}
+            terminalRelease=null;releaseWorker=null
+            return true
+        }
+
         /** Actual exact independent Handler completion only. Keep global
          * storage lease through worker drain and aggregate physical proof. */
         fun releaseAfterDrain(report:OriginalUpdateProcessSession.Drained):Boolean {
             if(android.os.Looper.myLooper()!==android.os.Looper.getMainLooper())return false
             val worker=releaseWorker?:return false
-            if (active.get()!==this || !consumed || uncertain || busy.get() ||
+            if (active.get()!==this || !consumed || uncertain || busy.get() ||terminalRelease!=null||
                 worker.ticket!==ticket || !worker.belongsTo(process) || worker.isPhysicallyAttached()) return false
             // Report fields/copies are not authority. Consume the exact actual
             // private coordinator delivery while its Main callback is live.

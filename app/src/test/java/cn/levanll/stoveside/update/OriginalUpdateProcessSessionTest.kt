@@ -523,4 +523,22 @@ class OriginalUpdateProcessSessionTest {
             assertNull(h.session.acquire())
         } finally { h.scope.cancel() }
     }
+
+    @Test fun genericLaunchCannotEnterDedicatedTerminalCleanupEvenAfterRealReservationAndDrain() {
+        val h=Harness();val ticket=requireNotNull(h.session.acquire())
+        try {
+            assertNull(h.session.launch(ticket,OriginalUpdateProcessSession.Kind.TerminalCleanup,h.scope,
+                {fail("generic terminal worker launched")},{fail("unexpected terminal drain")}))
+            val handle=h.launch(ticket){worker->
+                worker.beforePossibleResource()
+                check(worker.reserveIrreversibleCommit())
+            }
+            h.joined(handle);h.drainOne()
+            assertTrue(h.reports.single().retained);assertTrue(h.session.isCommitRiskHeld())
+            assertNull(h.session.launch(ticket,OriginalUpdateProcessSession.Kind.TerminalCleanup,h.scope,
+                {fail("generic terminal worker launched after reserve")},{fail("unexpected terminal drain")}))
+            assertNull(h.session.acquire())
+            assertTrue(h.session.isCommitRiskHeld())
+        } finally {h.session.retire(ticket);h.scope.cancel()}
+    }
 }

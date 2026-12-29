@@ -38,6 +38,8 @@ internal class OriginalPackageSessionStage(
         fun preparedIdentity(id:Int):PreparedIdentity
         fun abandon(id: Int)
         fun absent(id: Int): Boolean
+        /** Post-reserve passive exact known-ID absence, never abandon. */
+        fun terminalAbsent(id:Int,terminalCheckpoint:()->Unit):Boolean=false
     }
 
     interface Session : Closeable {
@@ -100,6 +102,20 @@ internal class OriginalPackageSessionStage(
     internal fun physicalDisposition():PhysicalDisposition {
         if(!gate.compareAndSet(false,true))return PhysicalDisposition.Unavailable
         try {return physical} finally {gate.set(false)}
+    }
+
+    /** Read-only exact post-reserve known Session absence. Current
+     * irreversible stage close uncertainty can never become terminal proof. */
+    internal fun verifyTerminalAbsence(id:Int,terminalCheckpoint:()->Unit):Boolean {
+        if(!gate.compareAndSet(false,true))return false
+        try {
+            val current=physical as? PhysicalDisposition.CommitRisk?:return false
+            if(current.knownSessionId!=id||current.closeUnconfirmed||id<=0)return false
+            terminalCheckpoint()
+            val absent=port.terminalAbsent(id,terminalCheckpoint)
+            terminalCheckpoint()
+            return absent&&physical===current
+        } finally {gate.set(false)}
     }
 
     fun prepare(): Result {
@@ -449,7 +465,8 @@ internal class AndroidOriginalPackageSessionPort(context:Context,
     // Full public immutable witness available on API34. Older APIs retain
     // strict immediate absence checks; do not wait on partial identity.
     @androidx.annotation.RequiresApi(34)
-    private fun fullWitness(info:PackageInstaller.SessionInfo,id:Int,requireUnsealed:Boolean):SessionWitness {
+    private fun fullWitness(info:PackageInstaller.SessionInfo,id:Int,requireUnsealed:Boolean,
+        allowCommitted:Boolean=false):SessionWitness {
         val pkg=info.appPackageName
         val owner=info.installerPackageName
         check(info.sessionId==id && info.createdMillis>0L && pkg==app.packageName &&
@@ -457,7 +474,7 @@ internal class AndroidOriginalPackageSessionPort(context:Context,
             info.user==android.os.Process.myUserHandle() && (!requireUnsealed || !info.isSealed) &&
             info.size==expectedBytes && info.mode==PackageInstaller.SessionParams.MODE_FULL_INSTALL &&
             info.requireUserAction==PackageInstaller.SessionParams.USER_ACTION_REQUIRED &&
-            !info.isCommitted && !info.isMultiPackage && !info.isStaged)
+            (allowCommitted || !info.isCommitted) && !info.isMultiPackage && !info.isStaged)
         return SessionWitness(id,info.createdMillis,checkNotNull(pkg),checkNotNull(owner),
             info.installerUid,info.user,info.size,info.mode,info.requireUserAction)
     }
@@ -600,4 +617,36 @@ internal class AndroidOriginalPackageSessionPort(context:Context,
             }
         }
     }
+    override fun terminalAbsent(id:Int,terminalCheckpoint:()->Unit):Boolean {
+        if(Build.VERSION.SDK_INT!=34||app.packageName!="cn.levanll.stoveside"||
+            ownedId!=id||!opened||abandoned)return false
+        witnessFailure?.let {throw it}
+        val before=initialWitness?:return false
+        fun <T> checked(effect:()->T):T {
+            terminalCheckpoint()
+            val result=try{effect()}catch(t:Throwable){
+                try{terminalCheckpoint()}catch(late:Throwable){
+                    if(t===late)throw t
+                    fun priority(x:Throwable)=when{x !is Exception->3;x is CancellationException->2;else->1}
+                    if(priority(late)>priority(t)){late.addSuppressed(t);throw late}
+                    t.addSuppressed(late)
+                }
+                throw t
+            }
+            terminalCheckpoint()
+            return result
+        }
+        return OriginalSessionAbsence.settle(true,
+            {checked{SystemClock.elapsedRealtime()}},
+            {delay->checked{Thread.sleep(delay)}}) {
+            val info=checked{installer.getSessionInfo(id)}
+            when {
+                info==null->OriginalSessionAbsence.Observation.Absent
+                fullWitness(info,id,requireUnsealed=false,allowCommitted=true)==before->
+                    OriginalSessionAbsence.Observation.PresentExact
+                else->OriginalSessionAbsence.Observation.ChangedOrUnknown
+            }
+        }
+    }
+
 }

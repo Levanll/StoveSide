@@ -32,6 +32,7 @@ class OriginalPackageSessionStageTest {
         var opens=0
         var abandons=0
         var absenceChecks=0
+        var terminalAbsenceChecks=0
         var sourceCloses=0
         var sourceBytes=data
         var createFailure:Throwable?=null
@@ -103,6 +104,9 @@ class OriginalPackageSessionStageTest {
             }
             override fun absent(id:Int):Boolean {
                 events.add("absent");absenceChecks++;assertEquals(57,id);return absent
+            }
+            override fun terminalAbsent(id:Int,terminalCheckpoint:()->Unit):Boolean {
+                terminalAbsenceChecks++;return true
             }
         }
         val stage=OriginalPackageSessionStage(data.size.toLong(),sha(data),
@@ -503,5 +507,17 @@ class OriginalPackageSessionStageTest {
             session.retire(ticket)
             scope.cancel()
         }
+    }
+
+    @Test fun terminalAbsenceNeverUsesPortBeforeActualIrreversibleReservation() {
+        val h=Harness()
+        var checks=0
+        assertFalse(h.stage.verifyTerminalAbsence(57){checks++})
+        val prepared=(h.stage.prepare() as OriginalPackageSessionStage.Result.Ready).prepared
+        assertFalse(h.stage.verifyTerminalAbsence(prepared.sessionId){checks++})
+        assertEquals(OriginalPackageSessionStage.Result.Discarded(true),h.stage.discard(prepared))
+        assertFalse(h.stage.verifyTerminalAbsence(prepared.sessionId){checks++})
+        assertEquals(0,checks);assertEquals(0,h.terminalAbsenceChecks)
+        assertEquals(1,h.abandons)
     }
 }

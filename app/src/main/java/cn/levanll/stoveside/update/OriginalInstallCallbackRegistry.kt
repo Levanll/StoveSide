@@ -45,6 +45,16 @@ internal class OriginalInstallCallbackObservations {
     fun state():State=when { conflict->State.Poisoned;terminal!=null->State.Terminal;pending!=null->State.Pending;else->State.Empty }
 }
 
+/** Pure terminal status gate only; exact actual Registration/Worker/ticket/
+ * marker/PI authority is independent and still mandatory. */
+internal object OriginalTerminalRecoveryPolicy {
+    fun permits(result:OriginalInstallCallbackParser.Terminal?,completion:OriginalUpdateProcessSession.Completion?,
+        request:OriginalPackageSessionStage.CommitResult?,conflict:Boolean):Boolean =
+        !conflict&&result!=null&&result!=OriginalInstallCallbackParser.Terminal.Success&&
+            completion==OriginalUpdateProcessSession.Completion.Completed&&
+            request==OriginalPackageSessionStage.CommitResult.RequestReturned
+}
+
 /**
  * Inactive exact process callback lifecycle. Actual durable status admission,
  * same Worker and genuine independent Main drain required. No manifest
@@ -59,6 +69,13 @@ internal class OriginalInstallCallbackRegistry(
 
     /** Opaque Main observation-change signal only, no status/Intent/authority. */
     internal class Signal internal constructor()
+
+    /** Exact privately retained terminal admission, not a callback copy. */
+    internal class TerminalAdmission internal constructor(
+        internal val registration:Registration,
+        internal val actor:AndroidOriginalPreparedUpdate,
+        internal val result:OriginalInstallCallbackParser.Terminal,
+    )
 
     internal class Registration internal constructor(
         private val registry:OriginalInstallCallbackRegistry,
@@ -76,6 +93,13 @@ internal class OriginalInstallCallbackRegistry(
         private val unusedCancellationConsumed=AtomicBoolean(false)
         private val unusedReleased=AtomicBoolean(false)
         private val requestResult=AtomicReference<OriginalPackageSessionStage.CommitResult?>(null)
+        private val terminalActor=AtomicReference<AndroidOriginalPreparedUpdate?>(null)
+        private val terminalAdmission=AtomicReference<TerminalAdmission?>(null)
+        private val terminalWorker=AtomicReference<OriginalUpdateProcessSession.Worker?>(null)
+        private val terminalValid=AtomicBoolean(false)
+        private val terminalPiSettled=AtomicBoolean(false)
+        private val terminalCancelAttempted=AtomicBoolean(false)
+        private val terminalDropped=AtomicBoolean(false)
 
         // Main-only reduced state. Never keep an Intent, status text or component
         // obtained from a callback. The current private address is held above.
@@ -179,6 +203,125 @@ internal class OriginalInstallCallbackRegistry(
                 !registry.process.isStatusCapabilityHeld()&&!actual.hasCommitReservation())unusedReleased.set(true)
         }
 
+        /** Bind exact concrete actor on Main before any actual status issue.
+         * Holds no Activity/UI and survives root disposal while reserved. */
+        internal fun bindTerminalActor(value:AndroidOriginalPreparedUpdate,
+            expected:AndroidOriginalInstallFenceStore.StatusAdmission):Boolean {
+            registry.requireMain()
+            return current()&&admission===expected&&!issueAttempted.get()&&terminalActor.compareAndSet(null,value)
+        }
+
+        /** Actual typed non-success only after exact genuine reserved drain
+         * and actual returned request. A copied terminal report is no permit.
+         * Same-process Success waits for positive installed-target restart. */
+        internal fun admitTerminal(actor:AndroidOriginalPreparedUpdate):TerminalAdmission? {
+            registry.requireMain()
+            if(!current()||terminalActor.get()!==actor||
+                !OriginalTerminalRecoveryPolicy.permits(observations.terminal(),drained,requestResult.get(),observations.conflicted())||
+                !registry.process.isTerminalReservedCurrent(worker,this))return null
+            val result=observations.terminal()?:return null
+            if(result==OriginalInstallCallbackParser.Terminal.Success)return null
+            val permit=TerminalAdmission(this,actor,result)
+            if(!terminalAdmission.compareAndSet(null,permit))return null
+            terminalValid.set(true)
+            return permit
+        }
+
+        internal fun claimTerminalWorker(admission:TerminalAdmission,actual:OriginalUpdateProcessSession.Worker):Boolean {
+            registry.requireMain()
+            return terminalAdmission.get()===admission&&terminalValid.get()&&current()&&
+                registry.process.isTerminalReservedCurrent(worker,this)&&actual.ticket===worker.ticket&&
+                actual.kind==OriginalUpdateProcessSession.Kind.TerminalCleanup&&terminalWorker.compareAndSet(null,actual)
+        }
+
+        /** Thread-safe exact terminal permit; raw Main conflict poisons before
+         * later normal effects. Retired UI is not a cleanup revocation. */
+        internal fun terminalCurrent(admission:TerminalAdmission,actual:OriginalUpdateProcessSession.Worker):Boolean =
+            terminalAdmission.get()===admission&&terminalValid.get()&&terminalWorker.get()===actual&&
+                current()&&worker.hasCommitReservation()&&!worker.isPhysicallyAttached()
+
+        private fun <T> terminalEffect(admission:TerminalAdmission,actual:OriginalUpdateProcessSession.Worker,
+            effect:()->T):T {
+            actual.terminalSynchronousCheckpoint(admission)
+            val result=try{effect()}catch(t:Throwable){
+                try{actual.terminalSynchronousCheckpoint(admission)}catch(late:Throwable){
+                    if(t===late)throw t
+                    fun priority(x:Throwable)=when{x !is Exception->3;x is CancellationException->2;else->1}
+                    if(priority(late)>priority(t)){late.addSuppressed(t);throw late}
+                    t.addSuppressed(late)
+                }
+                throw t
+            }
+            actual.terminalSynchronousCheckpoint(admission)
+            return result
+        }
+
+        private fun terminalExisting(context:Context,admission:TerminalAdmission,
+            actual:OriginalUpdateProcessSession.Worker):PendingIntent? = terminalEffect(admission,actual) {
+            PendingIntent.getBroadcast(context.applicationContext,0,address.baseIntent(),
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_NO_CREATE)
+        }
+
+        private fun terminalOwn(value:PendingIntent,app:Context,admission:TerminalAdmission,
+            actual:OriginalUpdateProcessSession.Worker):Boolean = terminalEffect(admission,actual) {
+            value.creatorPackage==app.packageName&&value.creatorUid==Process.myUid()&&
+                value.creatorUserHandle==Process.myUserHandle()&&!value.isImmutable&&value.isBroadcast
+        }
+
+        /** Actual terminal (not unused) exact returned capability. Preserve
+         * status risk until genuine dedicated terminal cleanup drain. */
+        internal fun settleTerminalStatus(context:Context,admission:TerminalAdmission,
+            actual:OriginalUpdateProcessSession.Worker,markerWitness:()->Unit):Boolean {
+            val app=context.applicationContext
+            if(Build.VERSION.SDK_INT!=34||app.packageName!="cn.levanll.stoveside"||
+                app.packageName!=address.ownPackage||!AndroidOriginalArchiveInspector.knownOwnPackage(app)||
+                app.applicationInfo.uid!=Process.myUid()||
+                !terminalCurrent(admission,actual))return false
+            try {
+                actual.terminalSynchronousCheckpoint(admission)
+                if(!terminalCancelAttempted.compareAndSet(false,true))return false
+                val exact=pendingCapability.get()?:return false
+                markerWitness()
+                val first=OriginalTerminalAnchorBoundary.effect(markerWitness){terminalExisting(app,admission,actual)}
+                if(first!=null) {
+                    if(first!=exact||!terminalOwn(exact,app,admission,actual)||
+                        terminalExisting(app,admission,actual)!=exact)return false
+                    terminalEffect(admission,actual){
+                        OriginalTerminalAnchorBoundary.effect(markerWitness){exact.cancel()} // exact capability, once
+                    }
+                }
+                if(OriginalTerminalAnchorBoundary.effect(markerWitness){terminalExisting(app,admission,actual)}!=null||
+                    OriginalTerminalAnchorBoundary.effect(markerWitness){terminalExisting(app,admission,actual)}!=null)return false
+                markerWitness()
+                if(!pendingCapability.compareAndSet(exact,null)||!terminalPiSettled.compareAndSet(false,true))return false
+                markerWitness()
+                return true
+            } catch(t:Throwable){actual.unconfirmed();if(t is CancellationException||t !is Exception)throw t;return false}
+        }
+
+        internal fun terminalStatusAbsent(context:Context,admission:TerminalAdmission,
+            actual:OriginalUpdateProcessSession.Worker):Boolean =
+            terminalCurrent(admission,actual)&&terminalPiSettled.get()&&pendingCapability.get()==null&&
+                terminalExisting(context,admission,actual)==null&&terminalExisting(context,admission,actual)==null
+
+        internal fun terminalPhysicalProof(admission:TerminalAdmission,actual:OriginalUpdateProcessSession.Worker):Boolean =
+            terminalCurrent(admission,actual)&&terminalPiSettled.get()&&pendingCapability.get()==null
+
+        /** Only genuine dedicated Main release sequence may drop exact
+         * post-reserve registration. Generic mayDrop remains unchanged. */
+        internal fun dropAfterTerminalDrain(proof:AndroidOriginalInstallFenceStore.TerminalRelease):Boolean {
+            registry.requireMain()
+            if(proof.admission.registration!==this||!registry.process.terminalReleaseInFlight(proof)||
+                proof.worker.isPhysicallyAttached()||!terminalPhysicalProof(proof.admission,proof.worker)||
+                !registry.current.compareAndSet(this,null))return false
+            return terminalDropped.compareAndSet(false,true)
+        }
+
+        internal fun isExactTerminalDropped(proof:AndroidOriginalInstallFenceStore.TerminalRelease):Boolean =
+            proof.admission.registration===this&&terminalAdmission.get()===proof.admission&&
+                terminalWorker.get()===proof.worker&&terminalValid.get()&&terminalPiSettled.get()&&
+                pendingCapability.get()==null&&terminalDropped.get()&&!current()
+
         internal fun retireUi(publish:Boolean=true) {
             registry.requireMain()
             retired.set(true);offer=null
@@ -208,12 +351,22 @@ internal class OriginalInstallCallbackRegistry(
             if(!exactNonce)return
             try {
                 val value=OriginalInstallCallbackParser.decode(address,intent)
+                val permit=terminalAdmission.get()
+                // Invalidate terminal authority BEFORE publishing the exact
+                // malformed/conflicting decoded observation to Main state.
+                if(permit!=null&&(value==null||
+                    value is OriginalInstallCallbackParser.Observation.Finished&&value.status!=permit.result))
+                    terminalValid.set(false)
                 if(value==null)observations.poison() else observations.observe(value)
             } catch(t:Throwable) {
+                if(terminalAdmission.get()!=null)terminalValid.set(false)
                 observations.poison();offer=null
                 if(t is CancellationException||t !is Exception)throw t
             } finally {
                 if(observations.pending()==null)offer=null
+                val permit=terminalAdmission.get()
+                if(permit!=null&&(observations.conflicted()||observations.terminal()!=permit.result))
+                    terminalValid.set(false)
                 changed()
             }
         }
@@ -250,6 +403,13 @@ internal class OriginalInstallCallbackRegistry(
             return expected.request
         }
 
+        internal fun terminalActorIfObserved():AndroidOriginalPreparedUpdate? {
+            registry.requireMain()
+            val result=observations.terminal()?:return null
+            return terminalActor.get()?.takeIf{current()&&
+                OriginalTerminalRecoveryPolicy.permits(result,drained,requestResult.get(),observations.conflicted())}
+        }
+
         /** Bounded read-only diagnostic state, not a pending/terminal authority. */
         internal fun observationState():OriginalInstallCallbackObservations.State? {
             registry.requireMain()
@@ -270,6 +430,12 @@ internal class OriginalInstallCallbackRegistry(
     )
     internal data class TerminalObservation(val status:OriginalInstallCallbackParser.Terminal,
         val drain:OriginalUpdateProcessSession.Completion)
+
+    internal fun heldTerminalActor():AndroidOriginalPreparedUpdate? {
+        requireMain()
+        val reg=current.get()?:return null
+        return reg.terminalActorIfObserved()
+    }
 
     /** Main-only actual durable Ready handoff. No OS capability acquired. */
     internal fun register(admission:AndroidOriginalInstallFenceStore.StatusAdmission):Registration? {
