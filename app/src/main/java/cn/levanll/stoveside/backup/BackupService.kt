@@ -1,172 +1,134 @@
 package cn.levanll.stoveside.backup
 
 import android.content.Context
+import android.database.Cursor
 import android.net.Uri
-import cn.levanll.stoveside.data.StoveRepository
-import cn.levanll.stoveside.data.entity.Cook
-import cn.levanll.stoveside.data.entity.CookStep
-import cn.levanll.stoveside.data.entity.Recipe
-import cn.levanll.stoveside.data.entity.Step
+import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
+import cn.levanll.stoveside.StoveApp
 import cn.levanll.stoveside.data.StoveDatabase
 import cn.levanll.stoveside.i18n.I18n
-import com.google.gson.Gson
 import com.google.gson.GsonBuilder
-import com.google.gson.JsonSyntaxException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.OutputStream
+import java.io.OutputStreamWriter
+import java.nio.charset.CodingErrorAction
+import java.util.concurrent.CancellationException
 
-sealed class ImportResult {
-    data class Success(val recipes: Int, val cooks: Int) : ImportResult()
-    data class Failure(val reason: String) : ImportResult()
-}
+/** Legacy v1 export remains available during active cooking; no destructive import/fallback. */
+class BackupService(private val context:Context) {
+    data class ExportReport(val recipes:Int,val safelyRestorable:Boolean)
+    private data class OwnedStep(val parent:Long,val value:BackupStep)
+    private data class OwnedCookStep(val parent:Long,val value:BackupCookStep)
+    private val gson=GsonBuilder().setPrettyPrinting().create()
 
-/**
- * 导入导出的两条硬规则：
- *  1. 导入前先把当前库全量导出到 backups/ 自动快照，失败即还原；
- *  2. 只接受 schemaVersion <= CURRENT_SCHEMA，更高版本明确拒绝，不做"尽力解析"。
- */
-class BackupService(
-    private val context: Context,
-    private val repo: StoveRepository,
-    private val dao: cn.levanll.stoveside.data.dao.StoveDao,
-) {
-    private val gson: Gson = GsonBuilder().setPrettyPrinting().create()
-
-    fun backupDir(): File = File(context.filesDir, "backups").apply { mkdirs() }
-
-    suspend fun exportTo(uri: Uri): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
-            val payload = buildPayload()
-            val json = gson.toJson(payload)
-            context.contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(json.toByteArray(Charsets.UTF_8))
-            } ?: error("cannot open output stream")
-            payload.recipes.size
+    suspend fun exportTo(uri:Uri):Result<ExportReport> {
+        val language=if(I18n.lang==I18n.Lang.EN) "en" else "zh"
+        return withContext(Dispatchers.IO) {
+            try {
+                check(uri.scheme=="content" && !uri.authority.isNullOrBlank())
+                val app=StoveApp.instance
+                check(context.applicationContext===app && app.backupRuntime.noOriginalImportClaim())
+                val db=checkNotNull(StoveDatabase.peekExistingOpen())
+                val payload=db.withTransaction {
+                    check(StoveDatabase.peekExistingOpen()===db && db.inTransaction())
+                    val sql=db.openHelper.writableDatabase
+                    check(sql.inTransaction())
+                    val value=buildPayload(sql,language)
+                    check(StoveDatabase.peekExistingOpen()===db && db.openHelper.writableDatabase===sql && sql.inTransaction())
+                    value
+                }
+                currentCoroutineContext().ensureActive()
+                check(StoveDatabase.peekExistingOpen()===db && app.backupRuntime.noOriginalImportClaim())
+                val bytes=encode(payload)
+                val decoded=BackupV1Decoder.decode(bytes)
+                val safe=decoded is BackupV1Decoder.Result.Admitted || decoded is BackupV1Decoder.Result.Empty
+                currentCoroutineContext().ensureActive()
+                check(app.backupRuntime.noOriginalImportClaim())
+                val out=checkNotNull(app.contentResolver.openOutputStream(uri))
+                val io=currentCoroutineContext()
+                closeOnce(out) { stream -> io.ensureActive(); stream.write(bytes); io.ensureActive(); stream.flush() }
+                currentCoroutineContext().ensureActive()
+                Result.success(ExportReport(payload.recipes.size,safe))
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) { Result.failure(IllegalStateException("export_unconfirmed")) }
         }
     }
 
-    suspend fun importFrom(uri: Uri): ImportResult = withContext(Dispatchers.IO) {
-        val text = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull() ?: return@withContext ImportResult.Failure("unreadable")
-        val parsed = runCatching { gson.fromJson(text, BackupFile::class.java) }
-            .getOrElse { e ->
-                return@withContext ImportResult.Failure(
-                    if (e is JsonSyntaxException) "malformed" else (e.message ?: "parse error")
-                )
+    private class Bounds {
+        var rows=0
+        var bytes=0L
+        fun row(){ check(++rows<=BackupV1Decoder.MAX_ROWS) }
+        fun text(value:String):String {
+            check(value.length<=BackupV1Decoder.MAX_STRING)
+            bytes+=value.toByteArray(Charsets.UTF_8).size.toLong()
+            check(bytes<=BackupV1Decoder.MAX_BYTES)
+            return value
+        }
+    }
+    private fun Cursor.number(i:Int):Long { check(getType(i)==Cursor.FIELD_TYPE_INTEGER); return getLong(i) }
+    private fun Cursor.int(i:Int):Int = number(i).also { check(it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) }.toInt()
+    private fun Cursor.text(i:Int,b:Bounds):String { check(getType(i)==Cursor.FIELD_TYPE_STRING); return b.text(getString(i)) }
+    private fun Cursor.optional(i:Int):Long? = if(getType(i)==Cursor.FIELD_TYPE_NULL) null else number(i)
+
+    private fun <T> rows(sql:SupportSQLiteDatabase,query:String,columns:Int,bounds:Bounds,read:(Cursor)->T):List<T> =
+        closeOnce(sql.query(query)) { c ->
+            check(c.columnCount==columns)
+            val result=ArrayList<T>()
+            while(c.moveToNext()) { bounds.row(); result.add(read(c)) }
+            result
+        }
+
+    private fun buildPayload(sql:SupportSQLiteDatabase,language:String):BackupFile {
+        val b=Bounds()
+        val recipes=rows(sql,"SELECT id,name,note,created_at FROM recipes ORDER BY updated_at DESC",4,b) {
+            BackupRecipe(it.number(0),it.text(1,b),it.text(2,b),it.number(3))
+        }
+        val steps=rows(sql,"SELECT recipe_id,id,order_no,title,duration_sec,note FROM steps ORDER BY recipe_id,order_no",6,b) {
+            OwnedStep(it.number(0),BackupStep(it.number(1),it.int(2),it.text(3,b),it.int(4),it.text(5,b)))
+        }.groupBy { it.parent }
+        val cooks=rows(sql,"SELECT id,recipe_id,label,status,created_at,finished_at FROM cooks ORDER BY created_at",6,b) {
+            BackupCook(it.number(0),it.number(1),it.text(2,b),it.text(3,b),it.number(4),it.optional(5))
+        }
+        val cookSteps=rows(sql,"SELECT cook_id,step_id,order_no,title,duration_sec,note,status,started_at,due_at,finished_at FROM cook_steps ORDER BY cook_id,order_no",10,b) {
+            OwnedCookStep(it.number(0),BackupCookStep(it.number(1),it.int(2),it.text(3,b),it.int(4),
+                it.text(5,b),it.text(6,b),it.optional(7),it.optional(8),it.optional(9)))
+        }.groupBy { it.parent }
+        val recipeIds=recipes.map { it.id }.toSet()
+        val cookIds=cooks.map { it.id }.toSet()
+        check(steps.keys.all { it in recipeIds } && cookSteps.keys.all { it in cookIds })
+        return BackupFile(recipes=recipes.map { it.copy(steps=steps[it.id].orEmpty().map { s->s.value }) },
+            cooks=cooks.map { it.copy(steps=cookSteps[it.id].orEmpty().map { s->s.value }) },
+            settings=BackupSettings(language))
+    }
+
+    private fun encode(payload:BackupFile):ByteArray {
+        val buffer=ByteArrayOutputStream()
+        val bounded=object:OutputStream(){
+            override fun write(value:Int){ check(buffer.size()<BackupV1Decoder.MAX_BYTES);buffer.write(value) }
+            override fun write(bytes:ByteArray,off:Int,len:Int){
+                check(len>=0 && len<=BackupV1Decoder.MAX_BYTES-buffer.size())
+                buffer.write(bytes,off,len)
             }
-        if (parsed.schemaVersion > BackupFile.CURRENT_SCHEMA) {
-            return@withContext ImportResult.Failure("schema_too_new")
         }
-        // 高危：先快照，任何异常都还原
-        val snapshot = runCatching { autoSnapshot() }.getOrElse {
-            return@withContext ImportResult.Failure("snapshot_failed")
-        }
-        runCatching {
-            dao.replaceAll(
-                recipes = parsed.recipes.map { Recipe(it.id, it.name, it.note, false, it.createdAt, it.createdAt) },
-                steps = parsed.recipes.flatMap { r ->
-                    r.steps.map { Step(it.id, r.id, it.orderNo, it.title, it.durationSec, it.note) }
-                },
-                cooks = parsed.cooks.map { Cook(it.id, it.recipeId, it.label, it.status, it.createdAt, it.finishedAt) },
-                cookSteps = parsed.cooks.flatMap { c ->
-                    c.steps.map {
-                        CookStep(
-                            id = 0, cookId = c.id, stepId = it.stepId, orderNo = it.orderNo,
-                            title = it.title, durationSec = it.durationSec, note = it.note,
-                            status = it.status, startedAt = it.startedAt, dueAt = it.dueAt,
-                            finishedAt = it.finishedAt,
-                        )
-                    }
-                },
-            )
-        }.onFailure {
-            runCatching { restoreFromSnapshot(snapshot) }
-            return@withContext ImportResult.Failure(it.message ?: "write_failed")
-        }
-        // 语言设置也要恢复：导出时写了 settings.lang，不读回来就是个死字段
-        runCatching {
-            I18n.set(if (parsed.settings.lang == "en") I18n.Lang.EN else I18n.Lang.ZH)
-        }
-        ImportResult.Success(parsed.recipes.size, parsed.cooks.size)
+        val encoder=Charsets.UTF_8.newEncoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        closeOnce(OutputStreamWriter(bounded,encoder)) { gson.toJson(payload,it) }
+        return buffer.toByteArray()
     }
 
-    /** 覆盖写库前自动留档，文件名带时间戳，永不互相覆盖。 */
-    suspend fun autoSnapshot(): File = withContext(Dispatchers.IO) {
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val file = File(backupDir(), "auto-$stamp.json")
-        file.writeText(gson.toJson(buildPayload()), Charsets.UTF_8)
-        pruneSnapshots(keep = 20)
-        file
-    }
-
-    suspend fun restoreFromSnapshot(file: File): ImportResult = withContext(Dispatchers.IO) {
-        val parsed = runCatching { gson.fromJson(file.readText(Charsets.UTF_8), BackupFile::class.java) }
-            .getOrNull() ?: return@withContext ImportResult.Failure("snapshot_unreadable")
-        runCatching {
-            dao.replaceAll(
-                recipes = parsed.recipes.map { Recipe(it.id, it.name, it.note, false, it.createdAt, it.createdAt) },
-                steps = parsed.recipes.flatMap { r ->
-                    r.steps.map { Step(it.id, r.id, it.orderNo, it.title, it.durationSec, it.note) }
-                },
-                cooks = parsed.cooks.map { Cook(it.id, it.recipeId, it.label, it.status, it.createdAt, it.finishedAt) },
-                cookSteps = parsed.cooks.flatMap { c ->
-                    c.steps.map {
-                        CookStep(
-                            id = 0, cookId = c.id, stepId = it.stepId, orderNo = it.orderNo,
-                            title = it.title, durationSec = it.durationSec, note = it.note,
-                            status = it.status, startedAt = it.startedAt, dueAt = it.dueAt,
-                            finishedAt = it.finishedAt,
-                        )
-                    }
-                },
-            )
-        }.getOrElse { return@withContext ImportResult.Failure(it.message ?: "restore_failed") }
-        runCatching {
-            I18n.set(if (parsed.settings.lang == "en") I18n.Lang.EN else I18n.Lang.ZH)
-        }
-        ImportResult.Success(parsed.recipes.size, parsed.cooks.size)
-    }
-
-    fun listSnapshots(): List<File> =
-        backupDir().listFiles { f -> f.isFile && f.name.endsWith(".json") }
-            ?.sortedByDescending { it.lastModified() } ?: emptyList()
-
-    private fun pruneSnapshots(keep: Int) {
-        listSnapshots().drop(keep).forEach { runCatching { it.delete() } }
-    }
-
-    private suspend fun buildPayload(): BackupFile {
-        val recipes = repo.recipes()
-        val steps = repo.allSteps()
-        val cooks = repo.cooks()
-        val cookSteps = repo.allCookSteps()
-        return BackupFile(
-            recipes = recipes.map { r ->
-                BackupRecipe(
-                    id = r.id, name = r.name, note = r.note, createdAt = r.createdAt,
-                    steps = steps.filter { it.recipeId == r.id }.map {
-                        BackupStep(it.id, it.orderNo, it.title, it.durationSec, it.note)
-                    },
-                )
-            },
-            cooks = cooks.map { c ->
-                BackupCook(
-                    id = c.id, recipeId = c.recipeId, label = c.label, status = c.status,
-                    createdAt = c.createdAt, finishedAt = c.finishedAt,
-                    steps = cookSteps.filter { it.cookId == c.id }.map {
-                        BackupCookStep(
-                            it.stepId, it.orderNo, it.title, it.durationSec, it.note,
-                            it.status, it.startedAt, it.dueAt, it.finishedAt,
-                        )
-                    },
-                )
-            },
-            settings = BackupSettings(lang = if (I18n.lang == I18n.Lang.EN) "en" else "zh"),
-        )
+    private fun rank(t:Throwable)=when { t !is Exception->3;t is CancellationException->2;else->1 }
+    private fun <C:Closeable,T> closeOnce(resource:C,body:(C)->T):T{
+        val result=runCatching { body(resource) }
+        val close=runCatching { resource.close() }.exceptionOrNull()
+        val failure=result.exceptionOrNull()
+        if(close!=null && (failure==null || rank(close)>rank(failure))) throw close
+        if(failure!=null) throw failure
+        return result.getOrThrow()
     }
 }

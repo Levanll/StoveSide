@@ -55,7 +55,17 @@ import cn.levanll.stoveside.service.AlarmPrefs
 import cn.levanll.stoveside.service.AlarmService
 import cn.levanll.stoveside.StoveApp
 import cn.levanll.stoveside.backup.BackupService
-import cn.levanll.stoveside.backup.ImportResult
+import cn.levanll.stoveside.backup.OriginalImportActor
+import cn.levanll.stoveside.backup.BackupDocumentReviewGate
+import cn.levanll.stoveside.backup.BackupImportAdmission
+import cn.levanll.stoveside.backup.OriginalOrdinaryPreferenceWriter
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.material3.AlertDialog
+import androidx.lifecycle.Lifecycle
+import java.util.UUID
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
 import kotlinx.coroutines.launch
@@ -65,41 +75,127 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
+internal fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier,
+    backupRoot:OriginalImportActor.Root?=null,backupVisit:Any=Any()) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val app = StoveApp.instance
-    val backup = remember {
-        BackupService(ctx, app.repository, cn.levanll.stoveside.data.StoveDatabase.get(ctx).dao())
-    }
+    val backup = remember(ctx) { BackupService(ctx) }
     var message by remember { mutableStateOf("") }
-    var lang by remember { mutableStateOf(I18n.lang) }
-    var alarmMode by remember { mutableStateOf(AlarmPrefs.mode) }
+    val lang=I18n.lang
+    val alarmMode=AlarmPrefs.mode
+    var route by remember { mutableStateOf<OriginalImportActor.Route?>(null) }
+    var registration by remember { mutableStateOf<ActivityResultLauncher<Array<String>>?>(null) }
+    var review by remember { mutableStateOf<Pair<BackupDocumentReviewGate.Picker,BackupImportAdmission.Review>?>(null) }
+    val importStatus by OriginalImportActor.status.collectAsState()
+    val importBusy by OriginalImportActor.busy.collectAsState()
 
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val r = backup.exportTo(uri)
-                message = r.fold(
-                    { I18n.t("已导出", "Exported") },
-                    { I18n.t("导出失败：${it.message}", "Export failed: ${it.message}") },
-                )
-            }
+    DisposableEffect(backupRoot,backupVisit) {
+        val owned=backupRoot?.let(OriginalImportActor::enterRoute)
+        route=owned
+        onDispose {
+            registration?.unregister()
+            registration=null
+            owned?.let(OriginalImportActor::leaveRoute)
         }
     }
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                message = when (val r = backup.importFrom(uri)) {
-                    is ImportResult.Success -> I18n.t("已导入 ${r.recipes} 份食谱", "Imported ${r.recipes} recipes")
-                    is ImportResult.Failure -> I18n.t("导入失败：${r.reason}", "Import failed: ${r.reason}")
+
+    fun preferenceResult(status:OriginalOrdinaryPreferenceWriter.Status) {
+        val current=route ?: return
+        if(!OriginalImportActor.routeCurrent(current)) return
+        message=when(status) {
+            OriginalOrdinaryPreferenceWriter.Status.PERSISTED -> I18n.t("设置已保存","Preference saved")
+            OriginalOrdinaryPreferenceWriter.Status.BUSY -> I18n.t("恢复进行中，暂不能修改设置","Restore is in progress")
+            OriginalOrdinaryPreferenceWriter.Status.UNCONFIRMED -> I18n.t("设置保存未确认，请检查后重启","Preference persistence unconfirmed; check after restart")
+        }
+    }
+    fun setLang(target:I18n.Lang) {
+        val current=route ?: return
+        if(!OriginalImportActor.routeCurrent(current)) return
+        var reported=false
+        try { I18n.setOwned(target) { status -> reported=true; if(OriginalImportActor.routeCurrent(current)) preferenceResult(status) } }
+        catch(e:CancellationException) { throw e }
+        catch(_:Exception) { if(!reported) preferenceResult(OriginalOrdinaryPreferenceWriter.Status.UNCONFIRMED) }
+    }
+    fun setAlarm(target:AlarmPrefs.Mode) {
+        val current=route ?: return
+        if(!OriginalImportActor.routeCurrent(current)) return
+        var reported=false
+        try { AlarmPrefs.setOwned(target) { status -> reported=true; if(OriginalImportActor.routeCurrent(current)) preferenceResult(status) } }
+        catch(e:CancellationException) { throw e }
+        catch(_:Exception) { if(!reported) preferenceResult(OriginalOrdinaryPreferenceWriter.Status.UNCONFIRMED) }
+    }
+
+    val exportLauncher=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if(uri!=null) scope.launch {
+            val result=backup.exportTo(uri)
+            message=result.fold(
+                { if(it.safelyRestorable) I18n.t("已导出","Exported")
+                  else I18n.t("已导出，但包含活动或不支持状态；请在烹饪结束后另存可恢复备份。",
+                    "Exported, but this contains active or unsupported state. Make a new restorable backup after cooking.") },
+                { I18n.t("导出失败或未确认","Export failed or unconfirmed") })
+        }
+    }
+    fun openImport() {
+        val owned=route ?: return
+        val activity=owned.root.activity
+        if(!OriginalImportActor.routeResumed(owned) || registration!=null || review!=null) return
+        val picker=OriginalImportActor.beginPicker(owned) ?: return
+        var local:ActivityResultLauncher<Array<String>>?=null
+        try {
+            val key="stove-original-import-"+UUID.randomUUID().toString()
+            val created=activity.activityResultRegistry.register(key,ActivityResultContracts.OpenDocument()) { uri ->
+                val registered=local
+                registered?.unregister()
+                if(registration===registered) registration=null
+                if(!OriginalImportActor.routeCurrent(owned)) return@register
+                scope.launch {
+                    when(val result=OriginalImportActor.result(owned,picker,uri)) {
+                        is BackupDocumentReviewGate.Result.Ready -> if(OriginalImportActor.routeCurrent(owned)) review=picker to result.review
+                        BackupDocumentReviewGate.Result.Cancelled,BackupDocumentReviewGate.Result.Stale -> Unit
+                        else -> if(OriginalImportActor.routeCurrent(owned))
+                            message=I18n.t("无法确认备份文件，未导入","Backup could not be verified; nothing imported")
+                    }
                 }
             }
+            local=created
+            registration=created
+            created.launch(arrayOf("application/json","text/plain","*/*"))
+        } catch(e:CancellationException) { throw e }
+        catch(_:Exception) {
+            local?.unregister()
+            if(registration===local) registration=null
+            OriginalImportActor.cancelPicker(owned,picker)
+            message=I18n.t("无法打开备份选择器","Could not open backup picker")
         }
+    }
+    review?.let { (picker,summary) ->
+        val owned=route
+        val empty=summary.choice==BackupImportAdmission.Choice.CLEAR_EXPLICIT_EMPTY
+        fun cancelReview() {
+            if(owned!=null) OriginalImportActor.cancelPicker(owned,picker)
+            review=null
+        }
+        AlertDialog(onDismissRequest={ cancelReview() },
+            title={ Text(if(empty) I18n.t("确认清空本机数据？","Clear all local data?")
+                else I18n.t("确认替换本机数据？","Replace local data?")) },
+            text={ Text(if(empty) I18n.t("这是明确的空备份，将清空全部食谱和烹饪记录。不可合并。",
+                "This is an explicit empty backup; all local recipes and cooking history will be cleared.")
+                else I18n.t("将替换为 ${summary.recipes} 份食谱和 ${summary.cooks} 条烹饪记录。不会合并，先自动留档。",
+                    "Replace with ${summary.recipes} recipes and ${summary.cooks} cooking records. No merge; a pre-restore archive is created.")) },
+            confirmButton={ TextButton(onClick={
+                if(owned!=null && OriginalImportActor.routeResumed(owned) && OriginalImportActor.confirm(owned,picker,summary.choice) &&
+                    OriginalImportActor.start(owned,picker)!=null) review=null
+                else cancelReview()
+            }) { Text(if(empty) I18n.t("确认清空","Clear all") else I18n.t("确认替换","Replace")) } },
+            dismissButton={ TextButton(onClick={cancelReview()}) { Text(I18n.t("取消","Cancel")) } })
+    }
+    val importMessage=when(importStatus) {
+        BackupDocumentReviewGate.PhysicalStatus.IMPORTED -> I18n.t("备份恢复完成","Backup restored")
+        BackupDocumentReviewGate.PhysicalStatus.ROLLED_BACK_EXACT -> I18n.t("恢复失败，原数据已核实保留","Restore failed; original data verified intact")
+        BackupDocumentReviewGate.PhysicalStatus.NOT_IMPORTED -> I18n.t("未导入；请确认没有活动烹饪或提醒后再试","Nothing imported; finish active cooking or reminders before trying again")
+        BackupDocumentReviewGate.PhysicalStatus.DATA_COMMITTED_LANGUAGE_UNCONFIRMED -> I18n.t("数据已提交，但最终设置或恢复状态未确认。已保留前置备份，请重启检查。","Data committed but final settings or restore state unconfirmed. Pre-restore archive retained; restart and check.")
+        BackupDocumentReviewGate.PhysicalStatus.UNCONFIRMED -> I18n.t("恢复结果未确认，已创建的备份不会删除；请重启检查，不要盲目重试。","Restore unconfirmed; any created archive is retained. Restart and check before retrying.")
+        null -> if(importBusy) I18n.t("正在安全恢复…","Restoring safely…") else ""
     }
 
     LazyColumn(
@@ -121,12 +217,12 @@ fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
                     OptionChip(
                         label = I18n.t("响铃 + 震动", "Sound + vibrate"),
                         selected = alarmMode == AlarmPrefs.Mode.SOUND_AND_VIBRATE,
-                        onClick = { AlarmPrefs.set(AlarmPrefs.Mode.SOUND_AND_VIBRATE); alarmMode = AlarmPrefs.mode },
+                        onClick = { setAlarm(AlarmPrefs.Mode.SOUND_AND_VIBRATE) },
                     )
                     OptionChip(
                         label = I18n.t("仅震动", "Vibrate only"),
                         selected = alarmMode == AlarmPrefs.Mode.VIBRATE_ONLY,
-                        onClick = { AlarmPrefs.set(AlarmPrefs.Mode.VIBRATE_ONLY); alarmMode = AlarmPrefs.mode },
+                        onClick = { setAlarm(AlarmPrefs.Mode.VIBRATE_ONLY) },
                     )
                 }
                 Spacer(Modifier.height(8.dp))
@@ -134,14 +230,14 @@ fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
                     OptionChip(
                         label = I18n.t("仅通知", "Notification only"),
                         selected = alarmMode == AlarmPrefs.Mode.NOTIFICATION_ONLY,
-                        onClick = { AlarmPrefs.set(AlarmPrefs.Mode.NOTIFICATION_ONLY); alarmMode = AlarmPrefs.mode },
+                        onClick = { setAlarm(AlarmPrefs.Mode.NOTIFICATION_ONLY) },
                     )
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
                     I18n.t(
-                        "到点后会一直响到你点「知道了」，不会自己停",
-                        "It keeps ringing until you tap \"Got it\"; it will not stop on its own",
+                        "到点后会持续提醒，直到确认；若系统中断应用，请回到烹饪页检查。",
+                        "It keeps reminding until you acknowledge. If Android interrupts the app, check the Cooking tab.",
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -160,12 +256,12 @@ fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
                     OptionChip(
                         label = "中文",
                         selected = lang == I18n.Lang.ZH,
-                        onClick = { I18n.set(I18n.Lang.ZH); lang = I18n.lang },
+                        onClick = { setLang(I18n.Lang.ZH) },
                     )
                     OptionChip(
                         label = "English",
                         selected = lang == I18n.Lang.EN,
-                        onClick = { I18n.set(I18n.Lang.EN); lang = I18n.lang },
+                        onClick = { setLang(I18n.Lang.EN) },
                     )
                 }
                 Spacer(Modifier.height(6.dp))
@@ -180,14 +276,15 @@ fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier) {
         item {
             SectionCard(I18n.t("数据", "Data")) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
+                    OutlinedButton(enabled=!importBusy,onClick = {
                         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
                         exportLauncher.launch("stoveside-$stamp.json")
                     }) { Text(I18n.t("导出备份", "Export")) }
-                    OutlinedButton(onClick = {
-                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                    }) { Text(I18n.t("导入恢复", "Import")) }
+                    OutlinedButton(enabled=!importBusy && route!=null,onClick={ openImport() }) {
+                        Text(I18n.t("导入恢复","Import"))
+                    }
                 }
+                if(importMessage.isNotBlank()) Text(importMessage,style=MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(6.dp))
                 Text(
                     I18n.t(

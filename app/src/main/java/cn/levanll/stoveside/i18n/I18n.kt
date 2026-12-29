@@ -42,12 +42,7 @@ object I18n {
         initialized = Initialized(owner,p)
     }
 
-    fun set(target: Lang) {
-        lang = target
-        prefs?.edit()?.putString(KEY_LANG, if (target == Lang.EN) "en" else "zh")?.apply()
-    }
-
-    /** Inactive until the whole original import/ordinary setter cutover. */
+    /** Exact ordinary Main process preference owner. */
     internal fun setOwned(target: Lang, report: (OriginalOrdinaryPreferenceWriter.Status) -> Unit): Job? =
         OriginalOrdinaryPreferenceWriter.submit(Key.LANG, if (target == Lang.EN) "en" else "zh",
             publish = { lang = target }, report = report)
@@ -57,11 +52,6 @@ object I18n {
         val raw=cn.levanll.stoveside.backup.OriginalImportActor.consumeLanguagePublication(publication) ?: return false
         lang=if(raw=="en") Lang.EN else Lang.ZH
         return true
-    }
-
-    fun toggle(): Lang {
-        set(if (lang == Lang.ZH) Lang.EN else Lang.ZH)
-        return lang
     }
 
     /** t("中文字面量", "English literal")，代码里就地双语，避免两套资源文件错位。 */

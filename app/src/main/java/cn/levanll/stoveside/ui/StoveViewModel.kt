@@ -20,6 +20,9 @@ import cn.levanll.stoveside.domain.planStepExtension
 import cn.levanll.stoveside.domain.extensionTarget
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.service.AlarmAck
+import cn.levanll.stoveside.service.AlarmDismissAuthority
+import cn.levanll.stoveside.backup.BackupRuntimeBridge
+import kotlinx.coroutines.Job
 import cn.levanll.stoveside.service.AlarmService
 import cn.levanll.stoveside.service.TimerService
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +72,8 @@ data class AlarmPrompt(
     val overdueMs: Long,
     val extraCount: Int,
     val step: CookStep?,
+    internal val identity:Any=Any(),
+    internal val generation:Any=AlarmDismissAuthority.generation(),
 )
 
 internal sealed interface RecipeCatalogReadState {
@@ -105,6 +110,12 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 试听不关联步骤，用一个独立开关驱动同一个弹窗 */
     @Volatile private var previewing = false
+    private var previewIdentity=Any()
+    private var previewRequest:cn.levanll.stoveside.service.AlarmDismissLedger.PendingSound?=null
+    private var refreshEpoch=Any()
+    private var catalogJob:Job?=null
+    private val _importUiEpoch=MutableStateFlow<Any>(Any())
+    internal val importUiEpoch=_importUiEpoch.asStateFlow()
 
     /** Point-in-time actual preview/prompt state; not a complete import authority. */
     internal fun importPromptClear(app: cn.levanll.stoveside.StoveApp): Boolean =
@@ -112,17 +123,7 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
 
     // The first refresh can resume on IO before the constructor returns.
     init {
-        viewModelScope.launch {
-            try {
-                repo.recipesFlow().collect { list ->
-                    _recipes.value = list
-                    _recipeCatalog.value = RecipeCatalogReadState.Loaded(list)
-                }
-            } catch (e: SQLiteException) {
-                if (_recipeCatalog.value != RecipeCatalogReadState.Loading) throw e
-                _recipeCatalog.value = RecipeCatalogReadState.InitialReadFailed
-            }
-        }
+        observeCatalog()
         // 单一刷新循环：数据量很小（几十条），用快照重建比层层 Flow 组合更好读，
         // 也保证"数据库是唯一真相"——UI 不持有任何独立的计时状态。
         viewModelScope.launch {
@@ -133,9 +134,50 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun observeCatalog() {
+        val epoch=refreshEpoch
+        catalogJob?.cancel()
+        catalogJob=viewModelScope.launch {
+            try {
+                repo.recipesFlow().collect { list ->
+                    if(refreshEpoch===epoch) {
+                        _recipes.value=list
+                        _recipeCatalog.value=RecipeCatalogReadState.Loaded(list)
+                    }
+                }
+            } catch(e:SQLiteException) {
+                if(refreshEpoch===epoch) {
+                    if(_recipeCatalog.value!=RecipeCatalogReadState.Loading) throw e
+                    _recipeCatalog.value=RecipeCatalogReadState.InitialReadFailed
+                }
+            }
+        }
+    }
+
+    /** Fresh publication before the exact physical import releases ordinary writers. */
+    internal suspend fun refreshAfterImport(lease:BackupRuntimeBridge.OriginalProcessOwner,target:Boolean):Boolean {
+        check(android.os.Looper.myLooper()===android.os.Looper.getMainLooper())
+        if(!backupRuntime.originalImportStillOwned(lease)) return false
+        refreshEpoch=Any()
+        catalogJob?.cancel()
+        val recipes=withContext(Dispatchers.IO) { repo.recipes() }
+        if(!backupRuntime.originalImportStillOwned(lease)) return false
+        _recipes.value=recipes
+        _recipeCatalog.value=RecipeCatalogReadState.Loaded(recipes)
+        refresh()
+        if(!backupRuntime.originalImportStillOwned(lease) || !importPromptClear(getApplication<StoveApp>())) return false
+        if(target) {
+            clearDraft()
+            _importUiEpoch.value=Any()
+        }
+        observeCatalog()
+        return true
+    }
+
     private fun hasRunning(): Boolean = lastSnapshot.any { it.runningCount > 0 }
 
     private suspend fun refresh() {
+        val epoch=refreshEpoch
         val views = withContext(Dispatchers.IO) {
             val cooks = repo.cooks().filter { it.status != "archived" }
             val names = repo.recipes().associate { it.id to it.name }
@@ -156,6 +198,7 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Keep all snapshot publication and prompt/ack state reads on the UI thread.
         withContext(Dispatchers.Main.immediate) {
+            if(refreshEpoch!==epoch) return@withContext
             lastSnapshot = views
             _cooks.value = views
             deriveAlarmPrompt(views)
@@ -163,6 +206,11 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun deriveAlarmPrompt(views: List<CookView>) {
+        val generation=AlarmDismissAuthority.generation()
+        if(previewing && previewRequest?.let(AlarmDismissAuthority::previewCurrent)!=true) {
+            previewing=false
+            previewRequest=null
+        }
         if (previewing) {
             _alarmPrompt.value = AlarmPrompt(
                 title = I18n.t("试听：到点了", "Test: timer done"),
@@ -170,6 +218,7 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
                 overdueMs = 0L,
                 extraCount = 0,
                 step = null,
+                identity=previewIdentity,generation=generation,
             )
             return
         }
@@ -179,7 +228,9 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
                 if (!sv.isOverdue || AlarmAck.isAcked(sv.step.id, due)) null else sv to cook.recipeName
             }
         }
-        val head = waiting.firstOrNull()
+        val sound=AlarmDismissAuthority.currentSound()
+        val head=waiting.firstOrNull { (step,_) -> sound!=null && sound.generation===generation &&
+            step.step.id==sound.stepId && step.step.dueAt==sound.dueAt } ?: waiting.firstOrNull()
         _alarmPrompt.value = if (head == null) {
             null
         } else {
@@ -189,31 +240,55 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
                 overdueMs = head.first.overdueMs,
                 extraCount = waiting.size - 1,
                 step = head.first.step,
+                identity=_alarmPrompt.value?.takeIf { it.generation===generation &&
+                    it.step?.id==head.first.step.id && it.step?.dueAt==head.first.step.dueAt }?.identity ?: Any(),
+                generation=generation,
             )
         }
     }
 
     /** 「知道了」：停铃、记下这一轮到点，步骤状态不动——它客观上还在跑 */
-    fun ackAlarm() {
-        val prompt = _alarmPrompt.value ?: return
+    fun canActOnPrompt(prompt:AlarmPrompt):Boolean =
+        _alarmPrompt.value?.identity===prompt.identity &&
+            AlarmDismissAuthority.sameGeneration(prompt.generation)
+
+    fun ackAlarm(prompt:AlarmPrompt) {
+        if(!canActOnPrompt(prompt)) return
         backupRuntime.safety {
-            val step = prompt.step
-            if (step != null) step.dueAt?.let { AlarmAck.mark(step.id, it) }
-            previewing = false
-            AlarmService.stop(getApplication())
-            _alarmPrompt.value = null
-            viewModelScope.launch { refresh() }
+            if(canActOnPrompt(prompt)) {
+                val step=prompt.step
+                val id=step?.id ?: -1L
+                val due=step?.dueAt ?: 0L
+                if(step==null && previewRequest==null) return@safety
+                val token=AlarmDismissAuthority.takeSound(id,due,prompt.generation,
+                    if(step==null) previewRequest?.nonce else null)
+                val requestNonce=if(step==null) previewRequest?.nonce else null
+                val accepted=if(token!=null) token.act() else step!=null &&
+                    !AlarmDismissAuthority.hasPending(id,due,prompt.generation) &&
+                    !AlarmDismissAuthority.soundAckPending(id,due,prompt.generation,requestNonce)
+                if(accepted) {
+                    // Sound service marks its own acknowledged occurrence
+                    // only after exact stop admission or ownership promotion.
+                    if(token==null && step!=null) step.dueAt?.let { AlarmAck.mark(step.id,it) }
+                    previewing=false
+                    previewRequest=null
+                    _alarmPrompt.value=null
+                    viewModelScope.launch { refresh() }
+                }
+            }
         }
     }
 
     /** 试听：走和真实到点同一条弹窗链路，只是没有步骤可写 */
     fun tryAlarm() {
         backupRuntime.safety {
-            AlarmService.start(
+            val request=AlarmService.start(
                 getApplication(),
                 I18n.t("试听：到点了", "Test: timer done"),
                 I18n.t("这是一次试听，点「知道了」停止", "This is a test alarm; tap \"Got it\" to stop"),
-            )
+            ) ?: return@safety
+            previewRequest=request
+            previewIdentity=Any()
             previewing = true
             viewModelScope.launch { refresh() }
         }
@@ -324,7 +399,7 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
             } catch (_: SQLiteException) {
                 null
             }
-            val result = finishCookDeletion(affected) { AlarmService.stop(getApplication()) }
+            val result = finishCookDeletion(affected) { AlarmDismissAuthority.cancelCook(cook.id) }
             onResult(result)
             if (result != CookDeletionResult.StorageUnconfirmed) refresh()
         }
@@ -345,7 +420,7 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
             val result = finishStepCompletion(
                 written,
                 requestTimer = { TimerService.start(getApplication()) },
-                requestAlarmStop = { AlarmService.stop(getApplication()) },
+                requestAlarmStop = { AlarmDismissAuthority.cancelExact(step.cookId,step.id,step.dueAt) },
             )
             onResult(result)
             if (result != StepCompletionResult.StorageUnconfirmed && result != StepCompletionResult.Unsupported) refresh()
@@ -385,10 +460,9 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (_: SQLiteException) {
                     null
                 }
-                // Retain the existing global stop on a committed pause only.
-                // Matching a particular alarm occurrence is a separate concern.
+                // A confirmed pause invalidates only this exact occurrence.
                 if (affected == null) StepPauseResult.StorageUnconfirmed
-                else requestAlarmStopAfterPause(affected) { AlarmService.stop(getApplication()) }
+                else requestAlarmStopAfterPause(affected) { AlarmDismissAuthority.cancelExact(step.cookId,step.id,step.dueAt) }
             }
             onResult(result)
             if (result != StepPauseResult.StorageUnconfirmed) refresh()
@@ -418,11 +492,12 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
             }
             val result = finishStepExtension(
                 affected, timed = step.dueAt != null,
-                requestStop = { AlarmService.stop(getApplication()) },
+                requestStop = { AlarmDismissAuthority.cancelExact(step.cookId,step.id,step.dueAt) },
                 afterStopRequested = {
                     // Retain the existing successful timed extension effects only after commit.
                     AlarmAck.forget(step.id)
-                    _alarmPrompt.value = null
+                    val prompt=_alarmPrompt.value
+                    if(prompt?.step?.let { it.id==step.id && it.dueAt==step.dueAt }==true) _alarmPrompt.value = null
                 },
             )
             val committedTarget = if (result == StepExtensionResult.Extended || result == StepExtensionResult.StopRequestFailed) {
@@ -451,5 +526,5 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         return step.copy(status = "running", startedAt = now, dueAt = due)
     }
 
-    fun toggleLang(): I18n.Lang = I18n.toggle()
+
 }

@@ -191,6 +191,27 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         historical_lang, previous_lang = reviewed_runtime[lang_path]
         self.assertEqual(previous_lang, "898dec8a87f966f27243bc345cf38169b05cdfdf")
         reviewed_runtime[lang_path] = (historical_lang, "aff8e01a8968538997ab23a4851223fa84276d10")
+        # D is the reviewed paired backup/ordinary preference/occurrence cutover;
+        # all historical and intermediate exact pins remain literal.
+        reviewed_d = {
+            "app/src/main/java/cn/levanll/stoveside/data/StoveRepository.kt": ("4971cb518a4fea2b29be3289248d6bc1b19412d1", "d6b98a32c841adb1b5b88191c8b1c4b98b13fdeb"),
+            "app/src/main/java/cn/levanll/stoveside/service/AlarmAck.kt": ("429cb6e6e394ad5d5ca3f4a9a3a64de57d40d80a", "78d30105056fa5a86bcb4f7f91ddfe72617bc18b"),
+            "app/src/main/java/cn/levanll/stoveside/MainActivity.kt": ("bd7d875ac67d21560cfb4fed5e9503ca07d2dfd5", "df4f76d93c40332a7095852c368c52032e75c443"),
+            "app/src/main/java/cn/levanll/stoveside/backup/BackupService.kt": ("9a8c9930e4387b55d159ca6688b13bbe818ed645", "1d7a87ac8fcb3831c68e276b5989e846c0f9e07d"),
+            "app/src/main/java/cn/levanll/stoveside/i18n/I18n.kt": ("aff8e01a8968538997ab23a4851223fa84276d10", "05b199337b5b0942a3f66ff30903c763c05942f0"),
+            "app/src/main/java/cn/levanll/stoveside/service/AlarmDismissReceiver.kt": ("a5244fcfcf3671a05fddda08839c2469594bff8d", "a7f209be4febbf3644c017bae6ee113762a7c02f"),
+            "app/src/main/java/cn/levanll/stoveside/service/AlarmPrefs.kt": ("f712d33524a807ae440bde4f5985d68c4dc58b80", "0e93da415f974221e75a456aa8b7805d36cd8a7e"),
+            "app/src/main/java/cn/levanll/stoveside/service/AlarmService.kt": ("89f06dd774b5dab48c3e9aebfe04f09c5c2e1df1", "46e2f3a47b1fb01613053cc169039478836dc316"),
+            "app/src/main/java/cn/levanll/stoveside/service/Notifier.kt": ("a6e33740e5a0627dc9a67e8a4f723f72797dd859", "5673023c0cafc13dbcda800ad58acc93bc5e8498"),
+            "app/src/main/java/cn/levanll/stoveside/service/TimerService.kt": ("e2dc7d68ed6ec295f8d7f7bc3c1c3fbcd8c5f709", "6d0475322fa6b71f917750c4b8d3dd7629f6f9ba"),
+            "app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt": ("55fc25a5d95d45451c11a8d128b95791ca2230cb", "e74738551ec12c1b25a4f45d391f77494d13338c"),
+            "app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt": ("b29c680c43039e14c97a6fa3d08ab38103e02b6c", "a9665e2b60230ff76a83310dc9a64a1e1729f158"),
+            "app/src/main/java/cn/levanll/stoveside/ui/screen/SettingsScreen.kt": ("f0c174fd1024591dabd2ea9c4c363bde8e1e1300", "8b57322a3c3e9141f68a966e88048db5b54222a8"),
+        }
+        for name,(previous,new) in reviewed_d.items():
+            historical, intermediate = reviewed_runtime.get(name,(PRESERVED[name],PRESERVED[name]))
+            self.assertEqual(intermediate,previous,name)
+            reviewed_runtime[name]=(historical,new)
         for name, expected in PRESERVED.items():
             if name in reviewed_runtime:
                 historical, reviewed = reviewed_runtime[name]
@@ -199,7 +220,7 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
             else:
                 self.assertEqual(git_blob(ROOT / name), expected, name)
 
-    def test_original_room_binding_remains_inactive_and_reference_only(self):
+    def test_original_room_binding_exact_cutover_and_reference_only(self):
         source_root = ROOT / "app/src/main/java/cn/levanll/stoveside"
         database = (source_root / "data/StoveDatabase.kt").read_text(encoding="utf-8")
         self.assertEqual(database.count("internal fun peekExistingOpen(): StoveDatabase? = instance?.takeIf { it.isOpen }"), 1)
@@ -219,9 +240,11 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         self.assertIn("database.withTransaction", source)
         self.assertIn("database.openHelper.writableDatabase === sql", source)
         self.assertIn("BackupStateWitness.capture", source)
-        self.assertIn("private fun allWriterCutoverProven(): Boolean = false", source)
-        self.assertIn("if (!allWriterCutoverProven()) return null", source)
-        self.assertIn("check(allWriterCutoverProven())", source)
+        self.assertIn("if(preflight) OriginalImportActor.currentClaim(claim) else OriginalImportActor.workerClaimCurrent(claim)", source)
+        self.assertIn("if (!allWriterCutoverProven(claim,true)) return null", source)
+        self.assertIn("check(allWriterCutoverProven(claim,preflight))", source)
+        self.assertIn("AlarmDismissAuthority.advanceIfUnchanged(probe.alarmRevision)", source)
+        self.assertNotIn("allWriterCutoverProven(): Boolean = false", source)
         self.assertNotIn(".execSQL(", source)
         self.assertNotIn(".dao()", source)
         for path in source_root.rglob("*.kt"):
@@ -247,18 +270,19 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         for path in source_root.rglob("*.kt"):
             if path in (actor, binding, source_root / "backup/OriginalBackupSafReview.kt",
                         source_root / "backup/BackupRuntimeBridge.kt", source_root / "backup/BackupDocumentReviewGate.kt",
-                        source_root / "i18n/I18n.kt"):
+                        source_root / "i18n/I18n.kt", source_root / "ui/screen/AppRoot.kt",
+                        source_root / "ui/screen/SettingsScreen.kt"):
                 continue
             self.assertNotIn("OriginalImportActor.", path.read_text(encoding="utf-8"), str(path))
 
-    def test_original_preference_binding_remains_inactive_and_reference_only(self):
+    def test_original_preference_binding_exact_ordinary_cutover(self):
         source_root = ROOT / "app/src/main/java/cn/levanll/stoveside"
         for path in ("i18n/I18n.kt", "service/AlarmPrefs.kt"):
             source = (source_root / path).read_text(encoding="utf-8")
             self.assertIn('private const val PREF = "stoveside_prefs"', source)
             self.assertIn("internal fun peekExistingPreferences(owner: Context)", source)
             self.assertEqual(source.count("getSharedPreferences("), 1)
-            self.assertEqual(source.count("?.apply()"), 1)
+            self.assertEqual(source.count("?.apply()"), 0)
         binding = source_root / "backup/AndroidBackupPreferenceWriter.kt"
         source = binding.read_text(encoding="utf-8")
         original = source.split("fun originalOwned()", 1)[1].split("internal const val SYNTHETIC_NAME", 1)[0]
@@ -283,8 +307,55 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
                 self.assertEqual(raw.count("OriginalOrdinaryPreferenceWriter.submit("), 1, str(path))
             else:
                 self.assertNotIn("OriginalOrdinaryPreferenceWriter.submit(", raw, str(path))
-            self.assertNotIn("I18n.setOwned(", raw, str(path))
-            self.assertNotIn("AlarmPrefs.setOwned(", raw, str(path))
+            if path != source_root / "ui/screen/SettingsScreen.kt":
+                self.assertNotIn("I18n.setOwned(", raw, str(path))
+                self.assertNotIn("AlarmPrefs.setOwned(", raw, str(path))
+            for obsolete in ("I18n.set(", "I18n.toggle(", "AlarmPrefs.set(", "importFrom(", "restoreFromSnapshot(", "autoSnapshot("):
+                self.assertNotIn(obsolete, raw, str(path))
+        settings=(source_root / "ui/screen/SettingsScreen.kt").read_text(encoding="utf-8")
+        self.assertIn("I18n.setOwned(target)", settings)
+        self.assertIn("AlarmPrefs.setOwned(target)", settings)
+        self.assertIn("activity.activityResultRegistry.register(key,ActivityResultContracts.OpenDocument())",settings)
+        self.assertIn("OriginalImportActor.confirm(owned,picker,summary.choice)",settings)
+        app_root=(source_root / "ui/screen/AppRoot.kt").read_text(encoding="utf-8")
+        self.assertIn("OriginalImportActor.enterRoot(vm,it)",app_root)
+        self.assertIn("if(tab==2 && next!=2) backupRoot?.let(OriginalImportActor::leaveSettingsBeforeNavigation)",app_root)
+        self.assertIn("if(tab!=2 && next==2) backupVisit=Any()",app_root)
+        self.assertLess(app_root.index("leaveSettingsBeforeNavigation"),app_root.index("tab=next"))
+        self.assertIn("DisposableEffect(backupRoot,backupVisit)",settings)
+        self.assertIn("OriginalImportActor.routeResumed(owned) && OriginalImportActor.confirm",settings)
+        import_actor=(source_root / "backup/OriginalImportActor.kt").read_text(encoding="utf-8")
+        self.assertIn("route.root.activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)",import_actor)
+        self.assertIn("if(!routeResumed(route) || claimed!=null) return null",import_actor)
+        self.assertIn("return routeResumed(route) && OriginalBackupSafReview.confirm",import_actor)
+        self.assertIn("if(routeResumed(route) && claimed==null)",import_actor)
+        self.assertIn("vm.ackAlarm(p)",app_root)
+        alarm=(source_root / "service/AlarmService.kt").read_text(encoding="utf-8")
+        self.assertIn("stopRequests.delivered(startId)",alarm)
+        self.assertNotIn("promoteQueued",alarm)
+        self.assertNotIn("ctx.stopService",alarm)
+        self.assertIn("if(clean && acknowledged!=null && currentDismiss===acknowledged)",alarm)
+        self.assertIn("if(stopSelfResult(id)) stopRequests.accepted(id)",alarm)
+        self.assertIn("stopRequests.markResourcesUnconfirmed()",alarm)
+        self.assertIn("clean = stopRequests.terminalDrainConfirmed(resources)",alarm)
+        self.assertIn("if(clean && acknowledged!=null && currentDismiss===acknowledged)",alarm)
+        self.assertIn("AlarmDismissAuthority.completeSoundAfterDrain(acknowledged)",alarm)
+        self.assertIn("AlarmDismissAuthority.completeSoundAfterTransfer(old)",alarm)
+        self.assertIn("AlarmDismissAuthority::detachUncertain",alarm)
+        timer=(source_root / "service/TimerService.kt").read_text(encoding="utf-8")
+        self.assertIn("SupervisorJob() + Dispatchers.Main.immediate",timer)
+        self.assertIn("AlarmDismissAuthority.reconcile(epoch,actual)",timer)
+        self.assertIn("AlarmService.start(this,title,text,step.id,at,step.cookId,epoch)",timer)
+        self.assertNotIn("notified += step.id to step.dueAt",timer)
+        repository=(source_root / "data/StoveRepository.kt").read_text(encoding="utf-8")
+        self.assertIn("AlarmDismissAuthority.beginWriter()",repository)
+        self.assertIn("AlarmDismissAuthority.finishWriter(occurrenceWrite)",repository)
+        vm=(source_root / "ui/StoveViewModel.kt").read_text(encoding="utf-8")
+        self.assertIn("AlarmDismissAuthority.currentSound()",vm)
+        self.assertIn("AlarmDismissAuthority.soundAckPending",vm)
+        self.assertNotIn("AlarmService.stop(",vm)
+        self.assertIn("AlarmDismissAuthority.cancelCook(cook.id)",vm)
+        self.assertEqual(vm.count("AlarmDismissAuthority.cancelExact(step.cookId,step.id,step.dueAt)"),3)
 
     def test_original_manifest_retains_backup_and_provider_identity(self):
         source = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")

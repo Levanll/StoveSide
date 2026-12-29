@@ -8,6 +8,7 @@ import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.service.AlarmPrefs
+import cn.levanll.stoveside.service.AlarmDismissAuthority
 import cn.levanll.stoveside.ui.StoveViewModel
 import cn.levanll.stoveside.backup.BackupStateWitness.Cell
 import cn.levanll.stoveside.backup.BackupStateWitness.Row
@@ -59,9 +60,9 @@ internal class OriginalRoomBinding private constructor(
 
     private class ReadProbe(val app: StoveApp,val vm: StoveViewModel,val claim: OriginalImportActor.Claim,
         val epoch: BackupRuntimeBridge.ImportPreflight,val writer: AndroidBackupPreferenceWriter,
-        @Volatile var lang: String,val alarm: String) {
+        @Volatile var lang: String,val alarm: String,val alarmRevision:Any) {
         fun ownExternal(preflight:Boolean) {
-            check(allWriterCutoverProven()) // cannot manufacture mutation exclusion yet
+            check(allWriterCutoverProven(claim,preflight))
             check((if(preflight) OriginalImportActor.currentClaim(claim) else OriginalImportActor.workerClaimCurrent(claim)) && vm.importPromptClear(app) &&
                 writer.originalStillOwnedBy(app))
             val manager=checkNotNull(app.getSystemService(NotificationManager::class.java))
@@ -263,15 +264,16 @@ internal class OriginalRoomBinding private constructor(
             OriginalRoomBinding(app,db,first)
         }
 
-        // No caller-supplied Boolean or RuntimeFacts can enable this lane.
-        // A future reviewed concrete all-writer/current-VM authority must
-        // replace this absent proof, not merely flip an activation flag.
-        private fun allWriterCutoverProven(): Boolean = false
+        // All direct legacy preference/restore setters are structurally retired
+        // in the same source cutover. Only the actual root/route-held claim
+        // supplies runtime authority; no Boolean flag or caller RuntimeFacts.
+        private fun allWriterCutoverProven(claim:OriginalImportActor.Claim,preflight:Boolean):Boolean =
+            if(preflight) OriginalImportActor.currentClaim(claim) else OriginalImportActor.workerClaimCurrent(claim)
 
         /** Actual bounded read-only preflight; no URI/Room write, no process owner exposed. */
         internal suspend fun capturePreflight(claim:OriginalImportActor.Claim): ReadObservation? {
             check(Looper.myLooper() === Looper.getMainLooper())
-            if (!allWriterCutoverProven()) return null // no C1 Ready while legacy direct writers exist
+            if (!allWriterCutoverProven(claim,true)) return null
             return try {
                 val app=currentApp() ?: return null
                 if(!OriginalImportActor.currentClaim(claim) || claim.route.app!==app) return null
@@ -285,7 +287,7 @@ internal class OriginalRoomBinding private constructor(
                     AlarmPrefs.Mode.VIBRATE_ONLY -> "vibrate"
                     AlarmPrefs.Mode.NOTIFICATION_ONLY -> "notification"
                 }
-                val probe=ReadProbe(app,vm,claim,epoch,writer,lang,alarm)
+                val probe=ReadProbe(app,vm,claim,epoch,writer,lang,alarm,AlarmDismissAuthority.revision())
                 val result=withContext(Dispatchers.IO) { binding.readOnly(probe) }
                 currentCoroutineContext().ensureActive()
                 probe.own()
@@ -324,6 +326,14 @@ internal class OriginalRoomBinding private constructor(
                 true
             } catch(e:CancellationException) { throw e }
             catch(_:Exception) { false }
+        }
+
+        /** Exact unchanged notification token revision; never revoke a newly admitted occurrence. */
+        internal fun advanceAlarmGeneration(observed:ReadObservation,bridge:BackupRuntimeBridge):Boolean {
+            if(!verifyOwnedExternal(observed,bridge)) return false
+            val probe=observed.probe as? ReadProbe ?: return false
+            return AlarmDismissAuthority.advanceIfUnchanged(probe.alarmRevision) &&
+                verifyOwnedExternal(observed,bridge)
         }
 
         private fun identity(s: StructStat) = Identity(s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_nlink)

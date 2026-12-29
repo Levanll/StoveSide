@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import cn.levanll.stoveside.service.Notifier
 import cn.levanll.stoveside.service.TimerService
@@ -33,7 +34,12 @@ class MainActivity : ComponentActivity() {
         // 否则冷启动就会出现一个常驻的"没有进行中的计时"通知。
         StoveApp.instance.backupRuntime.launchStartup(lifecycleScope) {
             val running = withContext(Dispatchers.IO) {
-                runCatching { StoveApp.instance.repository.runningSteps() }.getOrDefault(emptyList())
+                try { StoveApp.instance.repository.runningSteps() }
+                catch(e:CancellationException) { throw e }
+                catch(_:Exception) {
+                    StoveApp.instance.backupRuntime.startupObservationUnconfirmed()
+                    emptyList()
+                }
             }
             if (running.isNotEmpty()) TimerService.start(this@MainActivity)
         }

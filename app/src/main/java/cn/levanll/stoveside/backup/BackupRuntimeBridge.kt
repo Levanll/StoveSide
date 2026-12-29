@@ -96,6 +96,7 @@ internal class BackupRuntimeBridge {
 
     internal fun reserveOriginalCommit(lease:OriginalProcessOwner,permit:BackupImportAdmission.CommitPermit):Boolean {
         if(!originalImportStillOwned(lease) || !OriginalImportActor.exactCommitFor(lease.observation.claim,permit)) return false
+        if(!OriginalRoomBinding.advanceAlarmGeneration(lease.observation,this)) return false
         if(!ledger.reserveCommit(lease.owner,lease.epoch,facts(BackupImportAdmission.LiveState.QUIESCENT))) return false
         check(lease.reserveCommit(originalImportStamp,permit))
         return true
@@ -301,6 +302,9 @@ internal class BackupRuntimeBridge {
             throw t
         }
     }
+
+    /** Failed actual startup observation never licenses import idle. */
+    internal fun startupObservationUnconfirmed() { ledger.markUntrackedSafety() }
 
     fun launchStartup(scope: CoroutineScope, body: suspend () -> Unit): Job {
         val ordinary = ledger.beginOrdinary(Work.STARTUP)

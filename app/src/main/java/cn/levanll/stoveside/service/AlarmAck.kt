@@ -13,14 +13,14 @@ object AlarmAck {
 
     private val acked = mutableSetOf<Pair<Long, Long>>()
 
-    fun mark(stepId: Long, dueAt: Long) {
+    @Synchronized fun mark(stepId: Long, dueAt: Long) {
         if (stepId >= 0L) acked += stepId to dueAt
     }
 
-    fun isAcked(stepId: Long, dueAt: Long): Boolean = (stepId to dueAt) in acked
+    @Synchronized fun isAcked(stepId: Long, dueAt: Long): Boolean = (stepId to dueAt) in acked
 
     /** 「+1 分钟」把旧的一轮作废：放开记忆，下次再归零才会重新提醒 */
-    fun forget(stepId: Long) {
+    @Synchronized fun forget(stepId: Long) {
         acked.removeAll(acked.filter { it.first == stepId }.toSet())
     }
 }

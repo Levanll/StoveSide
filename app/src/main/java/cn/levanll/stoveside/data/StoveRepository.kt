@@ -7,6 +7,7 @@ import cn.levanll.stoveside.data.entity.Cook
 import cn.levanll.stoveside.data.entity.CookStep
 import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.data.entity.Step
+import cn.levanll.stoveside.service.AlarmDismissAuthority
 import kotlinx.coroutines.flow.Flow
 
 class StoveRepository internal constructor(private val dao: StoveDao, private val runtime: BackupRuntimeBridge) {
@@ -25,9 +26,12 @@ class StoveRepository internal constructor(private val dao: StoveDao, private va
 
     private suspend fun <T> writing(ticket: WriterTicket, action: suspend () -> T): T {
         runtime.requireCookWriter(ticket)
+        val occurrenceWrite=AlarmDismissAuthority.beginWriter()
         return try { action() } catch (t: Throwable) {
             runtime.writerUnconfirmed(ticket)
             throw t
+        } finally {
+            AlarmDismissAuthority.finishWriter(occurrenceWrite)
         }
     }
 

@@ -34,7 +34,7 @@ class TimerService : Service() {
     }
     private var workerToken: BackupRuntimeBridge.WorkerToken? = null
     private var launchAttempted = false
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
     private val notified = mutableSetOf<Pair<Long, Long?>>()
     private var idleTicks = 0
@@ -78,24 +78,38 @@ class TimerService : Service() {
     private suspend fun tickLoop() {
         val repo = StoveApp.instance.repository
         while (true) {
+            // Main serializes observation/admission with ordinary VM writes.
+            // Room suspends; only the same no-writer epoch may publish the result.
+            val epoch=AlarmDismissAuthority.readEpoch()
+            if(epoch==null) { delay(500L);continue }
+            val running = try { repo.runningSteps() }
+            catch(e:CancellationException) { throw e }
+            catch(_:Exception) {
+                ownership?.markResourcesUnconfirmed()
+                delay(1000L);continue // unknown is not empty or authority to silence
+            }
+            val actual=running.mapNotNull { step ->
+                step.dueAt?.let { AlarmDismissLedger.Occurrence(step.cookId,step.id,it) }
+            }.toSet()
+            if(!AlarmDismissAuthority.reconcile(epoch,actual)) { delay(500L);continue }
+            notified.retainAll(running.map { it.id to it.dueAt }.toSet())
             val now = System.currentTimeMillis()
-            val running = runCatching { repo.runningSteps() }.getOrDefault(emptyList())
-            // 到点只提醒，不改状态：改回 pending 会让用户丢掉"这锅还在跑"的事实，
-            // 也让「+1 分钟」无处可点。去重键用 stepId+dueAt，同一轮到期只响一次。
-            val due = running.filter { it.dueAt != null && it.dueAt <= now }
-                .filter { (it.id to it.dueAt) !in notified }
+            val due = running.filter { it.dueAt != null && it.dueAt <= now && !AlarmAck.isAcked(it.id,it.dueAt) }
+                .sortedWith(compareBy<CookStep> { it.dueAt }.thenBy { it.id })
             for (step in due) {
-                notified += step.id to step.dueAt
+                if(!AlarmDismissAuthority.validRead(epoch)) break
+                val at=step.dueAt ?: continue
                 val title = I18n.t("到点了", "Timer done")
                 val text = step.title
                 if (AlarmPrefs.mode == AlarmPrefs.Mode.NOTIFICATION_ONLY) {
-                    Notifier.due(
-                        this, (Notifier.ID_DUE_BASE + step.id).toInt(), title, text,
-                        stepId = step.id, dueAt = step.dueAt ?: 0L,
-                    )
+                    if((step.id to at) !in notified &&
+                        Notifier.due(this,(Notifier.ID_DUE_BASE+step.id).toInt(),title,text,step.id,at,step.cookId,epoch)) {
+                        notified += step.id to at
+                    }
                 } else {
-                    // 响铃档交给 AlarmService 持有前台通知并持续发声/震动
-                    AlarmService.start(this, title, text, stepId = step.id, dueAt = step.dueAt ?: 0L)
+                    // No physical queue or premature notified mark. A blocked B
+                    // is eligible only on a later fresh running/overdue read.
+                    AlarmService.start(this,title,text,step.id,at,step.cookId,epoch)
                 }
             }
             // 没有进行中的计时就自行退出：冷启动不该常驻一个空转的前台服务。

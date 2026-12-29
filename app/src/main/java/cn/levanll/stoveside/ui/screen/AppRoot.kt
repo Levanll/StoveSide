@@ -17,6 +17,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.key
+import cn.levanll.stoveside.backup.OriginalImportActor
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,9 +47,29 @@ import kotlinx.coroutines.launch
 @Composable
 fun AppRoot(vm: StoveViewModel) {
     var tab by rememberSaveable { mutableStateOf(0) }
+    val importUiEpoch by vm.importUiEpoch.collectAsState()
+    val ctx=LocalContext.current
+    val activity=remember(ctx) {
+        var current:android.content.Context=ctx
+        repeat(8) {
+            if(current !is ComponentActivity) current=(current as? android.content.ContextWrapper)?.baseContext ?: return@remember null
+        }
+        current as? ComponentActivity
+    }
+    var backupRoot by remember { mutableStateOf<OriginalImportActor.Root?>(null) }
+    var backupVisit by remember { mutableStateOf<Any>(Any()) }
+    DisposableEffect(vm,activity) {
+        val root=activity?.let { OriginalImportActor.enterRoot(vm,it) }
+        backupRoot=root
+        onDispose { root?.let(OriginalImportActor::leaveRoot) }
+    }
+    fun selectTab(next:Int) {
+        if(tab==2 && next!=2) backupRoot?.let(OriginalImportActor::leaveSettingsBeforeNavigation)
+        if(tab!=2 && next==2) backupVisit=Any()
+        tab=next
+    }
     // Keep search across tab switches only; it may include private notes.
-    var recipeSearch by remember { mutableStateOf("") }
-    val ctx = LocalContext.current
+    var recipeSearch by remember(importUiEpoch) { mutableStateOf("") }
     // 语言是全局状态，读一次即可触发重组
     val lang = I18n.lang
     val prompt by vm.alarmPrompt.collectAsState()
@@ -62,10 +86,10 @@ fun AppRoot(vm: StoveViewModel) {
             prompt = p,
             extensionMessage = extensionFeedback?.takeIf { it.appliesToPrompt(target) }?.outcome?.result?.failureMessage(),
             extensionPending = extensionPending,
-            onAck = { vm.ackAlarm() },
+            onAck = { vm.ackAlarm(p) },
             onExtend = {
                 p.step?.let { step ->
-                    if (!extensionPending) {
+                    if (!extensionPending && vm.canActOnPrompt(p)) {
                         extensionPending = true
                         extensionFeedback = null
                         val expected = step.extensionTarget()
@@ -100,29 +124,29 @@ fun AppRoot(vm: StoveViewModel) {
             NavigationBar {
                 NavigationBarItem(
                     selected = tab == 0,
-                    onClick = { tab = 0 },
+                    onClick = { selectTab(0) },
                     icon = { Icon(Icons.Outlined.Timer, contentDescription = null) },
                     label = { Text(I18n.t("在煮", "Cooking")) },
                 )
                 NavigationBarItem(
                     selected = tab == 1,
-                    onClick = { tab = 1 },
+                    onClick = { selectTab(1) },
                     icon = { Icon(Icons.Outlined.MenuBook, contentDescription = null) },
                     label = { Text(I18n.t("食谱", "Recipes")) },
                 )
                 NavigationBarItem(
                     selected = tab == 2,
-                    onClick = { tab = 2 },
+                    onClick = { selectTab(2) },
                     icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
                     label = { Text(I18n.t("设置", "Settings")) },
                 )
             }
         },
     ) { pad ->
-        when (tab) {
+        key(importUiEpoch) { when (tab) {
             0 -> CooksScreen(
                 vm = vm,
-                onBrowseRecipes = { tab = 1 },
+                onBrowseRecipes = { selectTab(1) },
                 onCookActionMessage = { message ->
                     if (rootScope.isActive) rootScope.launch { snackbars.showSnackbar(message) }
                 },
@@ -134,8 +158,8 @@ fun AppRoot(vm: StoveViewModel) {
                 onSearchChange = { recipeSearch = it },
                 modifier = Modifier.padding(pad),
             )
-            else -> SettingsScreen(vm, Modifier.padding(pad))
-        }
+            else -> SettingsScreen(vm, Modifier.padding(pad),backupRoot,backupVisit)
+        } }
     }
 }
 

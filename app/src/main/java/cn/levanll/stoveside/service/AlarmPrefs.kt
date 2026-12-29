@@ -48,17 +48,7 @@ object AlarmPrefs {
         initialized = Initialized(owner,p)
     }
 
-    fun set(target: Mode) {
-        mode = target
-        val raw = when (target) {
-            Mode.SOUND_AND_VIBRATE -> "sound_vibrate"
-            Mode.VIBRATE_ONLY -> "vibrate"
-            Mode.NOTIFICATION_ONLY -> "notification"
-        }
-        prefs?.edit()?.putString(KEY_MODE, raw)?.apply()
-    }
-
-    /** Inactive until the whole original import/ordinary setter cutover. */
+    /** Exact ordinary Main process preference owner. */
     internal fun setOwned(target: Mode, report: (OriginalOrdinaryPreferenceWriter.Status) -> Unit): Job? {
         val raw = when (target) {
             Mode.SOUND_AND_VIBRATE -> "sound_vibrate"
