@@ -86,6 +86,7 @@ class OriginalUpdateAssemblyTest {
         private val mainThread=AtomicReference<Thread?>()
         val operation=CoroutineScope(SupervisorJob()+Dispatchers.Default)
         val cleanup=CoroutineScope(SupervisorJob()+Dispatchers.Default)
+        val foreground=AtomicBoolean(true)
         val holdPosts=AtomicBoolean(false)
         val heldPosts=ConcurrentLinkedQueue<()->Unit>()
         val posted=CountDownLatch(1)
@@ -103,7 +104,7 @@ class OriginalUpdateAssemblyTest {
             withContext(main) {
                 mainThread.set(Thread.currentThread())
                 assembly=OriginalUpdateAssembly(process,backend,"1.0.7",operation,cleanup,
-                    {check(Thread.currentThread()===mainThread.get())},main)
+                    {check(Thread.currentThread()===mainThread.get())},main,foreground={foreground.get()})
             }
         }
         suspend fun offer():OriginalUpdateAssembly.View.Offer {
@@ -134,6 +135,28 @@ class OriginalUpdateAssemblyTest {
             operation.cancel();cleanup.cancel()
             main.close();executor.shutdownNow()
         }
+    }
+
+    @Test fun blockedForegroundAndRetiredVisitCannotCheckOrDownload()=runBlocking {
+        val h=Harness();h.init()
+        try {
+            h.foreground.set(false)
+            withContext(h.main){assertFalse(h.assembly.check(h.assembly.view.value))}
+            assertEquals(0,h.backend.checks.get())
+            h.foreground.set(true)
+            val offer=h.offer()
+            h.foreground.set(false)
+            withContext(h.main){assertFalse(h.assembly.download(offer))}
+            assertEquals(0,h.backend.downloads.get())
+            withContext(h.main){h.assembly.retire()}
+            h.foreground.set(true)
+            withContext(h.main){
+                assertFalse(h.assembly.download(offer))
+                assertFalse(h.assembly.check(h.assembly.view.value))
+            }
+            assertEquals(1,h.backend.checks.get())
+            assertEquals(0,h.backend.downloads.get())
+        } finally {h.close()}
     }
 
     @Test fun explicitCheckExactOfferDownloadAndDiscardReadyNoAutomaticRetry()=runBlocking {

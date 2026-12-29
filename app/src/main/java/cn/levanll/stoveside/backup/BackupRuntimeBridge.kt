@@ -15,6 +15,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -23,8 +25,88 @@ import kotlinx.coroutines.launch
  * actual quiescence claim or production restore. Short ledger operations
  * never hold a monitor across application/Android/Room callbacks.
  */
-internal class BackupRuntimeBridge {
-    private val ledger = BackupProcessFence()
+internal class BackupRuntimeBridge(startupUpdatePending:Boolean=false) {
+    private val ledger = BackupProcessFence(startupUpdatePending)
+    private val _updateHeld=MutableStateFlow(startupUpdatePending)
+    internal val updateHeld=_updateHeld.asStateFlow() // display only, never authority
+    internal fun updateAdmissionHeld():Boolean=ledger.updateHeld()
+    internal fun observeStartupUpdate(noSlots:Boolean) {
+        ledger.observeStartupUpdate(noSlots)
+        _updateHeld.value=ledger.updateHeld()
+    }
+    internal fun reserveOriginalUpdate(recovery:Boolean):BackupProcessFence.UpdateOwner? =
+        ledger.reserveUpdate(recovery)
+    internal fun ownsOriginalUpdate(owner:BackupProcessFence.UpdateOwner):Boolean=ledger.ownsUpdate(owner)
+    internal fun reserveOriginalUpdateCommit(owner:BackupProcessFence.UpdateOwner,nativeReserve:()->Boolean):Boolean =
+        ledger.reserveUpdateCommit(owner,nativeReserve)
+    internal fun releaseOriginalUpdate(owner:BackupProcessFence.UpdateOwner,reconciled:Boolean):Boolean {
+        if(!ledger.releaseUpdate(owner,reconciled))return false
+        return true
+    }
+    internal fun publishOriginalUpdateStatus(){_updateHeld.value=ledger.updateHeld()}
+    private val exportStamp=Any()
+    /** Exact one-shot picker→actual worker transfer. No untracked fallback. */
+    internal class ExportTicket internal constructor(private val stamp:Any,internal val tracked:WorkTicket) {
+        private enum class Phase { Picker,Queued,Running,Returned,Finished }
+        private val phase=AtomicReference(Phase.Picker)
+        private val physical=AtomicBoolean(true)
+        internal fun cancelPicker(s:Any)=stamp===s&&phase.compareAndSet(Phase.Picker,Phase.Finished)
+        internal fun queue(s:Any)=stamp===s&&phase.compareAndSet(Phase.Picker,Phase.Queued)
+        internal fun enter(s:Any){check(stamp===s&&phase.compareAndSet(Phase.Queued,Phase.Running))}
+        internal fun leave(s:Any){check(stamp===s&&phase.compareAndSet(Phase.Running,Phase.Returned))}
+        internal fun active(s:Any)=stamp===s&&phase.get()==Phase.Running
+        internal fun beforePhysical(s:Any){check(active(s)&&physical.compareAndSet(true,false))}
+        internal fun physicalDrained(s:Any){check(active(s)&&physical.compareAndSet(false,true))}
+        internal fun finish(s:Any):Boolean? {
+            if(stamp!==s)return null
+            while(true) {
+                val old=phase.get()
+                if(old==Phase.Picker||old==Phase.Finished)return null
+                if(phase.compareAndSet(old,Phase.Finished))
+                    return (old==Phase.Queued||old==Phase.Returned)&&physical.get()
+            }
+        }
+    }
+
+    internal fun beginExportPicker():ExportTicket? =
+        ledger.beginExport()?.let{ExportTicket(exportStamp,it)}
+    internal fun cancelExportPicker(ticket:ExportTicket):Boolean =
+        ticket.cancelPicker(exportStamp)&&ledger.finishWork(ticket.tracked,true)
+    internal fun requireExportWriter(ticket:ExportTicket) {
+        check(ticket.active(exportStamp)&&ledger.workStillOwned(ticket.tracked,Work.EXPORT))
+    }
+    internal fun exportBeforePhysical(ticket:ExportTicket) {
+        requireExportWriter(ticket);ticket.beforePhysical(exportStamp)
+    }
+    internal fun exportPhysicalDrained(ticket:ExportTicket) {
+        requireExportWriter(ticket);ticket.physicalDrained(exportStamp)
+    }
+
+    /** Exact tracked Job ends only after its structured Room/SAF body returns.
+     * Output close failure remains unknown; never claim atomic SAF publication. */
+    internal fun launchExport(scope:CoroutineScope,ticket:ExportTicket,body:suspend(ExportTicket)->Unit):Job? {
+        if(!ticket.queue(exportStamp))return null
+        var actual:Job?=null
+        try {
+            val worker=scope.launch(start=CoroutineStart.LAZY) {
+                ticket.enter(exportStamp)
+                try{body(ticket)}finally{ticket.leave(exportStamp)}
+            }
+            actual=worker
+            worker.invokeOnCompletion {
+                val known=ticket.finish(exportStamp)
+                if(known==true&&ledger.workStillOwned(ticket.tracked,Work.EXPORT))ledger.finishWork(ticket.tracked,true)
+                else if(known!=null)ledger.retireUnconfirmedWork(ticket.tracked)
+            }
+            worker.start()
+            return worker
+        }catch(t:Throwable) {
+            if(ticket.finish(exportStamp)!=null)ledger.retireUnconfirmedWork(ticket.tracked)
+            actual?.cancel()
+            throw t
+        }
+    }
+
     private val writerStamp = Any()
     private val preferenceStamp = Any()
     private val preferenceWrites = Mutex()
@@ -175,8 +257,14 @@ internal class BackupRuntimeBridge {
     }
 
     fun launchCookWriter(scope: CoroutineScope, busy: () -> Unit,
-                         body: suspend (WriterTicket) -> Unit): Job? {
-        val tracked = when (val admission = ledger.admitRuntimeOrdinary(Work.COOK_OR_RECIPE)) {
+                         body: suspend (WriterTicket) -> Unit): Job? = launchCookWriter(scope,busy,false,body)
+
+    internal fun launchStopWriter(scope:CoroutineScope,busy:()->Unit,
+        body:suspend (WriterTicket)->Unit):Job? = launchCookWriter(scope,busy,true,body)
+
+    private fun launchCookWriter(scope:CoroutineScope,busy:()->Unit,stopOnly:Boolean,
+        body:suspend (WriterTicket)->Unit):Job? {
+        val tracked = when (val admission = if(stopOnly)ledger.admitRuntimeStop() else ledger.admitRuntimeOrdinary(Work.COOK_OR_RECIPE)) {
             is RuntimeOrdinary.Tracked -> admission.ticket
             RuntimeOrdinary.Untracked -> null // ordinary behavior continues, imports sticky HOLD
             RuntimeOrdinary.ImportBusy -> { busy(); return null }
@@ -358,6 +446,22 @@ internal class BackupRuntimeBridge {
         ticket.retire(writerStamp)
         ticket.tracked?.let { ledger.finishWork(it,false) }
         ledger.markUntrackedSafety()
+    }
+
+    /** Optional alarm preview cannot begin while update admission is held. */
+    internal fun preview(body:()->Unit) {
+        val ticket=when(val admission=ledger.admitOptionalPreview()) {
+            is RuntimeOrdinary.Tracked->admission.ticket
+            RuntimeOrdinary.Untracked->null
+            RuntimeOrdinary.ImportBusy->return
+        }
+        var returned=false
+        try{body();returned=true}
+        finally {
+            if(ticket!=null) {
+                if(returned)ledger.finishWork(ticket,true) else ledger.retireUnconfirmedWork(ticket)
+            }
+        }
     }
 
     /** Real safety action always runs, even if no accounting slot remains. */

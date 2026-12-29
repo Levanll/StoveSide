@@ -1,16 +1,14 @@
 package cn.levanll.stoveside.ui.screen
 
-import cn.levanll.stoveside.update.ApkInstaller
-import cn.levanll.stoveside.update.UpdateArchiveCheck
-import cn.levanll.stoveside.update.UpdateChecker
-import cn.levanll.stoveside.update.UpdateOffer
-import cn.levanll.stoveside.update.selectUpdateOffer
-import cn.levanll.stoveside.update.publishOwnedDownload
+import cn.levanll.stoveside.MainActivity
+import cn.levanll.stoveside.backup.BackupRuntimeBridge
+import cn.levanll.stoveside.update.OriginalUpdateAssembly
+import android.net.Uri
+import android.os.Build
 import kotlinx.coroutines.CancellationException
 
 import android.app.Activity
 import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,22 +67,27 @@ import java.util.UUID
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @Composable
 internal fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier,
-    backupRoot:OriginalImportActor.Root?=null,backupVisit:Any=Any()) {
+    backupRoot:OriginalImportActor.Root?=null,backupVisit:Any=Any(),
+    updateAssembly:OriginalUpdateAssembly?=null,updateActivity:MainActivity?=null,
+    updateCurrent:()->Boolean={false},retireUpdater:()->Unit={}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val backup = remember(ctx) { BackupService(ctx) }
     var message by remember { mutableStateOf("") }
+    val updateHeld by cn.levanll.stoveside.StoveApp.instance.backupRuntime.updateHeld.collectAsState()
     val lang=I18n.lang
     val alarmMode=AlarmPrefs.mode
     var route by remember { mutableStateOf<OriginalImportActor.Route?>(null) }
     var registration by remember { mutableStateOf<ActivityResultLauncher<Array<String>>?>(null) }
+    var exportToken by remember { mutableStateOf<BackupRuntimeBridge.ExportTicket?>(null) }
+    var exportRoute by remember { mutableStateOf<OriginalImportActor.Route?>(null) }
+    var exportRegistration by remember { mutableStateOf<ActivityResultLauncher<String>?>(null) }
     var review by remember { mutableStateOf<Pair<BackupDocumentReviewGate.Picker,BackupImportAdmission.Review>?>(null) }
     val importStatus by OriginalImportActor.status.collectAsState()
     val importBusy by OriginalImportActor.busy.collectAsState()
@@ -93,6 +96,12 @@ internal fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier,
         val owned=backupRoot?.let(OriginalImportActor::enterRoute)
         route=owned
         onDispose {
+            if(owned!=null&&exportRoute===owned) {
+                val token=exportToken
+                exportToken=null;exportRoute=null
+                val registered=exportRegistration;exportRegistration=null
+                try {registered?.unregister()} finally {token?.let(owned.app.backupRuntime::cancelExportPicker)}
+            }
             registration?.unregister()
             registration=null
             owned?.let(OriginalImportActor::leaveRoute)
@@ -109,6 +118,9 @@ internal fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier,
         }
     }
     fun setLang(target:I18n.Lang) {
+        if(cn.levanll.stoveside.StoveApp.instance.backupRuntime.updateAdmissionHeld()) {
+            message=I18n.t("更新状态未核实，暂不修改。","Update state is unsettled; changes are held.");return
+        }
         val current=route ?: return
         if(!OriginalImportActor.routeCurrent(current)) return
         var reported=false
@@ -117,6 +129,9 @@ internal fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier,
         catch(_:Exception) { if(!reported) preferenceResult(OriginalOrdinaryPreferenceWriter.Status.UNCONFIRMED) }
     }
     fun setAlarm(target:AlarmPrefs.Mode) {
+        if(cn.levanll.stoveside.StoveApp.instance.backupRuntime.updateAdmissionHeld()) {
+            message=I18n.t("更新状态未核实，暂不修改。","Update state is unsettled; changes are held.");return
+        }
         val current=route ?: return
         if(!OriginalImportActor.routeCurrent(current)) return
         var reported=false
@@ -125,21 +140,60 @@ internal fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier,
         catch(_:Exception) { if(!reported) preferenceResult(OriginalOrdinaryPreferenceWriter.Status.UNCONFIRMED) }
     }
 
-    val exportLauncher=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if(uri!=null) scope.launch {
-            val result=backup.exportTo(uri)
-            message=result.fold(
-                { if(it.safelyRestorable) I18n.t("已导出","Exported")
-                  else I18n.t("已导出，但包含活动或不支持状态；请在烹饪结束后另存可恢复备份。",
-                    "Exported, but this contains active or unsupported state. Make a new restorable backup after cooking.") },
-                { I18n.t("导出失败或未确认","Export failed or unconfirmed") })
+    fun openExport() {
+        val owned=route?:return
+        val runtime=owned.app.backupRuntime
+        if(!OriginalImportActor.routeResumed(owned)||exportToken!=null||registration!=null||review!=null)return
+        val token=runtime.beginExportPicker()?:run {
+            message=I18n.t("备份、更新或恢复操作仍在进行或未核实，暂不导出。","A backup, update or restore operation is active or unsettled; export is held.");return
         }
+        exportToken=token;exportRoute=owned
+        var local:ActivityResultLauncher<String>?=null
+        fun retirePicker() {
+            if(exportToken===token) {
+                exportToken=null;exportRoute=null;exportRegistration=null
+            }
+            try{local?.unregister()}finally{runtime.cancelExportPicker(token)}
+        }
+        try {
+            retireUpdater()
+            if(exportToken!==token||!OriginalImportActor.routeResumed(owned)){retirePicker();return}
+            val key="stove-original-export-"+UUID.randomUUID().toString()
+            val created=owned.root.activity.activityResultRegistry.register(key,ActivityResultContracts.CreateDocument("application/json")) { uri->
+                if(exportToken!==token||exportRoute!==owned){runtime.cancelExportPicker(token);return@register}
+                exportToken=null;exportRoute=null;exportRegistration=null
+                try{local?.unregister()}catch(t:Throwable){runtime.cancelExportPicker(token);throw t}
+                if(uri==null||!OriginalImportActor.routeCurrent(owned)) {
+                    runtime.cancelExportPicker(token);return@register
+                }
+                // Exact token transfers before launching the actual structured
+                // export coroutine; a canceled scope still delivers its drain.
+                runtime.launchExport(scope,token){exact->
+                    val result=backup.exportTo(uri,exact)
+                    if(OriginalImportActor.routeCurrent(owned))message=result.fold(
+                        { if(it.safelyRestorable) I18n.t("已导出","Exported")
+                          else I18n.t("已导出，但包含活动或不支持状态；请在烹饪结束后另存可恢复备份。",
+                            "Exported, but this contains active or unsupported state. Make a new restorable backup after cooking.") },
+                        { I18n.t("导出失败或未确认","Export failed or unconfirmed") })
+                }
+            }
+            local=created
+            if(exportToken!==token||!OriginalImportActor.routeResumed(owned)){retirePicker();return}
+            exportRegistration=created
+            val stamp=SimpleDateFormat("yyyyMMdd-HHmm",Locale.US).format(Date())
+            created.launch("stoveside-$stamp.json")
+        }catch(e:CancellationException){retirePicker();throw e}
+        catch(_:Exception){retirePicker();message=I18n.t("无法打开导出位置选择器","Could not open export destination picker")}
     }
     fun openImport() {
+        if(cn.levanll.stoveside.StoveApp.instance.backupRuntime.updateAdmissionHeld()) {
+            message=I18n.t("更新状态未核实，暂不恢复。","Update state is unsettled; restore is held.");return
+        }
         val owned=route ?: return
         val activity=owned.root.activity
-        if(!OriginalImportActor.routeResumed(owned) || registration!=null || review!=null) return
+        if(!OriginalImportActor.routeResumed(owned) || registration!=null || review!=null || exportToken!=null) return
         val picker=OriginalImportActor.beginPicker(owned) ?: return
+        retireUpdater() // unrelated backup work proceeds; revoke only updater visit
         var local:ActivityResultLauncher<Array<String>>?=null
         try {
             val key="stove-original-import-"+UUID.randomUUID().toString()
@@ -244,7 +298,7 @@ internal fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier,
                 )
                 Spacer(Modifier.height(8.dp))
                 // 试听也走弹窗：和真实到点是同一条链路，只是没有步骤可写库
-                OutlinedButton(onClick = { vm.tryAlarm() }) {
+                OutlinedButton(enabled=!updateHeld,onClick = { if(!cn.levanll.stoveside.StoveApp.instance.backupRuntime.updateAdmissionHeld()) { retireUpdater(); vm.tryAlarm() } }) {
                     Text(I18n.t("试听", "Try it"))
                 }
             }
@@ -276,11 +330,8 @@ internal fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier,
         item {
             SectionCard(I18n.t("数据", "Data")) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(enabled=!importBusy,onClick = {
-                        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                        exportLauncher.launch("stoveside-$stamp.json")
-                    }) { Text(I18n.t("导出备份", "Export")) }
-                    OutlinedButton(enabled=!importBusy && route!=null,onClick={ openImport() }) {
+                    OutlinedButton(enabled=!importBusy&&!updateHeld&&exportToken==null&&route!=null,onClick={openExport()}) { Text(I18n.t("导出备份", "Export")) }
+                    OutlinedButton(enabled=!importBusy && !updateHeld && route!=null && exportToken==null,onClick={ openImport() }) {
                         Text(I18n.t("导入恢复","Import"))
                     }
                 }
@@ -299,7 +350,9 @@ internal fun SettingsScreen(vm: StoveViewModel, modifier: Modifier = Modifier,
 
 
         item {
-            UpdateSection()
+            UpdateSection(updateAssembly,updateActivity) {
+                updateCurrent()&&registration==null&&review==null&&exportToken==null&&!OriginalImportActor.busy.value
+            }
         }
 
         item {
@@ -370,153 +423,142 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
         }
     }
 }
+/** Only fixed official HTTPS navigation on unsupported Android. Explicit
+ * current resumed original Activity, no file URI, package installer or grants. */
+internal const val ORIGINAL_MANUAL_RELEASES_URL="https://github.com/Levanll/StoveSide/releases/latest"
+
+private fun openManualReleases(activity:MainActivity?,current:()->Boolean):Boolean {
+    val owner=activity?:return false
+    fun eligible()=current()&&Build.VERSION.SDK_INT!=34&&owner.packageName=="cn.levanll.stoveside"&&
+        !owner.isFinishing&&!owner.isDestroyed&&owner.lifecycle.currentState==Lifecycle.State.RESUMED
+    if(!eligible())return false
+    val intent=Intent(Intent.ACTION_VIEW,Uri.parse(ORIGINAL_MANUAL_RELEASES_URL)).addCategory(Intent.CATEGORY_BROWSABLE)
+    if(!eligible())return false
+    return try{owner.startActivity(intent);true}catch(_:Exception){false}
+}
+
+/** Narrow visible slot: no legacy UpdateChecker, URL stream, metadata-only
+ * archive check or FileProvider install. The process assembly owns all effects. */
 @Composable
-private fun UpdateSection() {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var checking by remember { mutableStateOf(false) }
-    var release by remember { mutableStateOf<cn.levanll.stoveside.update.UpdateChecker.Release?>(null) }
-    var status by remember { mutableStateOf("") }
-    var downloading by remember { mutableStateOf(false) }
-    var checkingApk by remember { mutableStateOf(false) }
-    var apkFile by remember { mutableStateOf<java.io.File?>(null) }
-
-    fun downloadableRelease() = release?.takeIf {
-        !checking && !downloading && !checkingApk && offerFor(it) == UpdateOffer.DOWNLOADABLE
-    }
-
+private fun UpdateSection(assembly:OriginalUpdateAssembly?,activity:MainActivity?,isCurrent:()->Boolean) {
+    var navigationFailed by remember(assembly,activity){mutableStateOf(false)}
+    val native=Build.VERSION.SDK_INT==34
+    val updateHeld by cn.levanll.stoveside.StoveApp.instance.backupRuntime.updateHeld.collectAsState()
     SectionCard(I18n.t("版本更新", "Updates")) {
-        Text(
-            I18n.t("当前版本 ${BuildConfig.VERSION_NAME}", "Current ${BuildConfig.VERSION_NAME}"),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text(I18n.t("当前版本 ${BuildConfig.VERSION_NAME}", "Current ${BuildConfig.VERSION_NAME}"),
+            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
-        Text(
-            I18n.t(
-                "检查更新会连接 GitHub 并发送当前应用版本，不会发送食谱或烹饪记录。",
-                "Checking for updates connects to GitHub and sends the app version, not your recipes or cooking history.",
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text(I18n.t(
+            "手动检查和下载更新会连接 GitHub 及其允许的安装包服务器，不会发送食谱或烹饪记录。官方发布页由你手动打开浏览器。安装更新可能中断提醒；先结束正在烹饪的计时。",
+            "Manual update checks and downloads can contact GitHub and its allowed asset hosts; they do not send recipes or cooking history. The official releases page opens in your browser only at your request. Installing may interrupt reminders; finish active cooking timers first."),
+            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                enabled = !checking && !downloading,
-                onClick = {
-                    checking = true
-                    release = null
-                    status = ""
-                    scope.launch {
-                        val r = UpdateChecker.check()
-                        checking = false
-                        r.onSuccess {
-                            release = it
-                            status = when (offerFor(it)) {
-                                UpdateOffer.DOWNLOADABLE ->
-                                    I18n.t("发现新版本 ${it.versionName}", "New version ${it.versionName}")
-                                UpdateOffer.UP_TO_DATE ->
-                                    I18n.t("已是最新版", "Already up to date")
-                                UpdateOffer.NO_APK -> I18n.t(
-                                    "发现新版本 ${it.versionName}，但没有可下载的 APK。",
-                                    "Version ${it.versionName} is available, but there is no APK to download.",
-                                )
-                            }
-                        }.onFailure {
-                            status = I18n.t("检查失败：${it.message}", "Check failed: ${it.message}")
+        if(!native&&updateHeld) {
+            Text(I18n.t("本机上次更新状态未核实；当前 Android 版本不支持应用内核实。不要再次安装、卸载或清除数据。",
+                "Prior local update state is unsettled; this Android version does not support in-app reconciliation. Do not install again, uninstall or clear data."),style=MaterialTheme.typography.bodySmall)
+        } else if(!native) {
+            Text(I18n.t(
+                "此 Android 版本尚未支持已验证的应用内安装。可手动打开官方发布页，使用原版同签名安装包覆盖升级。不要先卸载或清除数据。",
+                "Verified in-app installation is not supported on this Android version. You can manually open the official releases page and use an original same-signer APK to update in place. Do not uninstall or clear data first."),
+                style=MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick={navigationFailed=!openManualReleases(activity,isCurrent)},enabled=isCurrent()) {
+                Text(I18n.t("打开官方发布页","Open official releases"))
+            }
+        } else if(assembly==null||activity==null) {
+            Text(I18n.t("当前更新入口暂不可用，结束提醒或恢复操作后重新进入设置。",
+                "The update controls are temporarily unavailable. Finish the reminder or restore and return to Settings."),
+                style=MaterialTheme.typography.bodySmall)
+        } else {
+            val displayed=assembly.view.collectAsState().value
+            val current=isCurrent()
+            fun present()=isCurrent()&&assembly.view.value===displayed
+            val permission=if(current)assembly.permissionAllowed() else false
+            val installation=if(current)assembly.installationAllowed() else false
+            val checkable=displayed is OriginalUpdateAssembly.View.Idle || displayed is OriginalUpdateAssembly.View.Offer ||
+                displayed is OriginalUpdateAssembly.View.Status && displayed.message !in setOf(
+                    OriginalUpdateAssembly.Message.RestartHeld,OriginalUpdateAssembly.Message.InstallHeld,
+                    OriginalUpdateAssembly.Message.ReopenToVerify)
+            if(checkable)OutlinedButton(enabled=current,onClick={
+                if(present()) {navigationFailed=false;assembly.check(displayed)}
+            }){Text(I18n.t("检查更新","Check"))}
+            when(val view=displayed) {
+                is OriginalUpdateAssembly.View.Idle -> Unit
+                is OriginalUpdateAssembly.View.Busy -> Text(when(view.action) {
+                    OriginalUpdateAssembly.Action.Check->I18n.t("检查中…","Checking…")
+                    OriginalUpdateAssembly.Action.Download->I18n.t("正在下载并核验安装包…","Downloading and verifying APK…")
+                    OriginalUpdateAssembly.Action.Restart,OriginalUpdateAssembly.Action.RestartCleanup->
+                        I18n.t("正在核验本机更新状态…","Verifying local update state…")
+                    OriginalUpdateAssembly.Action.Install->
+                        I18n.t("正在准备并提交系统安装请求…","Preparing and submitting system install request…")
+                    OriginalUpdateAssembly.Action.Cleanup,OriginalUpdateAssembly.Action.InstallCleanup->
+                        I18n.t("正在清理本次更新资源…","Retiring update resources…")
+                },style=MaterialTheme.typography.bodySmall)
+                is OriginalUpdateAssembly.View.Offer -> {
+                    Text(I18n.t("发现已核验的更新信息 ${view.versionName}；下载后才核验安装包。",
+                        "Verified update metadata for ${view.versionName}; the APK is verified after download."))
+                    OutlinedButton(enabled=current,onClick={if(present())assembly.download(view)}) {
+                        Text(I18n.t("下载到手机","Download"))
+                    }
+                    if(!permission) {
+                        Text(I18n.t("应用内安装需先在系统设置选择是否允许此应用安装未知来源应用。返回后请重新检查。",
+                            "In-app installation requires choosing whether to allow installs from this app in system Settings. Check again after returning."))
+                        TextButton(enabled=current,onClick={if(present())navigationFailed=!assembly.openPermission(view,activity)}) {
+                            Text(I18n.t("打开系统授权设置","Open system permission settings"))
                         }
                     }
-                },
-            ) { Text(if (checking) I18n.t("检查中…", "Checking…") else I18n.t("检查更新", "Check")) }
-
-            if (apkFile != null) {
-                OutlinedButton(enabled = !checkingApk, onClick = {
-                    val file = apkFile ?: return@OutlinedButton
-                    checkingApk = true
-                    scope.launch {
-                        try {
-                            val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                ApkInstaller.checkDownloadedArchive(ctx, file)
-                            }
-                            if (result != UpdateArchiveCheck.READY) {
-                                apkFile = null
-                                status = updateArchiveStatus(result)
-                            } else if (ApkInstaller.canInstall(ctx)) {
-                                ApkInstaller.install(ctx, file)
-                            } else {
-                                ApkInstaller.openInstallPermission(ctx)
-                                status = I18n.t("请允许安装未知来源应用后返回", "Allow installs from this app, then return")
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            status = I18n.t("无法打开系统安装界面。", "Could not open the Android installer.")
-                        } finally {
-                            checkingApk = false
+                    if(view.notes.isNotBlank())ReleaseNotes("v"+view.versionName,view.notes)
+                }
+                is OriginalUpdateAssembly.View.Ready -> {
+                    Text(I18n.t("已核验原包名、签名、版本及安装包字节。安装仍需要你的明确操作。",
+                        "Original package, signer, version and APK bytes verified. Installation still requires your explicit action."))
+                    if(!installation)Text(I18n.t("请先结束活动计时、提醒或数据操作，再安装。",
+                        "Finish active timers, reminders or data operations before installation."))
+                    if(permission) OutlinedButton(enabled=current&&installation,onClick={
+                        if(present())assembly.install(view,activity)
+                    }) {Text(I18n.t("安装","Install"))}
+                    else {
+                        Text(I18n.t("需要系统安装授权。前往系统设置会结束本次下载；返回后请重新检查下载。",
+                            "System install permission is required. Opening Settings retires this download; check and download again after returning."))
+                        TextButton(enabled=current,onClick={if(present())navigationFailed=!assembly.openPermission(view,activity)}) {
+                            Text(I18n.t("打开系统授权设置","Open system permission settings"))
                         }
                     }
-                }) { Text(I18n.t("安装", "Install")) }
-            } else {
-                OutlinedButton(
-                    enabled = downloadableRelease() != null,
-                    onClick = {
-                        val rel = downloadableRelease() ?: return@OutlinedButton
-                        downloading = true
-                        status = ""
-                        scope.launch {
-                            try {
-                                publishOwnedDownload(
-                                    create = {
-                                        val dir = ApkInstaller.updatesDir(ctx)
-                                        // File location is app-controlled, not a remote asset name.
-                                        java.io.File.createTempFile("update-", ".apk", dir)
-                                    },
-                                    fill = { target ->
-                                        java.net.URL(rel.apkUrl).openStream().use { input ->
-                                            target.outputStream().use { output -> input.copyTo(output) }
-                                        }
-                                        ApkInstaller.checkDownloadedArchive(ctx, target)
-                                    },
-                                    publish = { file, result ->
-                                        status = updateArchiveStatus(result)
-                                        if (result == UpdateArchiveCheck.READY) {
-                                            apkFile = file
-                                            true
-                                        } else {
-                                            false
-                                        }
-                                    },
-                                )
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                status = I18n.t("无法下载更新安装包。", "Could not download the update APK.")
-                            } finally {
-                                downloading = false
-                            }
-                        }
-                    },
-                ) { Text(if (downloading) I18n.t("下载中…", "Downloading…") else I18n.t("下载到手机", "Download")) }
+                    TextButton(enabled=current,onClick={if(present())assembly.discardReady(view)}) {
+                        Text(I18n.t("取消下载","Discard download"))
+                    }
+                }
+                is OriginalUpdateAssembly.View.Pending -> {
+                    Text(I18n.t("系统需要你明确继续确认安装；尚未确认安装成功。",
+                        "Android requires your explicit confirmation. Installation is not confirmed."))
+                    OutlinedButton(enabled=current&&installation,onClick={
+                        if(present())assembly.continueInstall(view,activity)
+                    }){Text(I18n.t("继续系统安装确认","Continue system confirmation"))}
+                }
+                is OriginalUpdateAssembly.View.Reserved -> Text(I18n.t(
+                    "系统正在处理安装请求，结果尚未确认。不重复提交；离开当前页面后可能需要重新启动核验。",
+                    "Android is processing the install request; the result is unconfirmed. Do not retry. Leaving this page may require reopening to verify."))
+                is OriginalUpdateAssembly.View.Retired -> Text(I18n.t("本次更新入口已结束。","This update visit has ended."))
+                is OriginalUpdateAssembly.View.Status -> Text(when(view.message) {
+                    OriginalUpdateAssembly.Message.Current->I18n.t("已是最新版","Already up to date")
+                    OriginalUpdateAssembly.Message.NoNewer->I18n.t("未确认有更新的正式版。","No newer verified release.")
+                    OriginalUpdateAssembly.Message.CheckFailed->I18n.t("检查未确认。不会自动重试。","Check unconfirmed; no automatic retry.")
+                    OriginalUpdateAssembly.Message.DownloadFailed->I18n.t("下载安装包未确认。","APK download or verification unconfirmed.")
+                    OriginalUpdateAssembly.Message.Cancelled->I18n.t("本次操作已结束。","Operation ended.")
+                    OriginalUpdateAssembly.Message.Unavailable->I18n.t("更新暂不可用；不会自动重试。","Update unavailable; no automatic retry.")
+                    OriginalUpdateAssembly.Message.RestartHeld->I18n.t("本机上次更新状态未确认。不要卸载或清除数据；本次不开始新的检查。",
+                        "Prior local update state is unconfirmed. Do not uninstall or clear data; no new check will start.")
+                    OriginalUpdateAssembly.Message.InstallHeld->I18n.t("安装请求或资源未确认，暂不继续。不要卸载或清除数据。",
+                        "Install request or resources unconfirmed; held without retry. Do not uninstall or clear data.")
+                    OriginalUpdateAssembly.Message.InstallNotCompleted->I18n.t("安装未完成，本次资源已核实清理。",
+                        "Installation did not complete. This attempt's resources were verified retired.")
+                    OriginalUpdateAssembly.Message.UpdateBlocked->I18n.t("请先结束计时和正在进行的操作，再手动检查。若操作结果未确认，请重启并核实结果。","Finish timers and current operations before checking again. If an operation is unconfirmed, reopen the app and verify its result.")
+                    OriginalUpdateAssembly.Message.ReopenToVerify->I18n.t("系统报告成功。重新打开应用后仍需核验实际安装版本。",
+                        "Android reported success; reopen the app to verify the actual installed version.")
+                },style=MaterialTheme.typography.bodySmall)
             }
         }
-        Box(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
-            if (status.isNotBlank()) {
-                Text(
-                    status, modifier = Modifier.padding(top = 6.dp),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        }
-        release?.let { r ->
-            if (r.notes.isNotBlank()) ReleaseNotes(r.tag, r.notes)
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            I18n.t("安装包保存在本应用专用目录中。下载需要设备有足够的可用空间。", "The APK is saved in this app's own folder. Make sure your device has enough free space before downloading."),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if(navigationFailed)Text(I18n.t("无法打开指定的系统页面。","Could not open the requested system page."),
+            style=MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -542,26 +584,12 @@ private fun ReleaseNotes(tag: String, notes: String) {
     )
 }
 
-private fun offerFor(release: UpdateChecker.Release): UpdateOffer =
-    selectUpdateOffer(UpdateChecker.hasUpdate(release), release.apkUrl)
-
-private fun updateArchiveStatus(result: UpdateArchiveCheck): String = when (result) {
-    UpdateArchiveCheck.READY ->
-        I18n.t("下载完成，点「安装」。", "Downloaded. Tap Install.")
-    UpdateArchiveCheck.UNREADABLE ->
-        I18n.t("无法读取更新安装包信息，请重新下载。", "Could not read the update APK. Download it again.")
-    UpdateArchiveCheck.WRONG_PACKAGE ->
-        I18n.t("此安装包不属于当前应用，无法继续安装。", "This APK is for a different app and cannot be installed here.")
-    UpdateArchiveCheck.NOT_NEWER ->
-        I18n.t("此安装包的版本不高于已安装版本。", "This APK is not newer than the installed version.")
-}
-
 @Composable
 internal fun AboutDataDisclosure() {
     Text(
         I18n.t(
-            "食谱和烹饪记录默认保存在本机。应用本身不提供云同步；根据设备和 Android 设置，系统可能备份或转移应用数据。导出备份时，文件会保存到你选择的位置。检查更新会连接到 GitHub 并发送应用版本。",
-            "Recipes and cooking records stay on this device by default. The app does not sync to the cloud; depending on your device and Android settings, the system may back up or transfer app data. If you export a backup, the file is saved to the location you choose. Checking for updates connects to GitHub and sends the app version.",
+            "食谱和烹饪记录默认保存在本机。应用本身不提供云同步；根据设备和 Android 设置，系统可能备份或转移应用数据。导出备份时，文件会保存到你选择的位置。手动检查更新会连接 GitHub 并发送应用版本；手动下载更新会连接 GitHub 及允许的安装包服务器。官方发布页由你手动打开浏览器。更新请求不发送食谱或烹饪记录。",
+            "Recipes and cooking records stay on this device by default. The app does not sync to the cloud; depending on your device and Android settings, the system may back up or transfer app data. If you export a backup, the file is saved to the location you choose. Manually checking for updates connects to GitHub and sends the app version; manually downloading updates can contact GitHub and allowed asset hosts. The official releases page opens in your browser at your request. Update requests do not send recipes or cooking history.",
         ),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

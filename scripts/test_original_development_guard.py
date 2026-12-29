@@ -222,6 +222,33 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
             historical, intermediate = reviewed_runtime[name]
             self.assertEqual(intermediate,previous,name)
             reviewed_runtime[name]=(historical,new)
+        candidate_updater = {
+            "app/src/main/AndroidManifest.xml": ("72b1adaaed35ccdb70065303ffa17a27563dd05d", "21363f9f0320a1c84e40415a6388531efcdf98f8"),
+            "app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt": ("a9665e2b60230ff76a83310dc9a64a1e1729f158", "8679def066be284c5dadff0dd5b45ccf3caeb3a8"),
+            "app/src/main/java/cn/levanll/stoveside/ui/screen/SettingsScreen.kt": ("8b57322a3c3e9141f68a966e88048db5b54222a8", "124e95de0586c1d9079dfaf50b443553359a7d3d"),
+        }
+        for name,(previous,new) in candidate_updater.items():
+            historical,intermediate = reviewed_runtime.get(name,(PRESERVED[name],PRESERVED[name]))
+            self.assertEqual(intermediate,previous,name)
+            reviewed_runtime[name]=(historical,new)
+        candidate_arbitration = {
+            "app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt": ("8679def066be284c5dadff0dd5b45ccf3caeb3a8", "f92847a6f759170cd08c6cca28a723baf82985bb"),
+            "app/src/main/java/cn/levanll/stoveside/ui/screen/SettingsScreen.kt": ("124e95de0586c1d9079dfaf50b443553359a7d3d", "597be05389664954aeb1938b89e3e24c147b8498"),
+            "app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt": ("e74738551ec12c1b25a4f45d391f77494d13338c", "14ad4c26f62c4fdaf0f64b508d3669bec010e3b3"),
+        }
+        for name,(previous,new) in candidate_arbitration.items():
+            historical,intermediate = reviewed_runtime.get(name,(PRESERVED[name],PRESERVED[name]))
+            self.assertEqual(intermediate,previous,name)
+            reviewed_runtime[name]=(historical,new)
+        candidate_export = {
+            "app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt": ("f92847a6f759170cd08c6cca28a723baf82985bb", "cd7ef427b43dfab932b4ea0d752a19c5cd193453"),
+            "app/src/main/java/cn/levanll/stoveside/ui/screen/SettingsScreen.kt": ("597be05389664954aeb1938b89e3e24c147b8498", "1268c8e71fc8477dc472663667ef8cf3ae700462"),
+            "app/src/main/java/cn/levanll/stoveside/backup/BackupService.kt": ("1d7a87ac8fcb3831c68e276b5989e846c0f9e07d", "74d6ba156164bdcb9407a697de1e90ab38bfe7ed"),
+        }
+        for name,(previous,new) in candidate_export.items():
+            historical,intermediate = reviewed_runtime.get(name,(PRESERVED[name],PRESERVED[name]))
+            self.assertEqual(intermediate,previous,name)
+            reviewed_runtime[name]=(historical,new)
         for name, expected in PRESERVED.items():
             if name in reviewed_runtime:
                 historical, reviewed = reviewed_runtime[name]
@@ -434,6 +461,53 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         self.assertEqual(len(providers), 1)
         self.assertEqual(providers[0].get(android + "authorities"), "${applicationId}.fileprovider")
         self.assertEqual(providers[0].get(android + "exported"), "false")
+
+        receiver = [r for r in app.findall("receiver") if r.get(android + "name") == ".update.OriginalInstallStatusReceiver"]
+        self.assertEqual(len(receiver), 1)
+        self.assertEqual(receiver[0].attrib, {android + "name": ".update.OriginalInstallStatusReceiver", android + "exported": "false"})
+        self.assertEqual(len(receiver[0]), 0)
+
+    def test_original_updater_cutover_is_fixed_and_root_owned(self):
+        source_root = ROOT / "app/src/main/java/cn/levanll/stoveside"
+        settings = (source_root / "ui/screen/SettingsScreen.kt").read_text(encoding="utf-8")
+        root = (source_root / "ui/screen/AppRoot.kt").read_text(encoding="utf-8")
+        assembly = (source_root / "update/OriginalUpdateAssembly.kt").read_text(encoding="utf-8")
+        for obsolete in ("UpdateChecker.check(", "ApkInstaller.", "publishOwnedDownload(", ".openStream("):
+            self.assertNotIn(obsolete, settings)
+        self.assertIn("https://github.com/Levanll/StoveSide/releases/latest", settings)
+        for exact in ("updateVisitEpoch", "updateLifecycleOwner", "workerScope", "Lifecycle.State.RESUMED"):
+            self.assertIn(exact, root)
+        for exact in ("beginNativeInstall", "actual.fresh", "CommitConsent.consume", "actor.acceptReservedDrain", "actor.startTerminalRecovery", "withContext(main)", "reserveOriginalUpdateCommit", "consumeCleanDrain", "releaseCross"):
+            self.assertIn(exact, assembly)
+
+        process = (source_root / "update/OriginalUpdateProcessSession.kt").read_text(encoding="utf-8")
+        fence = (source_root / "backup/BackupProcessFence.kt").read_text(encoding="utf-8")
+        app_source = (source_root / "StoveApp.kt").read_text(encoding="utf-8")
+        vm = (source_root / "ui/StoveViewModel.kt").read_text(encoding="utf-8")
+        self.assertIn("crossCommit?.invoke(::nativeReserve) ?: nativeReserve()", process)
+        self.assertIn("reserveUpdateCommit(owner:UpdateOwner", fence)
+        self.assertIn("startupUpdatePending=true", app_source)
+        self.assertIn("noSlotsAtStartup(this)", app_source)
+        self.assertLess(app_source.index("noSlotsAtStartup(this)"), app_source.index("repository ="))
+        self.assertIn("backupRuntime.preview {", vm)
+        self.assertEqual(vm.count("backupRuntime.launchStopWriter("), 1)
+        self.assertIn("internal fun pauseStep", vm)
+        self.assertIn("updateHeld.collectAsState()", root)
+        self.assertIn("consumeCancelledNoEffectDrain(report,report.worker)", assembly)
+        self.assertIn("releaseCross(op.holder,false)", assembly)
+        self.assertIn("cancelledNoEffectDelivery!==report", process)
+        self.assertIn("expected.disposition()!=Disposition.NoEffect", process)
+        bridge = (source_root / "backup/BackupRuntimeBridge.kt").read_text(encoding="utf-8")
+        backup = (source_root / "backup/BackupService.kt").read_text(encoding="utf-8")
+        self.assertIn("ledger.beginExport()", bridge)
+        self.assertIn("return beginOrdinary(Work.EXPORT)", fence)
+        self.assertIn("runtime.beginExportPicker()", settings)
+        self.assertIn("runtime.launchExport(scope,token)", settings)
+        self.assertIn("backup.exportTo(uri,exact)", settings)
+        self.assertNotIn("backup.exportTo(uri)", settings)
+        self.assertIn("runtime.exportBeforePhysical(ticket)", backup)
+        self.assertIn("closeOnce(out, onClosed={runtime.exportPhysicalDrained(ticket)})", backup)
+        self.assertIn("resource.close();onClosed()", backup)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.UserHandle
+import android.provider.Settings
 import java.util.concurrent.CancellationException
 
 /**
@@ -243,4 +244,66 @@ internal class AndroidOriginalInstallerRecipient(context:Context) {
         return Intent(request.action).setComponent(actual.component)
             .putExtra(PackageInstaller.EXTRA_SESSION_ID,request.sessionId)
     }
+}
+
+
+/** Exact current official system Settings recipient for one explicit
+ * unknown-source permission navigation. No permission mutation or launch. */
+internal object OriginalPermissionSettingsRecipient {
+    private const val PACKAGE="cn.levanll.stoveside"
+    internal data class Recipient(val component:ComponentName,val uid:Int,val user:UserHandle,val permission:String?) {
+        fun intent():Intent=Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.fromParts("package",PACKAGE,null)).setComponent(component)
+    }
+    private val activityPattern=Regex("""[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_$]*)+""")
+    private fun system(app:ApplicationInfo):Boolean =
+        app.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)!=0
+    private fun permitted(app:Context,value:String?):Boolean =
+        value==null||(value.length in 1..512&&app.packageManager.checkPermission(value,app.packageName)==PackageManager.PERMISSION_GRANTED)
+
+    private fun exact(app:Context,info:ActivityInfo):Recipient? {
+        val p=info.packageName;val n=info.name;val application=info.applicationInfo?:return null
+        if(!info.exported||!info.enabled||!application.enabled||
+            !OriginalInstallCallbackParser.packageName(p)||n.length !in 1..512||!n.matches(activityPattern)||
+            p!=application.packageName||p==app.packageName||application.uid<=0||
+            application.uid==Process.myUid()||!system(application)||!permitted(app,info.permission)||
+            UserHandle.getUserHandleForUid(application.uid)!=Process.myUserHandle())return null
+        return Recipient(ComponentName(p,n),application.uid,UserHandle.getUserHandleForUid(application.uid),info.permission)
+    }
+
+    internal fun acceptsFilter(filter:IntentFilter?,action:String,packageData:Boolean):Boolean =
+        filter!=null&&filter.hasAction(action)&&filter.hasCategory(Intent.CATEGORY_DEFAULT)&&
+            filter.countDataTypes()==0&&
+            (if(packageData)filter.countDataSchemes()==1&&filter.getDataScheme(0)=="package"
+             else filter.countDataSchemes()==0)
+
+    @Suppress("DEPRECATION")
+    private fun unique(app:Context,intent:Intent,packageData:Boolean):Recipient? {
+        val pm=app.packageManager
+        val flags=PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY or PackageManager.GET_RESOLVED_FILTER
+        val found=pm.queryIntentActivities(intent,flags)
+        if(found.size!=1)return null
+        val result=found[0]
+        if(!acceptsFilter(result.filter,intent.action?:return null,packageData))return null
+        val target=exact(app,result.activityInfo?:return null)?:return null
+        if(exact(app,pm.getActivityInfo(target.component,0))!=target)return null
+        val current=pm.getApplicationInfo(target.component.packageName,0)
+        if(!current.enabled||!system(current)||current.packageName!=target.component.packageName||
+            current.uid!=target.uid||UserHandle.getUserHandleForUid(current.uid)!=target.user)return null
+        return target
+    }
+
+    internal fun resolve(context:Context):Recipient? = try {
+        val app=context.applicationContext
+        if(Build.VERSION.SDK_INT!=34||app.packageName!=PACKAGE||
+            app.applicationInfo.uid!=Process.myUid()||!AndroidOriginalArchiveInspector.knownOwnPackage(app))null else {
+            val target=unique(app,Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.fromParts("package",PACKAGE,null)),true)
+            val ordinary=unique(app,Intent(Settings.ACTION_SETTINGS),false)
+            if(target==null||ordinary==null)null else target.takeIf {
+                it.component.packageName==ordinary.component.packageName&&it.uid==ordinary.uid&&it.user==ordinary.user
+            }
+        }
+    } catch(e:CancellationException){throw e}
+    catch(_:Exception){null}
 }

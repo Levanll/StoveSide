@@ -882,6 +882,41 @@ internal class AndroidOriginalInstallFenceStore(
     }
 
     companion object {
+        /** Bounded read-only cold-process gate. No slot reads, creation,
+         * Session/PI access, or cleanup authority. Any fixed slot, malformed
+         * root, non-ENOENT error or changed parent identity is held. The exact
+         * Worker recovery must independently reopen and verify before release. */
+        internal fun noSlotsAtStartup(context:Context):Boolean {
+            val app=context.applicationContext
+            val uid=Process.myUid()
+            fun stat(file:File):StructStat?=try{Os.lstat(file.path)}
+                catch(e:ErrnoException){if(e.errno==OsConstants.ENOENT)null else throw e}
+            fun node(s:StructStat)=Node(s.st_dev,s.st_ino)
+            fun directory(s:StructStat)=OsConstants.S_ISDIR(s.st_mode)&&s.st_uid==uid&&
+                (s.st_mode and 0x002)==0&&((s.st_mode and 0x010)==0||s.st_gid==uid)
+            fun scan():List<Node?>? {
+                val data=File(app.applicationInfo.dataDir).absoluteFile
+                val d=stat(data)?:return null
+                if(!directory(d)||stat(data.canonicalFile)?.let(::node)!=node(d))return null
+                // The native store independently checks the framework getter
+                // is exactly this standard child. Startup never creates it.
+                val backup=File(data,"no_backup")
+                val b=stat(backup)?:return listOf(node(d),null,null)
+                if(!directory(b)||backup.canonicalFile.parentFile!=data.canonicalFile)return null
+                val root=File(backup,"stoveside-original-install-fence-v1")
+                val r=stat(root)?:return listOf(node(d),node(b),null)
+                if(!directory(r)||(r.st_mode and 0x1ff)!=0x1c0||
+                    root.canonicalFile.parentFile!=backup.canonicalFile)return null
+                if(Slot.entries.any{stat(File(root,it.fileName))!=null})return null
+                return listOf(node(d),node(b),node(r))
+            }
+            return try {
+                val first=scan()
+                first!=null&&scan()==first
+            } catch(e:CancellationException){throw e}
+              catch(e:Exception){false}
+        }
+
         internal fun restartRootsMatch(expected:List<Node>,observed:List<Node>):Boolean =
             expected.size==3&&observed.size==3&&expected==observed
         private val active=AtomicReference<Lease?>(null)

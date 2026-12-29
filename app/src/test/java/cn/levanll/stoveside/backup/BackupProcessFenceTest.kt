@@ -16,6 +16,88 @@ class BackupProcessFenceTest {
     private fun begin(f:BackupProcessFence,facts:RuntimeFacts=idle) =
         f.readEpoch()?.let { f.beginImport(it,facts) }
 
+    @Test fun updateExcludesQueuedWriterPreferenceRestoreInBothOrdersAndExactRelease() {
+        val f=BackupProcessFence()
+        for(kind in listOf(Work.COOK_OR_RECIPE,Work.PREFERENCE,Work.EXPORT)) {
+            val ticket=checkNotNull(f.beginOrdinary(kind))
+            assertNull(f.reserveUpdate(false))
+            assertTrue(f.finishWork(ticket,true))
+        }
+        val pre=checkNotNull(f.importPreflightEpoch())
+        val restore=checkNotNull(f.beginImport(pre,idle))
+        assertNull(f.reserveUpdate(false))
+        assertTrue(f.finishPrecommit(restore,true))
+        val stale=checkNotNull(f.importPreflightEpoch())
+        val owner=checkNotNull(f.reserveUpdate(false))
+        assertFalse(f.canUseImportPreflight(stale))
+        assertNull(f.beginImport(stale,idle))
+        assertNull(f.importPreflightEpoch())
+        assertNotNull(f.readEpoch()) // read-only remains available
+        assertEquals(BackupProcessFence.RuntimeOrdinary.ImportBusy,f.admitRuntimeOrdinary(Work.COOK_OR_RECIPE))
+        assertEquals(BackupProcessFence.RuntimeOrdinary.ImportBusy,f.admitRuntimeOrdinary(Work.PREFERENCE))
+        assertEquals(BackupProcessFence.RuntimeOrdinary.ImportBusy,f.admitOptionalPreview())
+        assertNull(f.reserveUpdate(true))
+        assertFalse(f.releaseUpdate(BackupProcessFence.UpdateOwner(false),false))
+        assertTrue(f.ownsUpdate(owner))
+        assertTrue(f.releaseUpdate(owner,false))
+        assertFalse(f.releaseUpdate(owner,false))
+        val next=checkNotNull(f.reserveUpdate(false))
+        assertFalse(f.releaseUpdate(owner,false));assertTrue(f.ownsUpdate(next))
+        assertTrue(f.releaseUpdate(next,false))
+    }
+
+    @Test fun startupAbsentAllowsOrdinaryButPresenceRequiresExactRecoveryDrain() {
+        val absent=BackupProcessFence(true)
+        assertTrue(absent.updateHeld())
+        assertNull(absent.beginOrdinary(Work.COOK_OR_RECIPE))
+        assertNull(absent.reserveUpdate(true)) // initialization not yet observed
+        absent.observeStartupUpdate(true)
+        assertFalse(absent.updateHeld())
+        assertNotNull(absent.beginOrdinary(Work.COOK_OR_RECIPE))
+        val held=BackupProcessFence(true)
+        held.observeStartupUpdate(false)
+        assertTrue(held.updateHeld())
+        assertNull(held.reserveUpdate(false))
+        assertNotNull(held.readEpoch())
+        val first=checkNotNull(held.reserveUpdate(true))
+        assertTrue(held.releaseUpdate(first,false))
+        assertTrue(held.updateHeld()) // no-effect retirement is not reconciliation
+        val exact=checkNotNull(held.reserveUpdate(true))
+        assertFalse(held.releaseUpdate(first,true))
+        assertTrue(held.releaseUpdate(exact,true))
+        assertFalse(held.updateHeld())
+        assertNotNull(held.beginOrdinary(Work.PREFERENCE))
+    }
+
+    @Test fun safetyStopAndServiceAreNeverSilencedButInvalidatePrecommitAdmission() {
+        val f=BackupProcessFence()
+        val service=checkNotNull(f.beginServiceRequest(Service.TIMER))
+        assertNull(f.reserveUpdate(false))
+        assertTrue(f.serviceRequestFailed(service,true))
+        val owner=checkNotNull(f.reserveUpdate(false))
+        var native=0
+        val stop=f.admitRuntimeStop() as BackupProcessFence.RuntimeOrdinary.Tracked
+        assertTrue(f.finishWork(stop.ticket,true))
+        val ack=checkNotNull(f.beginSafety())
+        assertTrue(f.finishWork(ack,true))
+        assertFalse(f.reserveUpdateCommit(owner){native++;true})
+        assertEquals(0,native)
+        assertTrue(f.releaseUpdate(owner,false))
+        val next=checkNotNull(f.reserveUpdate(false))
+        assertTrue(f.reserveUpdateCommit(next){native++;true})
+        assertEquals(1,native)
+        assertFalse(f.reserveUpdateCommit(next){native++;true});assertEquals(1,native)
+        assertEquals(BackupProcessFence.RuntimeOrdinary.ImportBusy,f.admitOptionalPreview())
+        assertEquals(BackupProcessFence.RuntimeOrdinary.ImportBusy,f.admitRuntimeOrdinary(Work.COOK_OR_RECIPE))
+        val drain=checkNotNull(f.beginSafety())
+        assertTrue(f.finishWork(drain,true))
+        assertTrue(f.ownsUpdate(next)) // safety completion is not updater drain
+        assertTrue(f.releaseUpdate(next,false))
+        val uncertain=checkNotNull(f.beginOrdinary(Work.PREFERENCE))
+        assertTrue(f.retireUnconfirmedWork(uncertain))
+        assertNull(f.reserveUpdate(false))
+    }
+
     @Test fun eachUnknownOrActiveExternalFactBlocksWithoutSilencingNormalWork() {
         for (state in listOf(LiveState.UNKNOWN,LiveState.ACTIVE)) {
             val facts=listOf(idle.copy(cook=state),idle.copy(timer=state),idle.copy(alarm=state),

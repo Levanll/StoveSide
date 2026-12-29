@@ -159,6 +159,7 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         check(android.os.Looper.myLooper()===android.os.Looper.getMainLooper())
         if(!backupRuntime.originalImportStillOwned(lease)) return false
         refreshEpoch=Any()
+        updateSnapshotObserved=false
         catalogJob?.cancel()
         val recipes=withContext(Dispatchers.IO) { repo.recipes() }
         if(!backupRuntime.originalImportStillOwned(lease)) return false
@@ -174,6 +175,9 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
+    private var updateSnapshotObserved=false
+    /** Current Main publication, never treated as a physical all-writer witness alone. */
+    internal fun noRunningSnapshotForUpdate():Boolean=updateSnapshotObserved&&!hasRunning()
     private fun hasRunning(): Boolean = lastSnapshot.any { it.runningCount > 0 }
 
     private suspend fun refresh() {
@@ -200,6 +204,7 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main.immediate) {
             if(refreshEpoch!==epoch) return@withContext
             lastSnapshot = views
+            updateSnapshotObserved=true
             _cooks.value = views
             deriveAlarmPrompt(views)
         }
@@ -281,12 +286,12 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 试听：走和真实到点同一条弹窗链路，只是没有步骤可写 */
     fun tryAlarm() {
-        backupRuntime.safety {
+        backupRuntime.preview {
             val request=AlarmService.start(
                 getApplication(),
                 I18n.t("试听：到点了", "Test: timer done"),
                 I18n.t("这是一次试听，点「知道了」停止", "This is a test alarm; tap \"Got it\" to stop"),
-            ) ?: return@safety
+            ) ?: return@preview
             previewRequest=request
             previewIdentity=Any()
             previewing = true
@@ -448,7 +453,7 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun pauseStep(step: CookStep, onResult: (StepPauseResult) -> Unit) {
-        backupRuntime.launchCookWriter(viewModelScope,{ onResult(StepPauseResult.StorageUnconfirmed) }) { ticket ->
+        backupRuntime.launchStopWriter(viewModelScope,{ onResult(StepPauseResult.StorageUnconfirmed) }) { ticket ->
             val result = if (step.status != "running") {
                 StepPauseResult.ChangedOrUnsupported
             } else {

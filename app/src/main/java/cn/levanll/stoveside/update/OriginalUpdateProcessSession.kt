@@ -7,6 +7,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
@@ -37,6 +40,7 @@ internal class OriginalUpdateProcessSession(
         private val statusCapabilityRisk:AtomicReference<OriginalInstallCallbackRegistry.Registration?>,
         private val coordinator:OriginalUpdateProcessSession,
         private val terminalAdmission:OriginalInstallCallbackRegistry.TerminalAdmission?=null,
+        private val crossCommit:((()->Boolean)->Boolean)?=null,
     ) {
         private enum class Authority { Active, Revoked, CommitReserved }
         private val authority = AtomicReference(Authority.Active)
@@ -145,14 +149,16 @@ internal class OriginalUpdateProcessSession(
          */
         internal suspend fun reserveIrreversibleCommit():Boolean {
             if(!exactActualJob())return false
-            if(kind!=Kind.Operation || disposition.get()!=Disposition.PossibleResource ||
-                processQuarantined.get() || processCommitRisk.get() ||
-                attachedJob.get()?.isActive!=true) return false
-            if(!authority.compareAndSet(Authority.Active,Authority.CommitReserved))return false
-            // The actual worker cannot drain until this synchronous reservation
-            // returns. No external callback or suspension between CAS and latch.
-            processCommitRisk.set(true)
-            return !processQuarantined.get() && attachedJob.get()?.isActive==true
+            fun nativeReserve():Boolean {
+                if(kind!=Kind.Operation || disposition.get()!=Disposition.PossibleResource ||
+                    processQuarantined.get() || processCommitRisk.get() ||
+                    attachedJob.get()?.isActive!=true) return false
+                if(!authority.compareAndSet(Authority.Active,Authority.CommitReserved))return false
+                // Actual Worker CAS/latch only, no suspension or external effect.
+                processCommitRisk.set(true)
+                return !processQuarantined.get() && attachedJob.get()?.isActive==true
+            }
+            return crossCommit?.invoke(::nativeReserve) ?: nativeReserve()
         }
 
         /** Call BEFORE any acquisition that may leave a physical resource. */
@@ -231,6 +237,7 @@ internal class OriginalUpdateProcessSession(
     // Only this coordinator can issue a referential actual Main delivery.
     // Drained is a report, not authority: copies/forgeries are never accepted.
     private var cleanDelivery:Drained?=null
+    private var cancelledNoEffectDelivery:Drained?=null
     private var reservedDelivery:Drained?=null
     private var terminalDelivery:Drained?=null
     private var terminalReleasing:AndroidOriginalInstallFenceStore.TerminalRelease?=null
@@ -254,6 +261,20 @@ internal class OriginalUpdateProcessSession(
         if(cleanDelivery!==report || report.worker!==expected || expected.isPhysicallyAttached() ||
             report.completion!=Completion.Completed || report.retained || quarantined.get() || commitRisk.get() || statusCapabilityRisk.get()!=null) return false
         cleanDelivery=null
+        return true
+    }
+
+    /** One-use actual callback witness of a cancelled Operation whose exact
+     * physical disposition never left NoEffect. This is not a clean storage
+     * drain or a marker reconciliation. Copies, wrong workers and replay
+     * outside the callback cannot consume it. */
+    internal fun consumeCancelledNoEffectDrain(report:Drained,expected:Worker):Boolean {
+        requireMain()
+        if(cancelledNoEffectDelivery!==report||report.worker!==expected||!expected.belongsTo(this)||
+            expected.kind!=Kind.Operation||expected.isPhysicallyAttached()||
+            expected.disposition()!=Disposition.NoEffect||report.completion!=Completion.Cancelled||
+            report.retained||quarantined.get()||commitRisk.get()||statusCapabilityRisk.get()!=null)return false
+        cancelledNoEffectDelivery=null
         return true
     }
 
@@ -354,14 +375,21 @@ internal class OriginalUpdateProcessSession(
         scope: CoroutineScope,
         block: suspend (Worker) -> Unit,
         onDrained: (Drained) -> Unit,
-    ): Handle? {
+    ): Handle? = launchOperation(ticket,kind,scope,block,null,onDrained)
+
+    internal fun launchWithCommitAdmission(ticket:Ticket,scope:CoroutineScope,
+        block:suspend (Worker)->Unit,crossCommit:((()->Boolean)->Boolean),onDrained:(Drained)->Unit):Handle? =
+        launchOperation(ticket,Kind.Operation,scope,block,crossCommit,onDrained)
+
+    private fun launchOperation(ticket:Ticket,kind:Kind,scope:CoroutineScope,
+        block:suspend (Worker)->Unit,crossCommit:((()->Boolean)->Boolean)?,onDrained:(Drained)->Unit):Handle? {
         requireMain()
         val h = holder ?: return null
         if (h.ticket !== ticket || h.worker != null || quarantined.get() || commitRisk.get() || statusCapabilityRisk.get()!=null ||
             kind==Kind.TerminalCleanup || (kind == Kind.Operation && h.retired) ||
             (kind == Kind.Cleanup && !h.retained)) return null
         val worker = Worker(ticket,kind,
-            if (h.retained) Disposition.PossibleResource else Disposition.NoEffect,quarantined,commitRisk,statusCapabilityRisk,this)
+            if (h.retained) Disposition.PossibleResource else Disposition.NoEffect,quarantined,commitRisk,statusCapabilityRisk,this,crossCommit=crossCommit)
         h.worker = worker
         return launchAttached(h,worker,scope,block,onDrained)
     }
@@ -448,6 +476,9 @@ internal class OriginalUpdateProcessSession(
         // this one-use clean witness, independent of publish/retired UI state.
         cleanDelivery=if(completion==Completion.Completed && !h.retained && !uncertain &&
             !worker.isPhysicallyAttached())report else null
+        cancelledNoEffectDelivery=if(completion==Completion.Cancelled&&worker.kind==Kind.Operation&&
+            state==Disposition.NoEffect&&!h.retained&&!uncertain&&!risk&&!statusRisk&&
+            !worker.isPhysicallyAttached())report else null
         reservedDelivery=if(risk&&worker.hasCommitReservation()&&!worker.isPhysicallyAttached())report else null
         val terminalProof=worker.terminalClearProof()
         terminalDelivery=if(worker.kind==Kind.TerminalCleanup&&completion==Completion.Completed&&risk&&!uncertain&&
@@ -460,6 +491,7 @@ internal class OriginalUpdateProcessSession(
             throw t
         } finally {
             if(cleanDelivery===report)cleanDelivery=null
+            if(cancelledNoEffectDelivery===report)cancelledNoEffectDelivery=null
             if(reservedDelivery===report)reservedDelivery=null
             if(terminalDelivery===report)terminalDelivery=null
             if(terminalProof!=null&&terminalCompletedRelease===terminalProof)terminalCompletedRelease=null
@@ -468,8 +500,19 @@ internal class OriginalUpdateProcessSession(
     }
 }
 
-/** Construct lazily on actual Main; no app initialization or UI wiring today. */
+/** Construct lazily on actual Main only; no automatic network action. */
 internal object AndroidOriginalUpdateProcess {
+    // Process-owned structured children. Retiring a Settings visit cancels
+    // its exact Operation handle, not independent cleanup/terminal children.
+    // No Activity, navigation or credential retained by this scope.
+    val workerScope:CoroutineScope by lazy {
+        check(Looper.myLooper()===Looper.getMainLooper())
+        CoroutineScope(SupervisorJob()+Dispatchers.IO+CoroutineExceptionHandler { _,failure ->
+            if(failure !is Exception)throw failure
+            // Actual independently delivered Worker completion owns routing;
+            // ordinary failure is never exposed as raw exception text.
+        })
+    }
     val session: OriginalUpdateProcessSession by lazy {
         check(Looper.myLooper() === Looper.getMainLooper())
         val handler = Handler(Looper.getMainLooper())

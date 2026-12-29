@@ -27,15 +27,19 @@ class BackupService(private val context:Context) {
     private data class OwnedCookStep(val parent:Long,val value:BackupCookStep)
     private val gson=GsonBuilder().setPrettyPrinting().create()
 
-    suspend fun exportTo(uri:Uri):Result<ExportReport> {
+    internal suspend fun exportTo(uri:Uri,ticket:BackupRuntimeBridge.ExportTicket):Result<ExportReport> {
         val language=if(I18n.lang==I18n.Lang.EN) "en" else "zh"
         return withContext(Dispatchers.IO) {
             try {
                 check(uri.scheme=="content" && !uri.authority.isNullOrBlank())
                 val app=StoveApp.instance
-                check(context.applicationContext===app && app.backupRuntime.noOriginalImportClaim())
+                val runtime=app.backupRuntime
+                runtime.requireExportWriter(ticket)
+                check(context.applicationContext===app && runtime.noOriginalImportClaim())
                 val db=checkNotNull(StoveDatabase.peekExistingOpen())
+                runtime.exportBeforePhysical(ticket)
                 val payload=db.withTransaction {
+                    runtime.requireExportWriter(ticket)
                     check(StoveDatabase.peekExistingOpen()===db && db.inTransaction())
                     val sql=db.openHelper.writableDatabase
                     check(sql.inTransaction())
@@ -43,16 +47,22 @@ class BackupService(private val context:Context) {
                     check(StoveDatabase.peekExistingOpen()===db && db.openHelper.writableDatabase===sql && sql.inTransaction())
                     value
                 }
+                runtime.exportPhysicalDrained(ticket)
                 currentCoroutineContext().ensureActive()
                 check(StoveDatabase.peekExistingOpen()===db && app.backupRuntime.noOriginalImportClaim())
                 val bytes=encode(payload)
                 val decoded=BackupV1Decoder.decode(bytes)
                 val safe=decoded is BackupV1Decoder.Result.Admitted || decoded is BackupV1Decoder.Result.Empty
                 currentCoroutineContext().ensureActive()
-                check(app.backupRuntime.noOriginalImportClaim())
+                runtime.requireExportWriter(ticket)
+                check(runtime.noOriginalImportClaim())
+                runtime.exportBeforePhysical(ticket)
                 val out=checkNotNull(app.contentResolver.openOutputStream(uri))
                 val io=currentCoroutineContext()
-                closeOnce(out) { stream -> io.ensureActive(); stream.write(bytes); io.ensureActive(); stream.flush() }
+                closeOnce(out, onClosed={runtime.exportPhysicalDrained(ticket)}) { stream ->
+                    runtime.requireExportWriter(ticket);io.ensureActive();stream.write(bytes)
+                    runtime.requireExportWriter(ticket);io.ensureActive();stream.flush()
+                }
                 currentCoroutineContext().ensureActive()
                 Result.success(ExportReport(payload.recipes.size,safe))
             } catch(e:CancellationException) { throw e }
@@ -123,9 +133,9 @@ class BackupService(private val context:Context) {
     }
 
     private fun rank(t:Throwable)=when { t !is Exception->3;t is CancellationException->2;else->1 }
-    private fun <C:Closeable,T> closeOnce(resource:C,body:(C)->T):T{
+    private fun <C:Closeable,T> closeOnce(resource:C,onClosed:()->Unit={},body:(C)->T):T{
         val result=runCatching { body(resource) }
-        val close=runCatching { resource.close() }.exceptionOrNull()
+        val close=runCatching { resource.close();onClosed() }.exceptionOrNull()
         val failure=result.exceptionOrNull()
         if(close!=null && (failure==null || rank(close)>rank(failure))) throw close
         if(failure!=null) throw failure

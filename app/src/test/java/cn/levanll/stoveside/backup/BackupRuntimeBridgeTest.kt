@@ -13,6 +13,76 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BackupRuntimeBridgeTest {
+    @Test fun exportPickerAndActualPhysicalCoroutineExcludeUpdateInBothOrders()=runBlocking {
+        val bridge=BackupRuntimeBridge()
+        val picker=checkNotNull(bridge.beginExportPicker())
+        assertNull(bridge.beginExportPicker())
+        assertNull(bridge.reserveOriginalUpdate(true));assertNull(bridge.reserveOriginalUpdate(false))
+        assertTrue(bridge.cancelExportPicker(picker))
+        val owner=checkNotNull(bridge.reserveOriginalUpdate(false))
+        assertNull(bridge.beginExportPicker())
+        assertFalse(bridge.cancelExportPicker(picker))
+        assertTrue(bridge.releaseOriginalUpdate(owner,false))
+        val next=checkNotNull(bridge.beginExportPicker())
+        val entered=CompletableDeferred<Unit>();val close=CompletableDeferred<Unit>()
+        val actual=checkNotNull(bridge.launchExport(this,next){ticket->
+            bridge.exportBeforePhysical(ticket)
+            entered.complete(Unit);close.await()
+            bridge.exportPhysicalDrained(ticket)
+        })
+        entered.await()
+        assertNull(bridge.beginExportPicker())
+        assertNull(bridge.reserveOriginalUpdate(false))
+        assertFalse(bridge.cancelExportPicker(next)) // picker no longer owns worker
+        assertNull(bridge.launchExport(this,next){fail("duplicate export")})
+        close.complete(Unit);actual.join()
+        val after=checkNotNull(bridge.reserveOriginalUpdate(false))
+        assertNull(bridge.beginExportPicker())
+        assertTrue(bridge.releaseOriginalUpdate(after,false))
+    }
+
+    @Test fun exportCancelledBeforeBodyDrainsButUnknownPhysicalCloseHoldsUpdate()=runBlocking {
+        val bridge=BackupRuntimeBridge()
+        val picker=checkNotNull(bridge.beginExportPicker())
+        val deadJob=kotlinx.coroutines.SupervisorJob();deadJob.cancel()
+        val dead=kotlinx.coroutines.CoroutineScope(deadJob)
+        val task=checkNotNull(bridge.launchExport(dead,picker){fail("cancelled scope body executed")})
+        task.join()
+        val ready=checkNotNull(bridge.reserveOriginalUpdate(false))
+        assertTrue(bridge.releaseOriginalUpdate(ready,false))
+        val unknown=checkNotNull(bridge.beginExportPicker())
+        val unconfirmed=checkNotNull(bridge.launchExport(this,unknown){ticket->
+            bridge.exportBeforePhysical(ticket) // actual close witness never supplied
+        })
+        unconfirmed.join()
+        assertNull(bridge.reserveOriginalUpdate(false))
+        assertTrue(bridge.accounting().ledger.untrackedSafety)
+    }
+
+    @Test fun actualBridgeBlocksNewWriterAndPreviewWhilePreservingExactStopAndSafety()=runBlocking {
+        val bridge=BackupRuntimeBridge()
+        val owner=checkNotNull(bridge.reserveOriginalUpdate(false))
+        bridge.publishOriginalUpdateStatus()
+        assertTrue(bridge.updateHeld.value)
+        var busy=0;var edits=0;var preview=0;var stop=0;var acknowledged=0
+        assertNull(bridge.launchCookWriter(this,{busy++}){edits++})
+        assertNull(bridge.launchPreferenceWriter(this,{busy++},{edits++},{edits++;true},{edits++}))
+        bridge.preview{preview++}
+        checkNotNull(bridge.launchStopWriter(this,{fail("stop denied")}){ticket->
+            bridge.requireCookWriter(ticket);stop++
+        }).join()
+        bridge.safety{acknowledged++}
+        assertEquals(2,busy);assertEquals(0,edits);assertEquals(0,preview)
+        assertEquals(1,stop);assertEquals(1,acknowledged)
+        assertTrue(bridge.ownsOriginalUpdate(owner))
+        assertFalse(bridge.reserveOriginalUpdateCommit(owner){fail("interrupted reserve executed");true})
+        assertTrue(bridge.releaseOriginalUpdate(owner,false))
+        bridge.publishOriginalUpdateStatus()
+        assertFalse(bridge.updateHeld.value)
+        checkNotNull(bridge.launchCookWriter(this,{fail("writer denied after exact release")}){edits++}).join()
+        assertEquals(1,edits)
+    }
+
     @Test fun synchronousAdmissionBeforeQueuedCoroutineAndExactDrain() = runBlocking {
         val bridge=BackupRuntimeBridge()
         val entered=CompletableDeferred<WriterTicket>()

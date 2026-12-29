@@ -1,5 +1,6 @@
 package cn.levanll.stoveside.update
 
+import cn.levanll.stoveside.backup.BackupRuntimeBridge
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +48,101 @@ class OriginalUpdateProcessSessionTest {
             val until=System.nanoTime()+5_000_000_000L
             while(queue.isEmpty() && System.nanoTime()<until) Thread.yield()
         }
+    }
+
+    @Test fun cancelledNoEffectRestartCallbackCanReleaseOnlyExactOldCrossOwnerWithoutReconciliation() {
+        for(startupHeld in listOf(false,true)) {
+            val h=Harness()
+            val bridge=BackupRuntimeBridge(startupUpdatePending=true)
+            bridge.observeStartupUpdate(!startupHeld)
+            val previous=checkNotNull(h.session.acquire())
+            val previousHandle=h.launch(previous){Unit}
+            h.joined(previousHandle);h.drainOne();h.session.retire(previous)
+            val owner=checkNotNull(bridge.reserveOriginalUpdate(true))
+            val ticket=checkNotNull(h.session.acquire())
+            val deadScope=CoroutineScope(SupervisorJob()+Dispatchers.Default)
+            deadScope.cancel()
+            val entered=AtomicBoolean(false)
+            val handle=checkNotNull(h.session.launch(ticket,OriginalUpdateProcessSession.Kind.Operation,deadScope,
+                {entered.set(true)},{report->
+                    assertEquals(OriginalUpdateProcessSession.Completion.Cancelled,report.completion)
+                    assertEquals(OriginalUpdateProcessSession.Disposition.NoEffect,report.worker.disposition())
+                    assertFalse(report.retained);assertTrue(report.retired)
+                    assertFalse(h.session.consumeCancelledNoEffectDrain(report.copy(),report.worker))
+                    assertFalse(h.session.consumeCancelledNoEffectDrain(report,previousHandle.worker))
+                    assertTrue(h.session.consumeCancelledNoEffectDrain(report,report.worker))
+                    assertFalse(h.session.consumeCancelledNoEffectDrain(report,report.worker))
+                    assertTrue(bridge.releaseOriginalUpdate(owner,false))
+                    h.reports.add(report)
+                }))
+            try {
+                h.session.retire(ticket);handle.cancel();h.joined(handle)
+                assertFalse(entered.get())
+                assertTrue(bridge.ownsOriginalUpdate(owner))
+                h.drainOne()
+                assertFalse(bridge.ownsOriginalUpdate(owner))
+                assertEquals(startupHeld,bridge.updateAdmissionHeld())
+                val report=h.reports.last()
+                assertFalse(h.session.consumeCancelledNoEffectDrain(report,report.worker))
+                assertFalse(h.session.isCommitRiskHeld());assertFalse(h.session.isStatusCapabilityHeld())
+                assertFalse(h.session.isQuarantined())
+            }finally{h.scope.cancel()}
+        }
+    }
+
+    @Test fun actualWorkerCrossAdmissionInterruptDeniesNativeReservationAndRetainsUntilDrain() {
+        val h=Harness()
+        val bridge=BackupRuntimeBridge()
+        val owner=checkNotNull(bridge.reserveOriginalUpdate(false))
+        val ticket=checkNotNull(h.session.acquire())
+        val entered=CountDownLatch(1);val proceed=CountDownLatch(1)
+        val result=AtomicBoolean(true)
+        val handle=checkNotNull(h.session.launchWithCommitAdmission(ticket,h.scope,{worker->
+            worker.beforePossibleResource()
+            entered.countDown()
+            check(proceed.await(5,TimeUnit.SECONDS))
+            result.set(worker.reserveIrreversibleCommit())
+            worker.cleared()
+        },{nativeReserve->bridge.reserveOriginalUpdateCommit(owner,nativeReserve)},{report->
+            check(h.session.consumeCleanDrain(report,report.worker))
+            check(bridge.releaseOriginalUpdate(owner,false))
+            h.reports.add(report)
+        }))
+        try {
+            assertTrue(entered.await(5,TimeUnit.SECONDS))
+            bridge.safety{Unit}
+            assertTrue(bridge.ownsOriginalUpdate(owner))
+            proceed.countDown();h.joined(handle)
+            assertFalse(result.get())
+            assertFalse(h.session.isCommitRiskHeld())
+            assertTrue(bridge.ownsOriginalUpdate(owner)) // queued Main drain not delivered
+            h.drainOne()
+            assertFalse(bridge.ownsOriginalUpdate(owner))
+            assertEquals(1,h.reports.size)
+        } finally {proceed.countDown();h.scope.cancel()}
+    }
+
+    @Test fun actualWorkerCrossAdmissionReservedDrainDoesNotReleaseOrdinaryGate() {
+        val h=Harness();val bridge=BackupRuntimeBridge()
+        val owner=checkNotNull(bridge.reserveOriginalUpdate(false))
+        val ticket=checkNotNull(h.session.acquire())
+        val handle=checkNotNull(h.session.launchWithCommitAdmission(ticket,h.scope,{worker->
+            worker.beforePossibleResource()
+            check(worker.reserveIrreversibleCommit())
+            check(!worker.reserveIrreversibleCommit())
+        },{nativeReserve->bridge.reserveOriginalUpdateCommit(owner,nativeReserve)},{report->
+            check(!h.session.consumeCleanDrain(report,report.worker))
+            h.reports.add(report) // no fake terminal/release proof
+        }))
+        try {
+            h.joined(handle);h.drainOne()
+            assertTrue(h.session.isCommitRiskHeld())
+            assertTrue(bridge.ownsOriginalUpdate(owner))
+            assertNull(bridge.reserveOriginalUpdate(false))
+            bridge.safety{Unit}
+            assertTrue(bridge.ownsOriginalUpdate(owner))
+            assertTrue(h.reports.single().retained)
+        } finally {h.scope.cancel()}
     }
 
     @Test fun retiredWorkerKeepsLeaseUntilActualStructuredCloseAndMainCompletion() {

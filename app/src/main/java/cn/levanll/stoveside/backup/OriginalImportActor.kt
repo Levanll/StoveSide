@@ -101,6 +101,7 @@ internal object OriginalImportActor {
 
     internal fun beginPicker(route: Route): BackupDocumentReviewGate.Picker? {
         check(Looper.myLooper()===Looper.getMainLooper())
+        if(route.app.backupRuntime.updateAdmissionHeld())return null
         return if(routeResumed(route) && claimed==null) OriginalBackupSafReview.begin(route) else null
     }
 
@@ -118,11 +119,13 @@ internal object OriginalImportActor {
 
     internal fun confirm(route: Route,picker: BackupDocumentReviewGate.Picker,choice: BackupImportAdmission.Choice): Boolean {
         check(Looper.myLooper()===Looper.getMainLooper())
+        if(route.app.backupRuntime.updateAdmissionHeld())return false
         return routeResumed(route) && OriginalBackupSafReview.confirm(route,picker,choice)
     }
 
     internal fun claim(route: Route,picker: BackupDocumentReviewGate.Picker): Claim? {
         check(Looper.myLooper()===Looper.getMainLooper())
+        if(route.app.backupRuntime.updateAdmissionHeld())return null
         if(!routeResumed(route) || claimed!=null) return null
         val handoff=OriginalBackupSafReview.claimConfirmed(route,picker) ?: return null
         return Claim(route).also { claimed=HeldClaim(it,handoff) }

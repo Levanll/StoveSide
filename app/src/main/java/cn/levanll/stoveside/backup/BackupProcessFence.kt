@@ -7,8 +7,8 @@ import cn.levanll.stoveside.backup.BackupImportAdmission.LiveState
  * Room, services, preferences, notifications or physical worker drain.
  * Future callers must prove those facts; no production call site.
  */
-internal class BackupProcessFence {
-    enum class Work { COOK_OR_RECIPE, PREFERENCE, STARTUP, SAFETY }
+internal class BackupProcessFence(startupUpdatePending:Boolean=false) {
+    enum class Work { COOK_OR_RECIPE, PREFERENCE, STARTUP, SAFETY, EXPORT }
     enum class Service { TIMER, ALARM }
     enum class ServicePhase { PENDING, LIVE, STOPPING, UNKNOWN }
     enum class Cancel { DRAIN_REQUIRED, COMMIT_RESERVED, STALE }
@@ -22,6 +22,10 @@ internal class BackupProcessFence {
         data object ImportBusy : RuntimeOrdinary
     }
     class ImportOwner internal constructor()
+    class UpdateOwner internal constructor(internal val recovery:Boolean) {
+        internal var interrupted=false // under this ledger monitor only
+        internal var reservationAttempted=false
+    }
 
     /** Point-in-time external observation, NOT proof supplied by this ledger. */
     data class RuntimeFacts(
@@ -44,19 +48,58 @@ internal class BackupProcessFence {
     private val uncertainWork = LinkedHashSet<WorkTicket>()
     private val services = LinkedHashMap<ServiceTicket,ServicePhase>()
     private var replacing: Import? = null
+    private var startupUpdateHeld=startupUpdatePending
+    private var startupObserved=!startupUpdatePending
+    private var updating:UpdateOwner?=null
+
+    /** One bounded cold-start absence observation; found/uncertain slots remain held. */
+    @Synchronized internal fun observeStartupUpdate(noSlots:Boolean) {
+        check(!startupObserved && updating==null)
+        startupObserved=true
+        startupUpdateHeld=!noSlots
+        changed()
+    }
+    @Synchronized internal fun updateHeld():Boolean = startupUpdateHeld||updating!=null
+
+    /** Existing ledger is the actual cross-feature admission boundary. No callbacks under lock. */
+    @Synchronized internal fun reserveUpdate(recovery:Boolean):UpdateOwner? {
+        if(!startupObserved||updating!=null||replacing!=null||!idle()||uncertainWork.isNotEmpty()||
+            startupUpdateHeld&&!recovery)return null
+        return UpdateOwner(recovery).also{updating=it;changed()}
+    }
+    @Synchronized internal fun ownsUpdate(owner:UpdateOwner):Boolean=updating===owner
+    /** Only the actual Worker synchronous CAS/latch action executes here.
+     * No Android/IO/Room/UI or suspension under this monitor. */
+    @Synchronized internal fun reserveUpdateCommit(owner:UpdateOwner,nativeReserve:()->Boolean):Boolean {
+        if(updating!==owner||owner.recovery||owner.interrupted||owner.reservationAttempted||!idle()||uncertainWork.isNotEmpty())return false
+        owner.reservationAttempted=true
+        return nativeReserve()
+    }
+    /** Caller must possess exact actual updater no-effect/verified-drain proof. */
+    @Synchronized internal fun releaseUpdate(owner:UpdateOwner,reconciled:Boolean):Boolean {
+        if(updating!==owner||reconciled&&!owner.recovery)return false
+        if(reconciled)startupUpdateHeld=false
+        updating=null;changed();return true
+    }
     // An untrackable safety event cannot be suppressed by the ledger. Latch
     // unknown for the process instead; no reset pretending drain occurred.
     private var untrackedSafety = false
 
     private fun changed() { epoch = Epoch() }
+    private fun interruptUpdate(){updating?.interrupted=true}
     private fun room() = work.size + services.size < MAX_TRACKED
     private fun invalidateImport() { replacing?.invalidated = true }
     private fun idle() = work.isEmpty() && services.isEmpty() && !untrackedSafety
     private fun owned(owner: ImportOwner): Import? = replacing?.takeIf { it.owner === owner }
 
+    @Synchronized internal fun beginExport():WorkTicket? {
+        if(work.any{it.kind==Work.EXPORT})return null
+        return beginOrdinary(Work.EXPORT)
+    }
+
     /** Before launching any ordinary coroutine; null means reject, not queue. */
     @Synchronized fun beginOrdinary(kind: Work): WorkTicket? {
-        if (kind == Work.SAFETY || replacing != null || !room()) return null
+        if (kind == Work.SAFETY || replacing != null || updateHeld() || !room()) return null
         return WorkTicket(kind).also { work.add(it); changed() }
     }
 
@@ -66,13 +109,25 @@ internal class BackupProcessFence {
      * unknown before returning an untracked ordinary action. Import busy is
      * distinct and never grants that fallback.
      */
-    @Synchronized internal fun admitRuntimeOrdinary(kind: Work): RuntimeOrdinary {
-        if (kind == Work.SAFETY || replacing != null) return RuntimeOrdinary.ImportBusy
+    @Synchronized internal fun admitRuntimeOrdinary(kind: Work): RuntimeOrdinary = admitOrdinary(kind,false)
+
+    /** Exact stop-only VM path may retire an extant running occurrence, never start/rearm. */
+    @Synchronized internal fun admitRuntimeStop():RuntimeOrdinary = admitOrdinary(Work.COOK_OR_RECIPE,true)
+
+    private fun admitOrdinary(kind:Work,stopOnly:Boolean):RuntimeOrdinary {
+        if (kind == Work.SAFETY || replacing != null || updateHeld()&&!stopOnly) return RuntimeOrdinary.ImportBusy
+        if(stopOnly)interruptUpdate()
         if (!room()) {
             markUntrackedSafety()
             return RuntimeOrdinary.Untracked
         }
-        return RuntimeOrdinary.Tracked(checkNotNull(beginOrdinary(kind)))
+        return RuntimeOrdinary.Tracked(WorkTicket(kind).also{work.add(it);changed()})
+    }
+
+    /** Optional preview only; actual safety ACK/service drain still bypasses this guard. */
+    @Synchronized internal fun admitOptionalPreview():RuntimeOrdinary {
+        if(updateHeld())return RuntimeOrdinary.ImportBusy
+        return beginSafety()?.let{RuntimeOrdinary.Tracked(it)}?:RuntimeOrdinary.Untracked
     }
 
     /**
@@ -80,6 +135,7 @@ internal class BackupProcessFence {
      * still run its normal safety action, but imports remain unknown/held.
      */
     @Synchronized fun beginSafety(): WorkTicket? {
+        interruptUpdate()
         invalidateImport()
         changed()
         if (!room()) { untrackedSafety = true; return null }
@@ -116,12 +172,14 @@ internal class BackupProcessFence {
         services.values.groupingBy { it }.eachCount(),untrackedSafety)
 
     @Synchronized internal fun markUntrackedSafety() {
+        interruptUpdate()
         invalidateImport()
         untrackedSafety = true
         changed()
     }
 
     private fun newService(kind: Service, phase: ServicePhase): ServiceTicket? {
+        interruptUpdate()
         invalidateImport()
         changed()
         if (!room()) { untrackedSafety = true; return null }
@@ -180,10 +238,10 @@ internal class BackupProcessFence {
     @Synchronized internal fun hasImportOwner():Boolean = replacing!=null
 
     @Synchronized internal fun importPreflightEpoch(): Epoch? =
-        if (replacing == null && idle()) epoch else null
+        if (replacing == null && !updateHeld() && idle()) epoch else null
 
     @Synchronized internal fun canUseImportPreflight(observed: Epoch): Boolean =
-        replacing == null && idle() && observed === epoch
+        replacing == null && !updateHeld() && idle() && observed === epoch
 
     @Synchronized fun readEpoch(): Epoch? = if (replacing == null && work.isEmpty() && !untrackedSafety) epoch else null
     @Synchronized fun canPublishRead(observed: Epoch): Boolean =
@@ -191,7 +249,7 @@ internal class BackupProcessFence {
 
     /** Actual cold/startup/OS state must be known by the caller; no default facts. */
     @Synchronized fun beginImport(observed: Epoch, facts: RuntimeFacts): ImportOwner? {
-        if (replacing != null || !idle() || observed !== epoch || !facts.quiescent()) return null
+        if (replacing != null || updateHeld() || !idle() || observed !== epoch || !facts.quiescent()) return null
         return ImportOwner().also { replacing = Import(it); changed() }
     }
 
