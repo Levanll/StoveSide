@@ -1,0 +1,245 @@
+name: StoveSide original exact unsigned APK artifact handoff (isolated)
+
+on:
+  push:
+    branches: [qa/stove-original-unsigned-handoff-20261229-r1]
+
+permissions: {}
+
+jobs:
+  unsigned-handoff:
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-original-unsigned-handoff-20261229-r1' && github.run_attempt == '1'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Admit unique first hosted attempt
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$(id -u)" != 0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify isolated workflow parent and detach exact frozen product
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA 0b78f93637decdaea8a752a14543fa6a9c0daa61"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test "$(git diff --name-status HEAD^1 HEAD)" = "$(printf 'A\t.github/workflows/qa-stove-original-unsigned-handoff.yml')"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git checkout --detach 0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test "$(git rev-parse HEAD)" = 0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test "$(git rev-parse 'HEAD^{tree}')" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test "$(git rev-parse HEAD:app/build.gradle.kts)" = 276a5c2b7d16757177e7e86d208b0cb4f518429e
+          test "$(git rev-parse HEAD:app/src/main/AndroidManifest.xml)" = 21363f9f0320a1c84e40415a6388531efcdf98f8
+          test "$(git rev-parse HEAD:build.gradle.kts)" = 38bac25b37d856269a894f5fdb2fdd0c31356d64
+          test "$(git rev-parse HEAD:settings.gradle.kts)" = 7a8d00f9039a1f0a4b9b783e0fa439db4e39aadd
+          test "$(git rev-parse HEAD:gradle.properties)" = 7813833a34a781e83089ff0e2b0b73ccbb4670ba
+          test "$(git rev-parse HEAD:.github/workflows/android-pr-checks.yml)" = 25a4886efcdeddfbfead50d46d61ce25bb4f5cdc
+          test "$(git rev-parse HEAD:scripts/test_original_development_guard.py)" = f55ab0f0be152c0c52793c0067b773ceb48f5838
+          test "$(git rev-parse HEAD:scripts/published_apk_baseline.json)" = c78af4462b0e725249ec723989615125cf1d52ca
+          test ! -e keystore/keystore.properties && test ! -L keystore/keystore.properties
+          test ! -e keystore/release.jks && test ! -L keystore/release.jks
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo STOVE_UNSIGNED_HANDOFF_EXACT_PRODUCT=PASS
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17.0.21+2'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Repeat exact formal source guards and existing Android tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test "$(git rev-parse 'HEAD^{tree}')" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test ! -e keystore/keystore.properties && test ! -L keystore/keystore.properties
+          test ! -e keystore/release.jks && test ! -L keystore/release.jks
+          python3 -m unittest discover -s scripts -p 'test_original_development_guard.py'
+          python3 -m unittest discover -s scripts -p 'test_*release*.py'
+          python3 -m unittest discover -s scripts -p 'test_check_upgrade_metadata.py'
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK unavailable}}"
+          test -f "$sdk/platforms/android-34/android.jar"
+          test -x "$sdk/build-tools/34.0.0/aapt"
+          test -x "$sdk/build-tools/34.0.0/apksigner"
+          test -x "$sdk/cmdline-tools/latest/bin/apkanalyzer"
+      - name: Repeat exact formal debug compile JVM and unsigned release build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test "$(git rev-parse 'HEAD^{tree}')" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test ! -e app/build && test ! -L app/build
+          test ! -e keystore/keystore.properties && test ! -L keystore/keystore.properties
+          test ! -e keystore/release.jks && test ! -L keystore/release.jks
+          timeout 17m gradle --no-daemon --no-configuration-cache --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleRelease
+      - name: Require exact prior formal unsigned APK bytes and original identity
+        id: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK unavailable}}"
+          tools="$sdk/build-tools/34.0.0"
+          analyzer="$sdk/cmdline-tools/latest/bin/apkanalyzer"
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          prior_sha=5dd82c2c86b7fc21be16c366e149f9b7e17d7b5501e651e529ab8319fae0a53a
+          prior_bytes=10556861
+          readonly apk prior_sha prior_bytes
+          test "$(git rev-parse HEAD)" = 0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test "$(git rev-parse 'HEAD^{tree}')" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test ! -e keystore/keystore.properties && test ! -L keystore/keystore.properties
+          test ! -e keystore/release.jks && test ! -L keystore/release.jks
+          for d in app app/build app/build/outputs app/build/outputs/apk app/build/outputs/apk/release; do
+            test -d "$d" && test ! -L "$d"
+          done
+          test -z "$(find app/build/outputs/apk/release -type l -print -quit)"
+          test "$(find app/build/outputs/apk/release -type f -name '*.apk' -print)" = "$apk"
+          verify_exact_bytes() {
+            test -f "$apk" && test ! -L "$apk" &&
+            test "$(stat -c %s "$apk")" = "$prior_bytes" &&
+            [[ "$(sha256sum -- "$apk" | cut -d ' ' -f1)" == "$prior_sha" ]]
+          }
+          if ! verify_exact_bytes; then
+            if [[ -f "$apk" && ! -L "$apk" ]]; then
+              sha="$(sha256sum -- "$apk")"; sha="${sha%% *}"
+              bytes="$(stat -c %s "$apk")"
+              [[ "$sha" =~ ^[0-9a-f]{64}$ && "$bytes" =~ ^[0-9]+$ ]] &&
+                printf 'STOVE_UNSIGNED_HANDOFF_REBUILD_APK_SHA256=%s\nSTOVE_UNSIGNED_HANDOFF_REBUILD_APK_BYTES=%s\n' "$sha" "$bytes"
+            fi
+            echo STOVE_UNSIGNED_HANDOFF_PREVIOUS_FORMAL_BYTES=HOLD
+            exit 2
+          fi
+          echo STOVE_UNSIGNED_HANDOFF_PREVIOUS_FORMAL_BYTES=MATCH
+          runner_temp="$(realpath -e -- "$RUNNER_TEMP")"
+          report="$(mktemp -d "$runner_temp/stove-unsigned-handoff.XXXXXXXX")"
+          report="$(realpath -e -- "$report")"
+          report_id="$(stat -c '%d:%i' -- "$report")"
+          readonly runner_temp report report_id
+          own_report() {
+            test -d "$report" && test ! -L "$report" &&
+            test "$(realpath -e -- "$report")" = "$report" &&
+            test "$(dirname -- "$report")" = "$runner_temp" &&
+            [[ "$(basename -- "$report")" == stove-unsigned-handoff.* ]] &&
+            test "$(stat -c '%d:%i' -- "$report")" = "$report_id"
+          }
+          cleanup_report(){
+            local rc=$?
+            trap - EXIT
+            if own_report && [[ -z "$(find "$report" -xdev -type l -print -quit)" ]] && own_report; then
+              timeout 20s rm -rf --one-file-system -- "$report" || rc=2
+              test ! -e "$report" && test ! -L "$report" || rc=2
+            else rc=2; fi
+            exit "$rc"
+          }
+          trap cleanup_report EXIT
+          own_report && verify_exact_bytes
+          # Known exact public-source APK; file-size-limited subprocess outputs.
+          (ulimit -f 2048; timeout 30s "$tools/aapt" dump badging "$apk" > "$report/badging" 2> "$report/aapt-error")
+          own_report && verify_exact_bytes
+          (ulimit -f 2048; timeout 30s "$analyzer" manifest print "$apk" > "$report/manifest.xml" 2> "$report/analyzer-error")
+          own_report && verify_exact_bytes
+          set +e
+          (ulimit -f 128; timeout 60s "$tools/apksigner" verify --min-sdk-version 24 "$apk" > "$report/signer" 2>&1)
+          rc=$?
+          set -e
+          test "$rc" = 1
+          own_report && verify_exact_bytes
+          python3 - "$apk" "$report" <<'PY'
+          import pathlib,re,stat,sys,xml.etree.ElementTree as ET,zipfile
+          path=pathlib.Path(sys.argv[1]);root=pathlib.Path(sys.argv[2])
+          def bounded(name,cap):
+              p=root/name; s=p.lstat()
+              assert stat.S_ISREG(s.st_mode) and 0<=s.st_size<=cap
+              with p.open("rb") as f:b=f.read(cap+1)
+              assert len(b)==s.st_size
+              return b
+          badging=bounded("badging",1048576).decode("utf-8").splitlines()
+          package=[x for x in badging if x.startswith("package:")]
+          assert len(package)==1 and re.match(r"^package: name='cn[.]levanll[.]stoveside' versionCode='11' versionName='1[.]0[.]10'(?:\s|$)",package[0])
+          assert badging.count("sdkVersion:'24'")==1 and badging.count("targetSdkVersion:'34'")==1
+          assert not any(x.startswith("application-debuggable") for x in badging)
+          bounded("aapt-error",1048576);bounded("analyzer-error",1048576)
+          manifest=ET.fromstring(bounded("manifest.xml",1048576))
+          a="{http://schemas.android.com/apk/res/android}"
+          assert manifest.tag=="manifest" and manifest.get("package")=="cn.levanll.stoveside"
+          assert manifest.get(a+"versionCode")=="11" and manifest.get(a+"versionName")=="1.0.10"
+          sdk=manifest.findall("uses-sdk")
+          assert len(sdk)==1 and sdk[0].get(a+"minSdkVersion")=="24" and sdk[0].get(a+"targetSdkVersion")=="34"
+          apps=manifest.findall("application")
+          assert len(apps)==1 and apps[0].get(a+"allowBackup")=="true"
+          assert apps[0].get(a+"debuggable") in (None,"false")
+          assert apps[0].get(a+"networkSecurityConfig") is None
+          providers=[p for p in apps[0].findall("provider") if p.get(a+"name")=="androidx.core.content.FileProvider"]
+          assert len(providers)==1 and providers[0].get(a+"authorities")=="cn.levanll.stoveside.fileprovider"
+          assert providers[0].get(a+"exported")=="false" and providers[0].get(a+"grantUriPermissions")=="true"
+          receiver=[r for r in apps[0].findall("receiver") if r.get(a+"name") in ("cn.levanll.stoveside.update.OriginalInstallStatusReceiver",".update.OriginalInstallStatusReceiver")]
+          assert len(receiver)==1 and receiver[0].get(a+"exported")=="false"
+          with zipfile.ZipFile(path) as archive:
+              names=archive.namelist()
+              assert len(names)==len(set(names))
+              assert sum(info.file_size for info in archive.infolist())<=128*1024*1024
+              assert archive.testzip() is None
+              assert not any(n.upper().startswith("META-INF/") and n.upper().endswith((".RSA",".DSA",".EC",".SF")) for n in names)
+              assert not any(n.lower().endswith((".key",".p12",".jks",".keystore",".pfx")) for n in names)
+              with path.open("rb") as stream:
+                  assert archive.start_dir>=16
+                  stream.seek(archive.start_dir-16)
+                  assert stream.read(16)!=b"APK Sig Block 42"
+          signer=bounded("signer",65536).decode("utf-8")
+          assert "DOES NOT VERIFY" in signer
+          PY
+          own_report && verify_exact_bytes
+          # Public repo Actions artifact is authenticated-download but not
+          # guaranteed owner-only. Contains solely the exact unsigned public
+          # source APK; no credentials, private keys, or production data.
+          printf 'apk=%s/%s\nsha=%s\nbytes=%s\n' "$(pwd -P)" "$apk" "$prior_sha" "$prior_bytes" >> "$GITHUB_OUTPUT"
+          printf 'STOVE_UNSIGNED_HANDOFF_APK_SHA256=%s\nSTOVE_UNSIGNED_HANDOFF_APK_BYTES=%s\n' "$prior_sha" "$prior_bytes"
+          echo STOVE_UNSIGNED_HANDOFF_UNSIGNED_CANDIDATE_ONLY=PASS
+      - name: One exact unsigned artifact, no release or tag
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stove-original-1.0.10-unsigned-0b78f936
+          path: ${{ steps.candidate.outputs.apk }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: false
+          include-hidden-files: false
+      - name: Confirm exact artifact source bytes and ID
+        shell: bash
+        env:
+          APK: ${{ steps.candidate.outputs.apk }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+          BYTES: ${{ steps.candidate.outputs.bytes }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test "$(git rev-parse 'HEAD^{tree}')" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test "$APK" = "$(pwd -P)/app/build/outputs/apk/release/app-release-unsigned.apk"
+          test "$SHA" = 5dd82c2c86b7fc21be16c366e149f9b7e17d7b5501e651e529ab8319fae0a53a
+          test "$BYTES" = 10556861
+          test -f "$APK" && test ! -L "$APK"
+          test "$(stat -c %s "$APK")" = "$BYTES"
+          actual="$(sha256sum -- "$APK")"; test "${actual%% *}" = "$SHA"
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          printf 'STOVE_UNSIGNED_HANDOFF_ARTIFACT_ID=%s\nSTOVE_UNSIGNED_HANDOFF_ARTIFACT_ZIP_SHA256=%s\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST"
+          echo STOVE_UNSIGNED_HANDOFF_ONE_UNSIGNED_ARTIFACT=PASS
