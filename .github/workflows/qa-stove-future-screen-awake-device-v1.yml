@@ -1,14 +1,14 @@
-name: StoveSide future screen-awake V2 actual API34 (isolated QA V3 diagnostic)
+name: StoveSide future screen-awake V2 actual API34 (isolated QA V5 diagnostic bundle)
 
 on:
   push:
-    branches: [qa/stove-future-screen-awake-device-v3-20261229]
+    branches: [qa/stove-future-screen-awake-device-v5-20261229]
 
 permissions: {}
 
 jobs:
   runtime:
-    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-future-screen-awake-device-v3-20261229' && github.run_attempt == '1'
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-future-screen-awake-device-v5-20261229' && github.run_attempt == '1'
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -27,16 +27,16 @@ jobs:
           uid="$(id -u)" || exit 2
           [[ "$uid" =~ ^[1-9][0-9]*$ ]]
           [[ "$AWAKE_QA_METHOD" == actualCookingScreenAwakeLifecycleAndNarrowUi ]]
-          echo FUTURE_AWAKE_DEVICE_V3_FRESH_METHOD=actualCookingScreenAwakeLifecycleAndNarrowUi
+          echo FUTURE_AWAKE_DEVICE_V5_FRESH_METHOD=actualCookingScreenAwakeLifecycleAndNarrowUi
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
           path: fixture
 
-      - name: Verify exact prior QA and current diagnostic-only three files
+      - name: Verify exact prior two QA ancestors and current diagnostic-only two files
         shell: bash
         working-directory: fixture
         run: |
@@ -50,8 +50,10 @@ jobs:
           from pathlib import Path
           base="0b78f93637decdaea8a752a14543fa6a9c0daa61"
           base_tree="2a8038fb91b07e95ce7c868686ee720877c4ac53"
-          prior="51a8e4b8e6cf40ec14460748033016dd587d8715"
-          prior_tree="ab3de6a9038eb460847f8bf0d757ad96aa64f068"
+          prior_v2="51a8e4b8e6cf40ec14460748033016dd587d8715"
+          prior_v2_tree="ab3de6a9038eb460847f8bf0d757ad96aa64f068"
+          prior="1a574266e31e9d222be2ef51362316c001a6442e"
+          prior_tree="46aa6a0d23cd5b1afa885872e6356b7b044c9ed6"
           product_tree="02486881e933131a78572c416c78c034e63fd242"
           head=os.environ["GITHUB_SHA"]
           def git(*args):
@@ -86,7 +88,9 @@ jobs:
           assert git("rev-parse","HEAD").decode().strip()==head
           assert git("rev-list","--parents","-n1","HEAD").decode().split()==[head,prior]
           assert git("rev-parse","HEAD^1^{tree}").decode().strip()==prior_tree
-          assert git("rev-list","--parents","-n1",prior).decode().split()==[prior,base]
+          assert git("rev-list","--parents","-n1",prior).decode().split()==[prior,prior_v2]
+          assert git("rev-parse",prior_v2+"^{tree}").decode().strip()==prior_v2_tree
+          assert git("rev-list","--parents","-n1",prior_v2).decode().split()==[prior_v2,base]
           assert git("rev-parse",base+"^{tree}").decode().strip()==base_tree
           assert git("status","--porcelain","--untracked-files=all")==b""
           old=entries(base); actual=entries(head)
@@ -107,16 +111,20 @@ jobs:
           workflow=".github/workflows/qa-stove-future-screen-awake-device-v1.yml"
           assert workflow not in old and workflow in actual
           expected[workflow]="5b934dcd3f6b196db9efb8dffe1d29ae190fd0c6"
-          prior_actual=entries(prior)
-          assert len(prior_actual)==264 and prior_actual==expected and hash_tree(prior_actual)==prior_tree
+          prior_v2_actual=entries(prior_v2)
+          assert len(prior_v2_actual)==264 and prior_v2_actual==expected and hash_tree(prior_v2_actual)==prior_v2_tree
           expected["app/src/androidTest/java/cn/levanll/stoveside/qa/FutureCookingAwakeDeviceTest.kt"]="aabb7d0c603bc683edcc122a8476e625a3176cb7"
           expected["scripts/qa_stove_future_awake_api34_v1.sh"]="d915c650d3a842c32eaad381ec8102a359b17daa"
+          expected[workflow]="5385d8d4ec9445392eb757a0ba93ae26987c2d5e"
+          prior_actual=entries(prior)
+          assert len(prior_actual)==264 and prior_actual==expected and hash_tree(prior_actual)==prior_tree
+          expected["scripts/qa_stove_future_awake_api34_v1.sh"]="dd6f1831c9ed29270939c32e66ad3b23269f4056"
           expected[workflow]=actual[workflow]  # exact workflow blob pinned externally with QA commit/tree
           assert len(actual)==264 and actual==expected
           assert hash_tree(actual)==git("rev-parse","HEAD^{tree}").decode().strip()
           assert old["app/build.gradle.kts"]=="276a5c2b7d16757177e7e86d208b0cb4f518429e"
           for path,sha in {**delta,"app/build.gradle.kts":expected["app/build.gradle.kts"],
-                           "app/src/androidTest/java/cn/levanll/stoveside/qa/FutureCookingAwakeDeviceTest.kt":"aabb7d0c603bc683edcc122a8476e625a3176cb7","scripts/qa_stove_future_awake_api34_v1.sh":"d915c650d3a842c32eaad381ec8102a359b17daa"}.items():
+                           "app/src/androidTest/java/cn/levanll/stoveside/qa/FutureCookingAwakeDeviceTest.kt":"aabb7d0c603bc683edcc122a8476e625a3176cb7","scripts/qa_stove_future_awake_api34_v1.sh":"dd6f1831c9ed29270939c32e66ad3b23269f4056"}.items():
               assert git("hash-object",path).decode().strip()==sha
           source=git("show",base+":app/build.gradle.kts").decode()
           assert source.count('        targetSdk = 34\n')==1
@@ -127,7 +135,7 @@ jobs:
               '    androidTestImplementation(composeBom)\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")\n'
           ).replace('            applicationIdSuffix = ".debug"\n','            // Isolated hosted synthetic QA only: use actual original application ID with debug signer.\n')
           assert overlay==Path("app/build.gradle.kts").read_text(encoding="utf-8")
-          print("FUTURE_AWAKE_DEVICE_V3_EXACT_PRODUCT_AND_QA_SCOPE=PASS")
+          print("FUTURE_AWAKE_DEVICE_V5_EXACT_PRODUCT_AND_QA_SCOPE=PASS")
           PY
           bash -n scripts/qa_stove_future_awake_api34_v1.sh
 
@@ -190,8 +198,8 @@ jobs:
                   timeout --kill-after=5s 30s rm -rf --one-file-system -- "$dir" || status=2
                   test ! -e "$dir" && test ! -L "$dir" || status=2
               else status=2; fi
-              if test "$status" = 0; then echo FUTURE_AWAKE_DEVICE_V3_METADATA_CLEANUP=PASS
-              else echo FUTURE_AWAKE_DEVICE_V3_METADATA_CLEANUP=HOLD; fi
+              if test "$status" = 0; then echo FUTURE_AWAKE_DEVICE_V5_METADATA_CLEANUP=PASS
+              else echo FUTURE_AWAKE_DEVICE_V5_METADATA_CLEANUP=HOLD; fi
               exit "$status"
           }
           trap cleanup_reports EXIT
@@ -311,7 +319,7 @@ jobs:
           printf 'QA_DEBUG_APK_SHA256=%s;%s\nQA_DEBUG_APK_BYTES=%s;%s\n' "$app_sha" "$test_sha" "$app_bytes" "$test_bytes"
           printf 'AWAKE_QA_APP_SHA=%s\nAWAKE_QA_TEST_SHA=%s\nAWAKE_QA_APP_BYTES=%s\nAWAKE_QA_TEST_BYTES=%s\nAWAKE_QA_DEBUG_CERT=%s\n' \
             "$app_sha" "$test_sha" "$app_bytes" "$test_bytes" "$cert" >> "$GITHUB_ENV"
-          echo FUTURE_AWAKE_DEVICE_V3_RUNTIME_BUILD_ACCEPTANCE=passed
+          echo FUTURE_AWAKE_DEVICE_V5_RUNTIME_BUILD_ACCEPTANCE=passed
       - name: Install official Android emulator and API 34 SDK system image
         shell: bash
         run: |
@@ -329,7 +337,7 @@ jobs:
         run: |
           set -euo pipefail
           test ! -L "fixture/scripts/qa_stove_future_awake_api34_v1.sh" || exit 2
-          [[ "$(git -C fixture hash-object "scripts/qa_stove_future_awake_api34_v1.sh")" == d915c650d3a842c32eaad381ec8102a359b17daa ]]
+          [[ "$(git -C fixture hash-object "scripts/qa_stove_future_awake_api34_v1.sh")" == dd6f1831c9ed29270939c32e66ad3b23269f4056 ]]
           bash "fixture/scripts/qa_stove_future_awake_api34_v1.sh"
 
       - name: Verify exact source remained unchanged after actual guest cleanup
@@ -345,4 +353,4 @@ jobs:
           test ! -L keystore/keystore.properties || exit 2
           test ! -e keystore/release.jks || exit 2
           test ! -L keystore/release.jks || exit 2
-          echo FUTURE_AWAKE_DEVICE_V3_EXACT_SOURCE_TERMINAL=PASS
+          echo FUTURE_AWAKE_DEVICE_V5_EXACT_SOURCE_TERMINAL=PASS

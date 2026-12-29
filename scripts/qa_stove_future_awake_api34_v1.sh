@@ -142,7 +142,7 @@ own_kvm() {
      "$(realpath -e -- /dev/kvm)" == /dev/kvm &&
      "$(stat -Lc "%d:%i:%t:%T" -- /dev/kvm)" == "$kvm_id" ]]
 }
-diagnostic() { printf 'FUTURE_AWAKE_DEVICE_V3_CLEANUP_DIAGNOSTIC_%s=%s\n' "$1" "$2"; }
+diagnostic() { printf 'FUTURE_AWAKE_DEVICE_V5_CLEANUP_DIAGNOSTIC_%s=%s\n' "$1" "$2"; }
 wait_ports_free() {
   timeout --kill-after=5s 90s python3 - <<'PY'
 import re, socket, time
@@ -209,8 +209,8 @@ def exclusive_bind():
 
 def emit(label, states, bound):
     for port in ports:
-        print(f"FUTURE_AWAKE_DEVICE_V3_CLEANUP_DIAGNOSTIC_PORT_{port}_{label}_STATE={states[port]}", flush=True)
-        print(f"FUTURE_AWAKE_DEVICE_V3_CLEANUP_DIAGNOSTIC_PORT_{port}_{label}_BIND={'YES' if bound[port] else 'NO'}", flush=True)
+        print(f"FUTURE_AWAKE_DEVICE_V5_CLEANUP_DIAGNOSTIC_PORT_{port}_{label}_STATE={states[port]}", flush=True)
+        print(f"FUTURE_AWAKE_DEVICE_V5_CLEANUP_DIAGNOSTIC_PORT_{port}_{label}_BIND={'YES' if bound[port] else 'NO'}", flush=True)
 
 first = True
 while True:
@@ -225,11 +225,11 @@ while True:
     passed = all(bound[p] and states[p] in {"NONE", "TIME_WAIT_ONLY"} for p in ports)
     if passed and now < deadline:
         emit("TERMINAL", states, bound)
-        print("FUTURE_AWAKE_DEVICE_V3_CLEANUP_DIAGNOSTIC_PORT_WAIT=YES", flush=True)
+        print("FUTURE_AWAKE_DEVICE_V5_CLEANUP_DIAGNOSTIC_PORT_WAIT=YES", flush=True)
         raise SystemExit(0)
     if now >= deadline:
         emit("TERMINAL", states, bound)
-        print("FUTURE_AWAKE_DEVICE_V3_CLEANUP_DIAGNOSTIC_PORT_WAIT=NO", flush=True)
+        print("FUTURE_AWAKE_DEVICE_V5_CLEANUP_DIAGNOSTIC_PORT_WAIT=NO", flush=True)
         raise SystemExit(2)
     time.sleep(min(1, deadline - now))
 PY
@@ -378,15 +378,15 @@ cleanup() {
   diagnostic SCRATCH_ABSENT "$scratch_absent_gate"
   if [[ "$clean" == true ]]; then
     diagnostic CLEANUP YES
-    echo FUTURE_AWAKE_DEVICE_V3_CLEANUP=passed
+    echo FUTURE_AWAKE_DEVICE_V5_CLEANUP=passed
   else
     diagnostic CLEANUP NO
-    echo FUTURE_AWAKE_DEVICE_V3_CLEANUP=HOLD
+    echo FUTURE_AWAKE_DEVICE_V5_CLEANUP=HOLD
     status=1
   fi
   if [[ "$status" == 0 && "$clean" == true ]]; then
     diagnostic FINAL_GATE YES
-    echo FUTURE_AWAKE_DEVICE_V3_FINAL_GATE=passed
+    echo FUTURE_AWAKE_DEVICE_V5_FINAL_GATE=passed
   fi
   exit "$status"
 }
@@ -423,11 +423,11 @@ if [[ "$AWAKE_QA_METHOD" == actualCookingScreenAwakeLifecycleAndNarrowUi ]]; the
   host_memory="$(memory_pair < /proc/meminfo)" || exit 2
   IFS=';' read -r host_total host_available extra <<< "$host_memory"
   [[ "$host_total" =~ ^[1-9][0-9]{0,8}$ && "$host_available" =~ ^[1-9][0-9]{0,8}$ && -z "$extra" ]]
-  printf 'FUTURE_AWAKE_DEVICE_V3_HOST_MEMORY_KIB=%s;%s\n' "$host_total" "$host_available"
-  (( host_available >= 6*1024*1024 )) || { echo FUTURE_AWAKE_DEVICE_V3_HOST_MEMORY=HOLD; exit 2; }
-  echo FUTURE_AWAKE_DEVICE_V3_HOST_MEMORY=PASS
+  printf 'FUTURE_AWAKE_DEVICE_V5_HOST_MEMORY_KIB=%s;%s\n' "$host_total" "$host_available"
+  (( host_available >= 6*1024*1024 )) || { echo FUTURE_AWAKE_DEVICE_V5_HOST_MEMORY=HOLD; exit 2; }
+  echo FUTURE_AWAKE_DEVICE_V5_HOST_MEMORY=PASS
   memory_args=(-memory 3072)
-  echo FUTURE_AWAKE_DEVICE_V3_AVD_MEMORY_REQUEST_MB=3072
+  echo FUTURE_AWAKE_DEVICE_V5_AVD_MEMORY_REQUEST_MB=3072
 else
   exit 2
 fi
@@ -439,7 +439,7 @@ for _ in {1..10}; do
   sleep 0.5
 done
 [[ -n "$identity" ]] && same_process || exit 2
-echo FUTURE_AWAKE_DEVICE_V3_OWNED_PROCESS_GROUP=PASS
+echo FUTURE_AWAKE_DEVICE_V5_OWNED_PROCESS_GROUP=PASS
 booted=0
 deadline=$((SECONDS + 360))
 while (( SECONDS < deadline )); do
@@ -466,7 +466,7 @@ printf 'QA_ANDROID_API=%s\nQA_ANDROID_HARDWARE=%s\nQA_ANDROID_MODEL=%s\nQA_ANDRO
 [[ "$fingerprint" == google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys ]]
 echo ANDROID_API34_BOOT=passed
 
-stage() { printf 'FUTURE_AWAKE_DEVICE_V3_PREFLIGHT=%s\n' "$1"; }
+stage() { printf 'FUTURE_AWAKE_DEVICE_V5_PREFLIGHT=%s\n' "$1"; }
 shell() { timeout --kill-after=5s 20s "$adb" -s "$serial" shell "$@" 2>/dev/null | tr -d '\r'; }
 owned_now() {
     local found property
@@ -507,7 +507,7 @@ shell settings put global mobile_data 0 >/dev/null
 owned_now
 global_mobile_data="$(shell settings get global mobile_data)"
 [[ "$global_mobile_data" == 0 ]]
-echo FUTURE_AWAKE_DEVICE_V3_GLOBAL_MOBILE_DATA_READBACK=ZERO
+echo FUTURE_AWAKE_DEVICE_V5_GLOBAL_MOBILE_DATA_READBACK=ZERO
 owned_now
 offline() {
     local a m w d
@@ -560,20 +560,20 @@ readiness() {
     stage OFFLINE_READ_AIRPLANE
     a="$(poll_shell settings get global airplane_mode_on)" || return 2
     if test "$a" = 1; then aok=YES; fi
-    printf 'FUTURE_AWAKE_DEVICE_V3_OFFLINE_AIRPLANE=%s\n' "$aok"
+    printf 'FUTURE_AWAKE_DEVICE_V5_OFFLINE_AIRPLANE=%s\n' "$aok"
     stage OFFLINE_READ_MOBILE_DATA
     m="$(poll_shell settings get global mobile_data)" || return 2
     if test "$m" = 0; then mok=YES; fi
-    printf 'FUTURE_AWAKE_DEVICE_V3_OFFLINE_MOBILE_DATA=%s\n' "$mok"
+    printf 'FUTURE_AWAKE_DEVICE_V5_OFFLINE_MOBILE_DATA=%s\n' "$mok"
     stage OFFLINE_READ_WIFI
     w="$(poll_shell cmd wifi status)" || return 2
     if grep -qi 'Wifi is disabled' <<< "$w"; then wok=YES; else rc=$?; test "$rc" = 1 || return 2; fi
-    printf 'FUTURE_AWAKE_DEVICE_V3_OFFLINE_WIFI=%s\n' "$wok"
+    printf 'FUTURE_AWAKE_DEVICE_V5_OFFLINE_WIFI=%s\n' "$wok"
     stage OFFLINE_READ_DEFAULT_NETWORK
     d="$(poll_shell dumpsys connectivity)" || return 2
     normalized="$(printf '%s\n' "$d" | sed 's/^[[:space:]]*//')" || return 2
     if grep -Fxq 'Active default network: none' <<< "$normalized"; then dok=YES; else rc=$?; test "$rc" = 1 || return 2; fi
-    printf 'FUTURE_AWAKE_DEVICE_V3_OFFLINE_DEFAULT_NETWORK=%s\n' "$dok"
+    printf 'FUTURE_AWAKE_DEVICE_V5_OFFLINE_DEFAULT_NETWORK=%s\n' "$dok"
     poll_owned || return 2
     test "$SECONDS" -lt "$end" || return 2
     if test "$aok" = YES && test "$mok" = YES && test "$wok" = YES && test "$dok" = YES; then
@@ -585,20 +585,20 @@ stable=0
 while test "$SECONDS" -lt "$end"; do
     if readiness; then
         stable=$((stable+1))
-        printf 'FUTURE_AWAKE_DEVICE_V3_OFFLINE_STABLE_COUNT=%s\n' "$stable"
+        printf 'FUTURE_AWAKE_DEVICE_V5_OFFLINE_STABLE_COUNT=%s\n' "$stable"
         if test "$stable" = 2; then break; fi
     else
         rc=$?
-        if test "$rc" != 1; then echo FUTURE_AWAKE_DEVICE_V3_OFFLINE_READINESS=COMMAND_OR_OWNER_HOLD; exit 2; fi
+        if test "$rc" != 1; then echo FUTURE_AWAKE_DEVICE_V5_OFFLINE_READINESS=COMMAND_OR_OWNER_HOLD; exit 2; fi
         stable=0
-        echo FUTURE_AWAKE_DEVICE_V3_OFFLINE_READINESS=UNREADY
+        echo FUTURE_AWAKE_DEVICE_V5_OFFLINE_READINESS=UNREADY
     fi
     test "$SECONDS" -lt "$end" || exit 2
     sleep 1
 done
 test "$stable" = 2
 test "$SECONDS" -lt "$end"
-echo FUTURE_AWAKE_DEVICE_V3_OWNED_OFFLINE=PASS
+echo FUTURE_AWAKE_DEVICE_V5_OWNED_OFFLINE=PASS
 if [[ "$AWAKE_QA_METHOD" == actualCookingScreenAwakeLifecycleAndNarrowUi ]]; then
   # Read-only margin gate on the same owned offline guest. No retry
   # after shell/fork, owner, offline or parse errors. Await only
@@ -608,26 +608,26 @@ if [[ "$AWAKE_QA_METHOD" == actualCookingScreenAwakeLifecycleAndNarrowUi ]]; the
   mem_stable=0
   mem_attempts=0
   while (( SECONDS < mem_deadline && mem_attempts < 5 )); do
-    readiness || { echo FUTURE_AWAKE_DEVICE_V3_RESOURCE_OWNER_OR_OFFLINE=HOLD; exit 2; }
+    readiness || { echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_OWNER_OR_OFFLINE=HOLD; exit 2; }
     mem_attempts=$((mem_attempts+1))
-    guest_memory_raw="$(poll_shell cat /proc/meminfo)" || { echo FUTURE_AWAKE_DEVICE_V3_RESOURCE_COMMAND=HOLD; exit 2; }
-    guest_memory="$(memory_pair <<< "$guest_memory_raw")" || { echo FUTURE_AWAKE_DEVICE_V3_RESOURCE_PARSE=HOLD; exit 2; }
+    guest_memory_raw="$(poll_shell cat /proc/meminfo)" || { echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_COMMAND=HOLD; exit 2; }
+    guest_memory="$(memory_pair <<< "$guest_memory_raw")" || { echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_PARSE=HOLD; exit 2; }
     IFS=';' read -r guest_total guest_available extra <<< "$guest_memory"
     [[ "$guest_total" =~ ^[1-9][0-9]{0,8}$ && "$guest_available" =~ ^[1-9][0-9]{0,8}$ && -z "$extra" ]]
-    printf 'FUTURE_AWAKE_DEVICE_V3_GUEST_MEMORY_KIB=%s;%s;%s\n' "$mem_attempts" "$guest_total" "$guest_available"
-    readiness || { echo FUTURE_AWAKE_DEVICE_V3_RESOURCE_OWNER_OR_OFFLINE=HOLD; exit 2; }
-    (( guest_total >= 2500*1024 )) || { echo FUTURE_AWAKE_DEVICE_V3_RESOURCE_TOTAL=HOLD; exit 2; }
+    printf 'FUTURE_AWAKE_DEVICE_V5_GUEST_MEMORY_KIB=%s;%s;%s\n' "$mem_attempts" "$guest_total" "$guest_available"
+    readiness || { echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_OWNER_OR_OFFLINE=HOLD; exit 2; }
+    (( guest_total >= 2500*1024 )) || { echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_TOTAL=HOLD; exit 2; }
     if (( guest_available >= 512*1024 )); then
       mem_stable=$((mem_stable+1))
       if (( mem_stable == 2 )); then break; fi
     else
       mem_stable=0
     fi
-    (( SECONDS < mem_deadline )) || { echo FUTURE_AWAKE_DEVICE_V3_RESOURCE_DEADLINE=HOLD; exit 2; }
+    (( SECONDS < mem_deadline )) || { echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_DEADLINE=HOLD; exit 2; }
     sleep 2
   done
-  (( mem_stable == 2 && SECONDS < mem_deadline )) || { echo FUTURE_AWAKE_DEVICE_V3_RESOURCE_READY=HOLD; exit 2; }
-  echo FUTURE_AWAKE_DEVICE_V3_RESOURCE_READY=PASS
+  (( mem_stable == 2 && SECONDS < mem_deadline )) || { echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_READY=HOLD; exit 2; }
+  echo FUTURE_AWAKE_DEVICE_V5_RESOURCE_READY=PASS
 fi
 # Fresh owned guest display configuration, not product state. Longer test
 # idle timeout avoids hardware/display assertions while observing only flags.
@@ -653,17 +653,17 @@ display_config() {
      "$font" == 2.0 && "$idle" == 600000 ]] || return 1
   owned_now && offline
 }
-display_config || { echo FUTURE_AWAKE_DEVICE_V3_DISPLAY_CONFIG=HOLD; exit 2; }
-echo FUTURE_AWAKE_DEVICE_V3_DISPLAY_CONFIG=PASS
+display_config || { echo FUTURE_AWAKE_DEVICE_V5_DISPLAY_CONFIG=HOLD; exit 2; }
+echo FUTURE_AWAKE_DEVICE_V5_DISPLAY_CONFIG=PASS
 # Fresh exact original ID with ephemeral debug signer only; no real data, current timer,
 # external network, release signer, install/update on user device or publication.
 for pkg in cn.levanll.stoveside cn.levanll.stoveside.test cn.levanll.stoveside.debug cn.levanll.stoveside.debug.test cn.levanll.stoveside.next cn.levanll.stoveside.next.test cn.levanll.stoveside.next.debug cn.levanll.stoveside.next.debug.test; do
-  printf 'FUTURE_AWAKE_DEVICE_V3_ABSENCE_CHECK=%s\n' "$pkg"
-  existing="$(timeout --kill-after=5s 12s "$adb" -s "$serial" shell pm list packages -u "$pkg" | tr -d '\r')" || { printf 'FUTURE_AWAKE_DEVICE_V3_ABSENCE_COMMAND_HOLD=%s\n' "$pkg"; exit 2; }
+  printf 'FUTURE_AWAKE_DEVICE_V5_ABSENCE_CHECK=%s\n' "$pkg"
+  existing="$(timeout --kill-after=5s 12s "$adb" -s "$serial" shell pm list packages -u "$pkg" | tr -d '\r')" || { printf 'FUTURE_AWAKE_DEVICE_V5_ABSENCE_COMMAND_HOLD=%s\n' "$pkg"; exit 2; }
   if grep -Fxq "package:$pkg" <<< "$existing"; then echo PACKAGE_ALREADY_PRESENT; exit 1; else
       test "$?" = 1 || exit 2
   fi
-  printf 'FUTURE_AWAKE_DEVICE_V3_ABSENT=%s\n' "$pkg"
+  printf 'FUTURE_AWAKE_DEVICE_V5_ABSENT=%s\n' "$pkg"
 done
 app=fixture/app/build/outputs/apk/debug/app-debug.apk
 test_apk=fixture/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
@@ -693,7 +693,7 @@ verify_local_pair() {
     verify_exact_apk "$test_apk" "$test_hash" "$test_bytes"
 }
 verify_local_pair || exit 2
-printf 'FUTURE_AWAKE_DEVICE_V3_LOCAL_PINNED_PAIR=%s;%s;%s;%s;%s\n' "$app_hash" "$test_hash" "$app_bytes" "$test_bytes" "$debug_cert"
+printf 'FUTURE_AWAKE_DEVICE_V5_LOCAL_PINNED_PAIR=%s;%s;%s;%s;%s\n' "$app_hash" "$test_hash" "$app_bytes" "$test_bytes" "$debug_cert"
 install_exact() {
     local output matched
     owned_now && offline && verify_local_pair || return 1
@@ -767,8 +767,8 @@ verify_installed() {
         verify_local_pair && verify_exact_apk "$scratch/installed.apk" "$expected" "$bytes" || return 1
         after="$(installed_observation "$pkg" "$bytes")" || return 1
         [[ "$after" == "$before" ]] || return 1
-        printf 'FUTURE_AWAKE_DEVICE_V3_INSTALLED_SHA256=%s:%s\n' "$pkg" "$expected"
-        printf 'FUTURE_AWAKE_DEVICE_V3_INSTALLED_BYTES=%s:%s\n' "$pkg" "$bytes"
+        printf 'FUTURE_AWAKE_DEVICE_V5_INSTALLED_SHA256=%s:%s\n' "$pkg" "$expected"
+        printf 'FUTURE_AWAKE_DEVICE_V5_INSTALLED_BYTES=%s:%s\n' "$pkg" "$bytes"
         own_scratch || return 1
         rm -f -- "$scratch/installed.apk" || return 1
         test ! -e "$scratch/installed.apk" || return 1
@@ -796,7 +796,7 @@ offline
 shell input keyevent KEYCODE_WAKEUP >/dev/null
 shell wm dismiss-keyguard >/dev/null
 owned_now && offline && display_config
-echo FUTURE_AWAKE_DEVICE_V3_ADMISSION=passed
+echo FUTURE_AWAKE_DEVICE_V5_ADMISSION=passed
 case "$AWAKE_QA_METHOD" in
   actualCookingScreenAwakeLifecycleAndNarrowUi) ;;
   *) exit 2 ;;
@@ -809,7 +809,7 @@ for test_case in "${cases[@]}"; do
   own_scratch
   IFS='#' read -r test_class method extra <<< "$test_case"
   [[ -n "$test_class" && -n "$method" && -z "$extra" ]]
-  echo "FUTURE_AWAKE_DEVICE_V3_METHOD_START=$method"
+  echo "FUTURE_AWAKE_DEVICE_V5_METHOD_START=$method"
   log="$scratch/$method.log"
   test ! -e "$log" || exit 2
   test ! -L "$log" || exit 2
@@ -825,7 +825,7 @@ for test_case in "${cases[@]}"; do
   codes=("${PIPESTATUS[@]}")
   set -e
   [[ "$(wc -c < "$log")" -le 65536 ]]
-  printf 'FUTURE_AWAKE_DEVICE_V3_METHOD_EXIT=%s:%s:%s\n' "$method" "${codes[0]}" "${codes[1]}"
+  printf 'FUTURE_AWAKE_DEVICE_V5_METHOD_EXIT=%s:%s:%s\n' "$method" "${codes[0]}" "${codes[1]}"
   [[ "${#codes[@]}" == 2 ]]
   python3 - "$log" "$test_class" "$method" "${codes[0]}" "${codes[1]}" <<'PY'
 import os, re, sys
@@ -848,42 +848,19 @@ def parse(lines, command_exit, stream_exit, emit):
     bundle={}; state="before"; markers=[]; sequence=[]; results=[]
     stack_lines=[]; collecting_stack=False
     result_stream=False
-    prompt_reasons={"OWNER","MESSAGE_UNIQUE","MESSAGE_LABEL","ALLOW_UNIQUE","DENY_UNIQUE",
-        "ALLOW_ENABLED","ALLOW_CLICKABLE","ALLOW_LABEL","DENY_LABEL","ALLOW_BOUNDS",
-        "DENY_BOUNDS","MESSAGE_BOUNDS","BUTTON_OVERLAP","STALE"}
-    return_reasons={"APP_NOT_FOREGROUND","NOT_GRANTED"}
     diagnostic_prefix="java.lang.IllegalStateException: Bounded witness not met: PERMISSION_DIAG_V3:"
-    def permission_diagnostic(code):
-        # Only the exact selected test's actual failure bundle and last two
-        # stages may produce a fixed categorical timeout receipt. No raw data.
-        identity={"class":cls,"test":method,"numtests":"1","current":"1","id":"AndroidJUnitRunner"}
-        if (code!="-2" or state!="running" or markers!=expected[:2] or
-                not set(identity)<=set(bundle)<=set(identity)|{"stack","stream"} or
-                any(bundle.get(k)!=v for k,v in identity.items())):
-            return None
-        stack=bundle.get("stack","")
-        if not stack.startswith(diagnostic_prefix):
-            return None
-        phase,sep,reason=stack.removeprefix(diagnostic_prefix).partition(":")
-        if not sep or not ((phase=="PROMPT_GATE" and reason in prompt_reasons) or
-                           (phase=="RETURN_GATE" and reason in return_reasons)):
-            return None
-        return phase+":"+reason
     def failure_receipt(code):
         # Fixed status/marker and structural exception type/fixture line only.
         if not emit: return
         if code not in ("-1","-2","-3","-4","-5","ABORT","MALFORMED","PROCESS_EXIT"):
             code="OTHER"
-        diagnostic=permission_diagnostic(code)
-        if diagnostic is not None:
-            print("FUTURE_AWAKE_DEVICE_V3_PERMISSION_TIMEOUT="+method+":"+diagnostic,flush=True)
         stack=bundle.get("stack","")
         kind=re.match(r"([A-Za-z_$][A-Za-z0-9_.$]{0,159}(?:Exception|Error|Failure))(?::|$)",stack)
         frame=re.compile(r"^\s*at cn\.levanll\.stoveside\.qa\.FutureCookingAwakeDeviceTest(?:[.$][A-Za-z0-9_$]+)+\(FutureCookingAwakeDeviceTest\.kt:([1-9][0-9]{0,4})\)\s*$")
         direct=re.compile(r"^\s*at "+re.escape(expected_class+"."+expected_method)+r"\(FutureCookingAwakeDeviceTest\.kt:([1-9][0-9]{0,4})\)\s*$")
         f=next((m for line in stack_lines[1:] if (m:=frame.fullmatch(line))),None)
         d=next((m for line in stack_lines[1:] if (m:=direct.fullmatch(line))),None)
-        print("FUTURE_AWAKE_DEVICE_V3_FAILURE_RECEIPT="+method+":"+code+":"+state+":"+
+        print("FUTURE_AWAKE_DEVICE_V5_FAILURE_RECEIPT="+method+":"+code+":"+state+":"+
             (markers[-1] if markers else "NONE")+":"+(kind.group(1) if kind else "UNKNOWN")+":"+
             (f.group(1) if f else "UNKNOWN")+":"+(d.group(1) if d else "UNKNOWN"),flush=True)
     def require(condition, code="MALFORMED"):
@@ -917,7 +894,7 @@ def parse(lines, command_exit, stream_exit, emit):
                 marker=bundle["future_awake"]
                 require(len(markers)<len(expected) and marker==expected[len(markers)])
                 markers.append(marker); sequence.append("marker:"+marker)
-                if emit: print("FUTURE_AWAKE_DEVICE_V3_STAGE="+method+":"+marker,flush=True)
+                if emit: print("FUTURE_AWAKE_DEVICE_V5_STAGE="+method+":"+marker,flush=True)
             elif code in ("1","0"):
                 require(required_keys<=set(bundle)<=required_keys|{"stream"} and
                     (bundle["class"],bundle["test"],bundle["numtests"],bundle["current"],bundle["id"])==
@@ -952,6 +929,127 @@ def parse(lines, command_exit, stream_exit, emit):
         sequence==["status:1"]+["marker:"+x for x in expected]+["status:0","stream","ok","result:-1"])
     require(lines.count("OK (1 test)")==1)
     require(command_exit=="0" and stream_exit=="0","PROCESS_EXIT")
+
+def permission_failure_category(lines, command_exit, stream_exit):
+    # Separate diagnostic-only evidence decoder. Never used to admit success.
+    # The raw input is already strictly UTF-8, NUL-free and <=64 KiB.
+    # Only an actual complete selected-test -2 bundle owns a stack; repeated
+    # copies in JUnit stream/terminal text cannot supply the category.
+    class Refused(Exception): pass
+    def insist(condition):
+        if not condition: raise Refused()
+    identity={"class":cls,"test":method,"numtests":"1","current":"1","id":"AndroidJUnitRunner"}
+    prompt={"OWNER","MESSAGE_UNIQUE","MESSAGE_LABEL","ALLOW_UNIQUE","DENY_UNIQUE",
+            "ALLOW_ENABLED","ALLOW_CLICKABLE","ALLOW_LABEL","DENY_LABEL","ALLOW_BOUNDS",
+            "DENY_BOUNDS","MESSAGE_BOUNDS","BUTTON_OVERLAP","STALE"}
+    returned={"APP_NOT_FOREGROUND","NOT_GRANTED"}
+    prefix="java.lang.IllegalStateException: Bounded witness not met: PERMISSION_DIAG_V3:"
+    token="PERMISSION_DIAG_V3:"
+    bad=("process crashed","test run failed","instrumentation_failed:",
+         "instrumentation_aborted:","skipped","ignored",
+         "instrumentation_result: shortmsg=","instrumentation_result: longmsg=")
+    def category(text):
+        insist(text.startswith(prefix))
+        phase,sep,reason=text.removeprefix(prefix).partition(":")
+        insist(sep and ((phase=="PROMPT_GATE" and reason in prompt) or
+                        (phase=="RETURN_GATE" and reason in returned)))
+        return phase+":"+reason
+    try:
+        insist(command_exit=="0" and stream_exit=="0")
+        state="before"; bundle={}; field=None; markers=[]; stack=[]; copies=[]
+        authority=None; terminal_failures=0; terminal_counts=0
+        def copy_if_present(text):
+            if token in text:
+                # A complete duplicate is not an authoritative field.
+                # Unknown or conflicting copies fail closed rather than vote.
+                copies.append(category(text.strip()))
+        for line in lines:
+            folded=line.casefold()
+            insist(not any(x in folded for x in bad))
+            # Inspect summary-shaped tokens before routing *all* lines,
+            # including structured field values and arbitrary continuations.
+            # A success summary anywhere contradicts the selected -2.
+            # Failure/count summaries count only as direct canonical terminal
+            # lines, exactly once each; stream copies never count.
+            if re.search(r"ok\s*\(",line,re.I):
+                raise Refused()
+            if re.search(r"failures\s*!+",line,re.I):
+                insist(state=="terminal" and line=="FAILURES!!!" and terminal_failures==terminal_counts==0)
+                terminal_failures=1
+                continue
+            if re.search(r"tests\s+run|(?:failures|errors|skips)\s*:",line,re.I):
+                insist(state=="terminal" and terminal_failures==1 and terminal_counts==0 and
+                       re.fullmatch(r"Tests run: 1, {1,2}Failures: 1",line))
+                terminal_counts=1
+                continue
+            if line.startswith("INSTRUMENTATION_STATUS: "):
+                insist(state in ("before","running"))
+                key,sep,value=line.removeprefix("INSTRUMENTATION_STATUS: ").partition("=")
+                insist(sep and key in set(identity)|{"future_awake","stack","stream"} and key not in bundle)
+                bundle[key]=value; field=key
+                if key=="stack":
+                    insist(state=="running" and markers==expected[:2])
+                    stack=[value]
+                elif key=="stream":
+                    copy_if_present(value)
+                else:
+                    insist(token not in value)
+            elif line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+                code=line.removeprefix("INSTRUMENTATION_STATUS_CODE: ")
+                insist(state in ("before","running"))
+                if code=="1":
+                    insist(state=="before" and set(identity)<=set(bundle)<=set(identity)|{"stream"} and
+                           all(bundle[k]==v for k,v in identity.items()))
+                    state="running"
+                elif code=="2":
+                    insist(state=="running" and set(bundle)=={"future_awake"} and
+                           len(markers)<2 and bundle["future_awake"]==expected[len(markers)])
+                    markers.append(bundle["future_awake"])
+                elif code=="-2":
+                    insist(state=="running" and authority is None and markers==expected[:2] and
+                           set(identity)|{"stack"}<=set(bundle)<=set(identity)|{"stack","stream"} and
+                           all(bundle[k]==v for k,v in identity.items()))
+                    insist(stack and stack[0]==bundle["stack"])
+                    authority=category(stack[0])
+                    # Fixture is pinned, including the exact throw and direct test
+                    # sites. The settlement call is either exact phase's source
+                    # line; allow only its own bounded source expression span.
+                    phase=authority.partition(":")[0]
+                    wanted=(range(510,516) if phase=="PROMPT_GATE" else range(523,534))
+                    frame=re.compile(r"^\s*at "+re.escape(cls)+
+                                     r"\.(await|settlePermission|"+re.escape(method)+
+                                     r")\(FutureCookingAwakeDeviceTest\.kt:([0-9]{1,5})\)\s*$")
+                    found=[(match[1],int(match[2])) for row in stack[1:] if (match:=frame.fullmatch(row))]
+                    insist(len(found)==3 and found[0]==("await",92) and
+                           found[1][0]=="settlePermission" and found[1][1] in wanted and
+                           found[2]==(method,553))
+                    state="failed"
+                else: raise Refused()
+                bundle={}; field=None; stack=[]
+            elif line.startswith("INSTRUMENTATION_RESULT: "):
+                insist(state=="failed" and not bundle and line=="INSTRUMENTATION_RESULT: stream=")
+                state="terminal"; field=None
+            elif line.startswith("INSTRUMENTATION_CODE: "):
+                insist(state=="terminal" and terminal_failures==terminal_counts==1 and
+                       line=="INSTRUMENTATION_CODE: -1")
+                state="done"
+            elif line.startswith("INSTRUMENTATION_"):
+                raise Refused()
+            elif state=="terminal":
+                copy_if_present(line)
+            elif field=="stack":
+                insist(token not in line)
+                stack.append(line)
+            elif field=="stream":
+                copy_if_present(line)
+            else:
+                insist(not line.strip())
+        insist(state=="done" and not bundle and authority is not None and
+               all(copy==authority for copy in copies))
+        return authority
+    except Refused:
+        return None
+
 
 def parser_fixtures():
     # Exact in-memory test protocol only; no fabricated actual stage output.
@@ -988,44 +1086,99 @@ def parser_fixtures():
         try: parse(good,*exits,False)
         except Gate: continue
         raise RuntimeError("NONZERO_PARSER_FIXTURE_ACCEPTED")
-    # Diagnostics only on the exact failed permission stage, never as PASS.
-    import contextlib, io
+    # Complete, selected failure-bundle diagnosis. Copies outside the
+    # authoritative stack are deliberately present like AndroidJUnitRunner.
     first_two=fields+["INSTRUMENTATION_STATUS_CODE: 1"]
     for marker in expected[:2]:
         first_two+=["INSTRUMENTATION_STATUS: future_awake="+marker,"INSTRUMENTATION_STATUS_CODE: 2"]
-    prefix="INSTRUMENTATION_STATUS: stack=java.lang.IllegalStateException: Bounded witness not met: PERMISSION_DIAG_V3:"
-    diagnostic_line="FUTURE_AWAKE_DEVICE_V3_PERMISSION_TIMEOUT="+method+":"
-    def failed_output(transcript):
-        capture=io.StringIO()
-        with contextlib.redirect_stdout(capture):
-            try: parse(transcript,"0","0",True)
-            except Gate: pass
-            else: raise RuntimeError("DIAGNOSTIC_FAILURE_ACCEPTED")
-        output=capture.getvalue().splitlines()
-        assert not any("METHOD_PASS=" in row for row in output)
-        return [row for row in output if row.startswith(diagnostic_line)]
+    prefix="java.lang.IllegalStateException: Bounded witness not met: PERMISSION_DIAG_V3:"
+    stack_key="INSTRUMENTATION_STATUS: stack="
+    code="-2"
+    def actual_failure(diag,duplicate=True):
+        line="510" if diag.startswith("PROMPT_GATE:") else "523"
+        frames=["\tat "+cls+".await(FutureCookingAwakeDeviceTest.kt:92)",
+                "\tat "+cls+".await$default(FutureCookingAwakeDeviceTest.kt:86)",
+                "\tat "+cls+".settlePermission(FutureCookingAwakeDeviceTest.kt:"+line+")",
+                "\tat "+cls+"."+method+"(FutureCookingAwakeDeviceTest.kt:553)"]
+        copy=[prefix+diag,*frames] if duplicate else []
+        # AOSP instrumentation emits alphabetically sorted status keys; stream
+        # and test can follow stack and its multiline stacktrace.
+        return first_two+fields[:1]+fields[2:5]+[stack_key+prefix+diag,*frames,
+             "INSTRUMENTATION_STATUS: stream=",*copy,fields[1],"INSTRUMENTATION_STATUS_CODE: "+code,
+             "INSTRUMENTATION_RESULT: stream=","","Time: 1.234","There was 1 failure:",
+             "1) "+method+"("+cls+")",*copy,"","FAILURES!!!","Tests run: 1,  Failures: 1","","INSTRUMENTATION_CODE: -1"]
+    def reject_acceptance(transcript):
+        try: parse(transcript,"0","0",False)
+        except Gate: return
+        raise RuntimeError("DIAGNOSTIC_FAILURE_ACCEPTED")
     for phase,reasons in (("PROMPT_GATE",("OWNER","MESSAGE_UNIQUE","MESSAGE_LABEL","ALLOW_UNIQUE",
                 "DENY_UNIQUE","ALLOW_ENABLED","ALLOW_CLICKABLE","ALLOW_LABEL","DENY_LABEL",
                 "ALLOW_BOUNDS","DENY_BOUNDS","MESSAGE_BOUNDS","BUTTON_OVERLAP","STALE")),
             ("RETURN_GATE",("APP_NOT_FOREGROUND","NOT_GRANTED"))):
         for reason in reasons:
             diag=phase+":"+reason
-            assert failed_output(first_two+fields+[prefix+diag,"INSTRUMENTATION_STATUS_CODE: -2"])==[diagnostic_line+diag]
-    valid=prefix+"PROMPT_GATE:OWNER"
-    malformed=[
-        first_two+fields+[prefix+"PROMPT_GATE:OWNER:EXTRA","INSTRUMENTATION_STATUS_CODE: -2"],
-        first_two+fields+[prefix+"RETURN_GATE:OWNER","INSTRUMENTATION_STATUS_CODE: -2"],
-        first_two+fields+[prefix+"PROMPT_GATE:NOT_OBSERVED","INSTRUMENTATION_STATUS_CODE: -2"],
-        first_two+fields+[valid,"INSTRUMENTATION_STATUS_CODE: -3"],
-        first_two+fields+[valid,valid,"INSTRUMENTATION_STATUS_CODE: -2"],
-        first_two+fields[1:]+[valid,"INSTRUMENTATION_STATUS_CODE: -2"],
-        fields+["INSTRUMENTATION_STATUS_CODE: 1"]+fields+[valid,"INSTRUMENTATION_STATUS_CODE: -2"],
-        good[:7]+["PERMISSION_DIAG_V3:PROMPT_GATE:OWNER"]+good[7:],
-        first_two+fields+[valid,"INSTRUMENTATION_STATUS_CODE: 0"],
+            for duplicate in (False,True):
+                transcript=actual_failure(diag,duplicate)
+                reject_acceptance(transcript)
+                assert permission_failure_category(transcript,"0","0")==diag
+    valid=actual_failure("PROMPT_GATE:OWNER")
+    def replace_first(seq,old,new):
+        seq=list(seq);seq[seq.index(old)]=new;return seq
+    authoritative=stack_key+prefix+"PROMPT_GATE:OWNER"
+    bad=[
+        replace_first(valid,authoritative,stack_key+prefix+"PROMPT_GATE:OWNER:EXTRA"),
+        replace_first(valid,authoritative,stack_key+prefix+"RETURN_GATE:OWNER"),
+        replace_first(valid,authoritative,stack_key+prefix+"PROMPT_GATE:NOT_OBSERVED"),
+        replace_first(valid,"INSTRUMENTATION_STATUS_CODE: -2","INSTRUMENTATION_STATUS_CODE: -3"),
+        replace_first(valid,authoritative,"INSTRUMENTATION_STATUS: stream="+prefix+"PROMPT_GATE:OWNER"),
+        replace_first(valid,authoritative,"INSTRUMENTATION_STATUS: stack=java.lang.IllegalStateException"),
+        valid[:valid.index(authoritative)]+[authoritative]+valid[valid.index(authoritative):],
+        replace_first(valid,prefix+"PROMPT_GATE:OWNER",prefix+"PROMPT_GATE:STALE"),
+        replace_first(valid,"INSTRUMENTATION_STATUS: test="+method,"INSTRUMENTATION_STATUS: test=Other"),
+        replace_first(valid,"INSTRUMENTATION_STATUS: numtests=1","INSTRUMENTATION_STATUS: numtests=2"),
+        replace_first(valid,"INSTRUMENTATION_STATUS: current=1","INSTRUMENTATION_STATUS: current=2"),
+        replace_first(valid,"INSTRUMENTATION_STATUS: id=AndroidJUnitRunner","INSTRUMENTATION_STATUS: id=Other"),
+        replace_first(valid,"INSTRUMENTATION_STATUS: future_awake="+expected[1],
+                      "INSTRUMENTATION_STATUS: future_awake="+expected[0]),
+        replace_first(valid,"\tat "+cls+".settlePermission(FutureCookingAwakeDeviceTest.kt:510)",
+                      "\tat "+cls+".settlePermission(FutureCookingAwakeDeviceTest.kt:523)"),
+        replace_first(valid,"\tat "+cls+"."+method+"(FutureCookingAwakeDeviceTest.kt:553)",
+                      "\tat "+cls+".other(FutureCookingAwakeDeviceTest.kt:553)"),
+        replace_first(valid,"FAILURES!!!","OK (1 test)"),
+        replace_first(valid,"Tests run: 1,  Failures: 1","Tests run: 1,  Failures: 0"),
+        replace_first(valid,"INSTRUMENTATION_RESULT: stream=","INSTRUMENTATION_RESULT: shortMsg=Process crashed"),
+        valid+["Process crashed"], valid+["ignored"], valid+["skipped"],
+        valid[:-1], valid+["INSTRUMENTATION_CODE: -1"], valid+["FAILURES!!!"],
     ]
-    for transcript in malformed:
-        assert failed_output(transcript)==[]
-    print("FUTURE_AWAKE_DEVICE_V3_PARSER_FIXTURES=PASS",flush=True)
+    # Summary tokens within structured fields or arbitrary continuations
+    # contradict the only canonical direct terminal summary. Include the
+    # review's exact counterexamples and mixed-case/spacing/inline duplicates.
+    stream_index=valid.index("INSTRUMENTATION_STATUS: stream=",valid.index(authoritative))
+    result_index=valid.index("INSTRUMENTATION_RESULT: stream=")
+    for summary in ("OK (1 test)","Tests run: 2, Failures: 0","FAILURES!!!",
+                    "oK( 1 test )","Tests   RUN : 2, failures: 0","Failures ! ! !",
+                    "prefix OK (1 test) suffix","prefix Tests run: 1, Failures: 1",
+                    "prefix FAILURES!!! suffix","Tests run: 1, Failures: 1",
+                    "FAILURES: 0","Tests run","failures!!!","prefixOK (1 test)",
+                    "prefixFAILURES!!!","prefixTests run: 2, Failures: 0","Errors: 1","Skips: 1"):
+        bad.append(valid[:stream_index]+["INSTRUMENTATION_STATUS: stream="+summary]+valid[stream_index+1:])
+        bad.append(valid[:stream_index+1]+[summary]+valid[stream_index+1:])
+        bad.append(valid[:result_index+1]+[summary]+valid[result_index+1:])
+    bad.extend([
+        replace_first(valid,"FAILURES!!!"," FAILURES!!!"),
+        replace_first(valid,"FAILURES!!!","FAILURES!!! "),
+        replace_first(valid,"Tests run: 1,  Failures: 1","Tests run: 1,   Failures: 1"),
+        replace_first(valid,"Tests run: 1,  Failures: 1","tests run: 1, Failures: 1"),
+        replace_first(valid,"Tests run: 1,  Failures: 1","Tests run: 1, Failures: 1 suffix"),
+        valid[:result_index+1]+["INSTRUMENTATION_RESULT: stream=FAILURES!!!"]+valid[result_index+1:],
+    ])
+    for transcript in bad:
+        reject_acceptance(transcript)
+        assert permission_failure_category(transcript,"0","0") is None
+    assert permission_failure_category(good,"0","0") is None
+    assert permission_failure_category(valid,"124","0") is None
+    assert permission_failure_category(valid,"0","1") is None
+    print("FUTURE_AWAKE_DEVICE_V5_PARSER_FIXTURES=PASS",flush=True)
 
 parser_fixtures()
 path=Path(file)
@@ -1034,9 +1187,16 @@ with path.open("rb") as f: raw=f.read(65537)
 assert len(raw)<=65536 and b"\0" not in raw
 lines=raw.decode("utf-8",errors="strict").splitlines()
 try: parse(lines,adb_exit,capture_exit,True)
-except Gate: raise SystemExit("Exact instrumentation acceptance refused")
-print("FUTURE_AWAKE_DEVICE_V3_RUNNER="+method+":id-AndroidJUnitRunner,status1,status0,current1,numtests1,direct-stream,OK1,code-1,zero-skips")
-print("FUTURE_AWAKE_DEVICE_V3_METHOD_PASS="+method)
+except Gate:
+    try:
+        phase_reason=permission_failure_category(lines,adb_exit,capture_exit)
+    except Exception:
+        phase_reason=None
+    if phase_reason is not None:
+        print("FUTURE_AWAKE_DEVICE_V5_PERMISSION_TIMEOUT_COMPLETE_BUNDLE="+method+":"+phase_reason,flush=True)
+    raise SystemExit("Exact instrumentation acceptance refused")
+print("FUTURE_AWAKE_DEVICE_V5_RUNNER="+method+":id-AndroidJUnitRunner,status1,status0,current1,numtests1,direct-stream,OK1,code-1,zero-skips")
+print("FUTURE_AWAKE_DEVICE_V5_METHOD_PASS="+method)
 
 PY
 [[ "${codes[0]}" == 0 && "${codes[1]}" == 0 ]]
@@ -1047,5 +1207,5 @@ verify_installed
 owned_now
 offline
 display_config
-echo FUTURE_AWAKE_DEVICE_V3_TERMINAL_IDENTITY_OFFLINE=passed
-echo "FUTURE_AWAKE_DEVICE_V3_ACCEPTANCE=passed (1 exact fresh shard):$AWAKE_QA_METHOD"
+echo FUTURE_AWAKE_DEVICE_V5_TERMINAL_IDENTITY_OFFLINE=passed
+echo "FUTURE_AWAKE_DEVICE_V5_ACCEPTANCE=passed (1 exact fresh shard):$AWAKE_QA_METHOD"
