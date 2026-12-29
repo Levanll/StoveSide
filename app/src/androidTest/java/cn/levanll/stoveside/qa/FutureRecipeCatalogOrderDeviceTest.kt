@@ -422,14 +422,27 @@ class FutureRecipeCatalogOrderDeviceTest {
     private fun clickNode(ui: Ui, label: String): AccessibilityNodeInfo {
         val text = ui.visible.single { it.text?.toString() == label }
         var current: AccessibilityNodeInfo? = text
+        // Record only the already evaluated short-circuit predicates in this
+        // exact search. N = not clickable (action never queried), C = clickable
+        // with no ACTION_CLICK. No extra accessibility probe or other action.
+        val path = StringBuilder(5)
         for (i in 0..4) {
             val n = current ?: break
             check(n.windowId == ui.id && n.packageName?.toString() == pkg &&
                 n.isVisibleToUser && n.isEnabled)
-            if (n.isClickable && has(n, AccessibilityNodeInfo.ACTION_CLICK)) return n
+            if (n.isClickable) {
+                if (has(n, AccessibilityNodeInfo.ACTION_CLICK)) return n
+                path.append('C')
+            } else path.append('N')
             current = n.parent
         }
-        error("Exact fixture action unavailable")
+        val target = when (label) {
+            en.recent, zh.recent -> "RECENT"
+            en.name, zh.name -> "NAME"
+            else -> error("Exact fixture action unavailable")
+        }
+        val end = if (current == null) "END_CHAIN" else "DEPTH_BOUND"
+        error("CATALOG_CLICK_DIAG_V3:$target:$end:$path")
     }
 
     private fun field(ui: Ui): AccessibilityNodeInfo {

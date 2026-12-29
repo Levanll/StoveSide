@@ -142,7 +142,7 @@ own_kvm() {
      "$(realpath -e -- /dev/kvm)" == /dev/kvm &&
      "$(stat -Lc "%d:%i:%t:%T" -- /dev/kvm)" == "$kvm_id" ]]
 }
-diagnostic() { printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_CLEANUP_DIAGNOSTIC_%s=%s\n' "$1" "$2"; }
+diagnostic() { printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_CLEANUP_DIAGNOSTIC_%s=%s\n' "$1" "$2"; }
 wait_ports_free() {
   timeout --kill-after=5s 90s python3 - <<'PY'
 import re, socket, time
@@ -209,8 +209,8 @@ def exclusive_bind():
 
 def emit(label, states, bound):
     for port in ports:
-        print(f"FUTURE_CATALOG_ORDER_DEVICE_V2_CLEANUP_DIAGNOSTIC_PORT_{port}_{label}_STATE={states[port]}", flush=True)
-        print(f"FUTURE_CATALOG_ORDER_DEVICE_V2_CLEANUP_DIAGNOSTIC_PORT_{port}_{label}_BIND={'YES' if bound[port] else 'NO'}", flush=True)
+        print(f"FUTURE_CATALOG_ORDER_DEVICE_V4_CLEANUP_DIAGNOSTIC_PORT_{port}_{label}_STATE={states[port]}", flush=True)
+        print(f"FUTURE_CATALOG_ORDER_DEVICE_V4_CLEANUP_DIAGNOSTIC_PORT_{port}_{label}_BIND={'YES' if bound[port] else 'NO'}", flush=True)
 
 first = True
 while True:
@@ -225,11 +225,11 @@ while True:
     passed = all(bound[p] and states[p] in {"NONE", "TIME_WAIT_ONLY"} for p in ports)
     if passed and now < deadline:
         emit("TERMINAL", states, bound)
-        print("FUTURE_CATALOG_ORDER_DEVICE_V2_CLEANUP_DIAGNOSTIC_PORT_WAIT=YES", flush=True)
+        print("FUTURE_CATALOG_ORDER_DEVICE_V4_CLEANUP_DIAGNOSTIC_PORT_WAIT=YES", flush=True)
         raise SystemExit(0)
     if now >= deadline:
         emit("TERMINAL", states, bound)
-        print("FUTURE_CATALOG_ORDER_DEVICE_V2_CLEANUP_DIAGNOSTIC_PORT_WAIT=NO", flush=True)
+        print("FUTURE_CATALOG_ORDER_DEVICE_V4_CLEANUP_DIAGNOSTIC_PORT_WAIT=NO", flush=True)
         raise SystemExit(2)
     time.sleep(min(1, deadline - now))
 PY
@@ -378,15 +378,15 @@ cleanup() {
   diagnostic SCRATCH_ABSENT "$scratch_absent_gate"
   if [[ "$clean" == true ]]; then
     diagnostic CLEANUP YES
-    echo FUTURE_CATALOG_ORDER_DEVICE_V2_CLEANUP=passed
+    echo FUTURE_CATALOG_ORDER_DEVICE_V4_CLEANUP=passed
   else
     diagnostic CLEANUP NO
-    echo FUTURE_CATALOG_ORDER_DEVICE_V2_CLEANUP=HOLD
+    echo FUTURE_CATALOG_ORDER_DEVICE_V4_CLEANUP=HOLD
     status=1
   fi
   if [[ "$status" == 0 && "$clean" == true ]]; then
     diagnostic FINAL_GATE YES
-    echo FUTURE_CATALOG_ORDER_DEVICE_V2_FINAL_GATE=passed
+    echo FUTURE_CATALOG_ORDER_DEVICE_V4_FINAL_GATE=passed
   fi
   exit "$status"
 }
@@ -423,11 +423,11 @@ if [[ "$CATALOG_ORDER_QA_METHOD" == actualRecipeCatalogRoomOrderAndFixtureEvents
   host_memory="$(memory_pair < /proc/meminfo)" || exit 2
   IFS=';' read -r host_total host_available extra <<< "$host_memory"
   [[ "$host_total" =~ ^[1-9][0-9]{0,8}$ && "$host_available" =~ ^[1-9][0-9]{0,8}$ && -z "$extra" ]]
-  printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_HOST_MEMORY_KIB=%s;%s\n' "$host_total" "$host_available"
-  (( host_available >= 6*1024*1024 )) || { echo FUTURE_CATALOG_ORDER_DEVICE_V2_HOST_MEMORY=HOLD; exit 2; }
-  echo FUTURE_CATALOG_ORDER_DEVICE_V2_HOST_MEMORY=PASS
+  printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_HOST_MEMORY_KIB=%s;%s\n' "$host_total" "$host_available"
+  (( host_available >= 6*1024*1024 )) || { echo FUTURE_CATALOG_ORDER_DEVICE_V4_HOST_MEMORY=HOLD; exit 2; }
+  echo FUTURE_CATALOG_ORDER_DEVICE_V4_HOST_MEMORY=PASS
   memory_args=(-memory 3072)
-  echo FUTURE_CATALOG_ORDER_DEVICE_V2_AVD_MEMORY_REQUEST_MB=3072
+  echo FUTURE_CATALOG_ORDER_DEVICE_V4_AVD_MEMORY_REQUEST_MB=3072
 else
   exit 2
 fi
@@ -439,7 +439,7 @@ for _ in {1..10}; do
   sleep 0.5
 done
 [[ -n "$identity" ]] && same_process || exit 2
-echo FUTURE_CATALOG_ORDER_DEVICE_V2_OWNED_PROCESS_GROUP=PASS
+echo FUTURE_CATALOG_ORDER_DEVICE_V4_OWNED_PROCESS_GROUP=PASS
 booted=0
 deadline=$((SECONDS + 360))
 while (( SECONDS < deadline )); do
@@ -466,7 +466,7 @@ printf 'QA_ANDROID_API=%s\nQA_ANDROID_HARDWARE=%s\nQA_ANDROID_MODEL=%s\nQA_ANDRO
 [[ "$fingerprint" == google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys ]]
 echo ANDROID_API34_BOOT=passed
 
-stage() { printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_PREFLIGHT=%s\n' "$1"; }
+stage() { printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_PREFLIGHT=%s\n' "$1"; }
 shell() { timeout --kill-after=5s 20s "$adb" -s "$serial" shell "$@" 2>/dev/null | tr -d '\r'; }
 owned_now() {
     local found property
@@ -507,7 +507,7 @@ shell settings put global mobile_data 0 >/dev/null
 owned_now
 global_mobile_data="$(shell settings get global mobile_data)"
 [[ "$global_mobile_data" == 0 ]]
-echo FUTURE_CATALOG_ORDER_DEVICE_V2_GLOBAL_MOBILE_DATA_READBACK=ZERO
+echo FUTURE_CATALOG_ORDER_DEVICE_V4_GLOBAL_MOBILE_DATA_READBACK=ZERO
 owned_now
 offline() {
     local a m w d
@@ -560,20 +560,20 @@ readiness() {
     stage OFFLINE_READ_AIRPLANE
     a="$(poll_shell settings get global airplane_mode_on)" || return 2
     if test "$a" = 1; then aok=YES; fi
-    printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_OFFLINE_AIRPLANE=%s\n' "$aok"
+    printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_OFFLINE_AIRPLANE=%s\n' "$aok"
     stage OFFLINE_READ_MOBILE_DATA
     m="$(poll_shell settings get global mobile_data)" || return 2
     if test "$m" = 0; then mok=YES; fi
-    printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_OFFLINE_MOBILE_DATA=%s\n' "$mok"
+    printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_OFFLINE_MOBILE_DATA=%s\n' "$mok"
     stage OFFLINE_READ_WIFI
     w="$(poll_shell cmd wifi status)" || return 2
     if grep -qi 'Wifi is disabled' <<< "$w"; then wok=YES; else rc=$?; test "$rc" = 1 || return 2; fi
-    printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_OFFLINE_WIFI=%s\n' "$wok"
+    printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_OFFLINE_WIFI=%s\n' "$wok"
     stage OFFLINE_READ_DEFAULT_NETWORK
     d="$(poll_shell dumpsys connectivity)" || return 2
     normalized="$(printf '%s\n' "$d" | sed 's/^[[:space:]]*//')" || return 2
     if grep -Fxq 'Active default network: none' <<< "$normalized"; then dok=YES; else rc=$?; test "$rc" = 1 || return 2; fi
-    printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_OFFLINE_DEFAULT_NETWORK=%s\n' "$dok"
+    printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_OFFLINE_DEFAULT_NETWORK=%s\n' "$dok"
     poll_owned || return 2
     test "$SECONDS" -lt "$end" || return 2
     if test "$aok" = YES && test "$mok" = YES && test "$wok" = YES && test "$dok" = YES; then
@@ -585,20 +585,20 @@ stable=0
 while test "$SECONDS" -lt "$end"; do
     if readiness; then
         stable=$((stable+1))
-        printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_OFFLINE_STABLE_COUNT=%s\n' "$stable"
+        printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_OFFLINE_STABLE_COUNT=%s\n' "$stable"
         if test "$stable" = 2; then break; fi
     else
         rc=$?
-        if test "$rc" != 1; then echo FUTURE_CATALOG_ORDER_DEVICE_V2_OFFLINE_READINESS=COMMAND_OR_OWNER_HOLD; exit 2; fi
+        if test "$rc" != 1; then echo FUTURE_CATALOG_ORDER_DEVICE_V4_OFFLINE_READINESS=COMMAND_OR_OWNER_HOLD; exit 2; fi
         stable=0
-        echo FUTURE_CATALOG_ORDER_DEVICE_V2_OFFLINE_READINESS=UNREADY
+        echo FUTURE_CATALOG_ORDER_DEVICE_V4_OFFLINE_READINESS=UNREADY
     fi
     test "$SECONDS" -lt "$end" || exit 2
     sleep 1
 done
 test "$stable" = 2
 test "$SECONDS" -lt "$end"
-echo FUTURE_CATALOG_ORDER_DEVICE_V2_OWNED_OFFLINE=PASS
+echo FUTURE_CATALOG_ORDER_DEVICE_V4_OWNED_OFFLINE=PASS
 if [[ "$CATALOG_ORDER_QA_METHOD" == actualRecipeCatalogRoomOrderAndFixtureEvents ]]; then
   # Read-only margin gate on the same owned offline guest. No retry
   # after shell/fork, owner, offline or parse errors. Await only
@@ -608,26 +608,26 @@ if [[ "$CATALOG_ORDER_QA_METHOD" == actualRecipeCatalogRoomOrderAndFixtureEvents
   mem_stable=0
   mem_attempts=0
   while (( SECONDS < mem_deadline && mem_attempts < 5 )); do
-    readiness || { echo FUTURE_CATALOG_ORDER_DEVICE_V2_RESOURCE_OWNER_OR_OFFLINE=HOLD; exit 2; }
+    readiness || { echo FUTURE_CATALOG_ORDER_DEVICE_V4_RESOURCE_OWNER_OR_OFFLINE=HOLD; exit 2; }
     mem_attempts=$((mem_attempts+1))
-    guest_memory_raw="$(poll_shell cat /proc/meminfo)" || { echo FUTURE_CATALOG_ORDER_DEVICE_V2_RESOURCE_COMMAND=HOLD; exit 2; }
-    guest_memory="$(memory_pair <<< "$guest_memory_raw")" || { echo FUTURE_CATALOG_ORDER_DEVICE_V2_RESOURCE_PARSE=HOLD; exit 2; }
+    guest_memory_raw="$(poll_shell cat /proc/meminfo)" || { echo FUTURE_CATALOG_ORDER_DEVICE_V4_RESOURCE_COMMAND=HOLD; exit 2; }
+    guest_memory="$(memory_pair <<< "$guest_memory_raw")" || { echo FUTURE_CATALOG_ORDER_DEVICE_V4_RESOURCE_PARSE=HOLD; exit 2; }
     IFS=';' read -r guest_total guest_available extra <<< "$guest_memory"
     [[ "$guest_total" =~ ^[1-9][0-9]{0,8}$ && "$guest_available" =~ ^[1-9][0-9]{0,8}$ && -z "$extra" ]]
-    printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_GUEST_MEMORY_KIB=%s;%s;%s\n' "$mem_attempts" "$guest_total" "$guest_available"
-    readiness || { echo FUTURE_CATALOG_ORDER_DEVICE_V2_RESOURCE_OWNER_OR_OFFLINE=HOLD; exit 2; }
-    (( guest_total >= 2500*1024 )) || { echo FUTURE_CATALOG_ORDER_DEVICE_V2_RESOURCE_TOTAL=HOLD; exit 2; }
+    printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_GUEST_MEMORY_KIB=%s;%s;%s\n' "$mem_attempts" "$guest_total" "$guest_available"
+    readiness || { echo FUTURE_CATALOG_ORDER_DEVICE_V4_RESOURCE_OWNER_OR_OFFLINE=HOLD; exit 2; }
+    (( guest_total >= 2500*1024 )) || { echo FUTURE_CATALOG_ORDER_DEVICE_V4_RESOURCE_TOTAL=HOLD; exit 2; }
     if (( guest_available >= 512*1024 )); then
       mem_stable=$((mem_stable+1))
       if (( mem_stable == 2 )); then break; fi
     else
       mem_stable=0
     fi
-    (( SECONDS < mem_deadline )) || { echo FUTURE_CATALOG_ORDER_DEVICE_V2_RESOURCE_DEADLINE=HOLD; exit 2; }
+    (( SECONDS < mem_deadline )) || { echo FUTURE_CATALOG_ORDER_DEVICE_V4_RESOURCE_DEADLINE=HOLD; exit 2; }
     sleep 2
   done
-  (( mem_stable == 2 && SECONDS < mem_deadline )) || { echo FUTURE_CATALOG_ORDER_DEVICE_V2_RESOURCE_READY=HOLD; exit 2; }
-  echo FUTURE_CATALOG_ORDER_DEVICE_V2_RESOURCE_READY=PASS
+  (( mem_stable == 2 && SECONDS < mem_deadline )) || { echo FUTURE_CATALOG_ORDER_DEVICE_V4_RESOURCE_READY=HOLD; exit 2; }
+  echo FUTURE_CATALOG_ORDER_DEVICE_V4_RESOURCE_READY=PASS
 fi
 # Fresh owned guest display configuration, not product state. Longer test
 # idle timeout keeps the fixture's ordinary read window available.
@@ -653,17 +653,17 @@ display_config() {
      "$font" == 1.0 && "$idle" == 600000 ]] || return 1
   owned_now && offline
 }
-display_config || { echo FUTURE_CATALOG_ORDER_DEVICE_V2_DISPLAY_CONFIG=HOLD; exit 2; }
-echo FUTURE_CATALOG_ORDER_DEVICE_V2_DISPLAY_CONFIG=PASS
+display_config || { echo FUTURE_CATALOG_ORDER_DEVICE_V4_DISPLAY_CONFIG=HOLD; exit 2; }
+echo FUTURE_CATALOG_ORDER_DEVICE_V4_DISPLAY_CONFIG=PASS
 # Fresh exact original ID with ephemeral debug signer only; no real data, current timer,
 # external network, release signer, install/update on user device or publication.
 for pkg in cn.levanll.stoveside cn.levanll.stoveside.test cn.levanll.stoveside.debug cn.levanll.stoveside.debug.test cn.levanll.stoveside.next cn.levanll.stoveside.next.test cn.levanll.stoveside.next.debug cn.levanll.stoveside.next.debug.test; do
-  printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_ABSENCE_CHECK=%s\n' "$pkg"
-  existing="$(timeout --kill-after=5s 12s "$adb" -s "$serial" shell pm list packages -u "$pkg" | tr -d '\r')" || { printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_ABSENCE_COMMAND_HOLD=%s\n' "$pkg"; exit 2; }
+  printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_ABSENCE_CHECK=%s\n' "$pkg"
+  existing="$(timeout --kill-after=5s 12s "$adb" -s "$serial" shell pm list packages -u "$pkg" | tr -d '\r')" || { printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_ABSENCE_COMMAND_HOLD=%s\n' "$pkg"; exit 2; }
   if grep -Fxq "package:$pkg" <<< "$existing"; then echo PACKAGE_ALREADY_PRESENT; exit 1; else
       test "$?" = 1 || exit 2
   fi
-  printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_ABSENT=%s\n' "$pkg"
+  printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_ABSENT=%s\n' "$pkg"
 done
 app=fixture/app/build/outputs/apk/debug/app-debug.apk
 test_apk=fixture/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
@@ -693,7 +693,7 @@ verify_local_pair() {
     verify_exact_apk "$test_apk" "$test_hash" "$test_bytes"
 }
 verify_local_pair || exit 2
-printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_LOCAL_PINNED_PAIR=%s;%s;%s;%s;%s\n' "$app_hash" "$test_hash" "$app_bytes" "$test_bytes" "$debug_cert"
+printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_LOCAL_PINNED_PAIR=%s;%s;%s;%s;%s\n' "$app_hash" "$test_hash" "$app_bytes" "$test_bytes" "$debug_cert"
 install_exact() {
     local output matched
     owned_now && offline && verify_local_pair || return 1
@@ -767,8 +767,8 @@ verify_installed() {
         verify_local_pair && verify_exact_apk "$scratch/installed.apk" "$expected" "$bytes" || return 1
         after="$(installed_observation "$pkg" "$bytes")" || return 1
         [[ "$after" == "$before" ]] || return 1
-        printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_INSTALLED_SHA256=%s:%s\n' "$pkg" "$expected"
-        printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_INSTALLED_BYTES=%s:%s\n' "$pkg" "$bytes"
+        printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_INSTALLED_SHA256=%s:%s\n' "$pkg" "$expected"
+        printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_INSTALLED_BYTES=%s:%s\n' "$pkg" "$bytes"
         own_scratch || return 1
         rm -f -- "$scratch/installed.apk" || return 1
         test ! -e "$scratch/installed.apk" || return 1
@@ -796,7 +796,7 @@ offline
 shell input keyevent KEYCODE_WAKEUP >/dev/null
 shell wm dismiss-keyguard >/dev/null
 owned_now && offline && display_config
-echo FUTURE_CATALOG_ORDER_DEVICE_V2_ADMISSION=passed
+echo FUTURE_CATALOG_ORDER_DEVICE_V4_ADMISSION=passed
 case "$CATALOG_ORDER_QA_METHOD" in
   actualRecipeCatalogRoomOrderAndFixtureEvents) ;;
   *) exit 2 ;;
@@ -809,7 +809,7 @@ for test_case in "${cases[@]}"; do
   own_scratch
   IFS='#' read -r test_class method extra <<< "$test_case"
   [[ -n "$test_class" && -n "$method" && -z "$extra" ]]
-  echo "FUTURE_CATALOG_ORDER_DEVICE_V2_METHOD_START=$method"
+  echo "FUTURE_CATALOG_ORDER_DEVICE_V4_METHOD_START=$method"
   log="$scratch/$method.log"
   test ! -e "$log" || exit 2
   test ! -L "$log" || exit 2
@@ -825,7 +825,7 @@ for test_case in "${cases[@]}"; do
   codes=("${PIPESTATUS[@]}")
   set -e
   [[ "$(wc -c < "$log")" -le 65536 ]]
-  printf 'FUTURE_CATALOG_ORDER_DEVICE_V2_METHOD_EXIT=%s:%s:%s\n' "$method" "${codes[0]}" "${codes[1]}"
+  printf 'FUTURE_CATALOG_ORDER_DEVICE_V4_METHOD_EXIT=%s:%s:%s\n' "$method" "${codes[0]}" "${codes[1]}"
   [[ "${#codes[@]}" == 2 ]]
   python3 - "$log" "$test_class" "$method" "${codes[0]}" "${codes[1]}" <<'PY'
 import os, re, sys
@@ -842,6 +842,7 @@ def parse(lines, command_exit, stream_exit, emit):
     bundle={}; state="before"; markers=[]; sequence=[]; results=[]
     stack_lines=[]; collecting_stack=False
     result_stream=False
+    click_prefix="java.lang.IllegalStateException: CATALOG_CLICK_DIAG_V3:"
     def failure_receipt(code):
         # Fixed status/marker and structural exception type/fixture line only.
         if not emit: return
@@ -853,7 +854,7 @@ def parse(lines, command_exit, stream_exit, emit):
         direct=re.compile(r"^\s*at "+re.escape(expected_class+"."+expected_method)+r"\(FutureRecipeCatalogOrderDeviceTest\.kt:([1-9][0-9]{0,4})\)\s*$")
         f=next((m for line in stack_lines[1:] if (m:=frame.fullmatch(line))),None)
         d=next((m for line in stack_lines[1:] if (m:=direct.fullmatch(line))),None)
-        print("FUTURE_CATALOG_ORDER_DEVICE_V2_FAILURE_RECEIPT="+method+":"+code+":"+state+":"+
+        print("FUTURE_CATALOG_ORDER_DEVICE_V4_FAILURE_RECEIPT="+method+":"+code+":"+state+":"+
             (markers[-1] if markers else "NONE")+":"+(kind.group(1) if kind else "UNKNOWN")+":"+
             (f.group(1) if f else "UNKNOWN")+":"+(d.group(1) if d else "UNKNOWN"),flush=True)
     def require(condition, code="MALFORMED"):
@@ -869,6 +870,8 @@ def parse(lines, command_exit, stream_exit, emit):
         # a contradiction cannot be hidden in an otherwise accepted prefix.
         folded=line.casefold()
         require(not any(token in folded for token in contradictions),"ABORT")
+        if "CATALOG_CLICK_DIAG_V3:" in line:
+            require(line.startswith("INSTRUMENTATION_STATUS: stack="+click_prefix))
         if line.startswith("INSTRUMENTATION_STATUS: "):
             require(not result_stream and state!="passed")
             key,sep,value=line.removeprefix("INSTRUMENTATION_STATUS: ").partition("=")
@@ -885,7 +888,7 @@ def parse(lines, command_exit, stream_exit, emit):
                 marker=bundle["future_catalog_order"]
                 require(len(markers)<len(expected) and marker==expected[len(markers)])
                 markers.append(marker); sequence.append("marker:"+marker)
-                if emit: print("FUTURE_CATALOG_ORDER_DEVICE_V2_STAGE="+method+":"+marker,flush=True)
+                if emit: print("FUTURE_CATALOG_ORDER_DEVICE_V4_STAGE="+method+":"+marker,flush=True)
             elif code in ("1","0"):
                 require(required_keys<=set(bundle)<=required_keys|{"stream"} and
                     (bundle["class"],bundle["test"],bundle["numtests"],bundle["current"],bundle["id"])==
@@ -920,6 +923,187 @@ def parse(lines, command_exit, stream_exit, emit):
         sequence==["status:1"]+["marker:"+x for x in expected]+["status:0","stream","ok","result:-1"])
     require(lines.count("OK (1 test)")==1)
     require(command_exit=="0" and stream_exit=="0","PROCESS_EXIT")
+
+def catalog_failure_category(lines, command_exit, stream_exit):
+    # Separate diagnostic-only evidence decoder. Never used to admit success.
+    # The raw input is already strictly UTF-8, NUL-free and <=64 KiB.
+    # Only an actual complete selected-test -2 bundle owns a stack; repeated
+    # copies in JUnit stream/terminal text cannot supply the category.
+    class Refused(Exception): pass
+    def insist(condition):
+        if not condition: raise Refused()
+    identity={"class":cls,"test":method,"numtests":"1","current":"1","id":"AndroidJUnitRunner"}
+    prefix="java.lang.IllegalStateException: CATALOG_CLICK_DIAG_V3:"
+    token="CATALOG_CLICK_DIAG_V3:"
+    bad=("process crashed","test run failed","instrumentation_failed:",
+         "instrumentation_aborted:","skipped","ignored",
+         "instrumentation_result: shortmsg=","instrumentation_result: longmsg=")
+    def category(text):
+        insist(text.startswith(prefix))
+        match=re.fullmatch(r"(RECENT|NAME):(END_CHAIN|DEPTH_BOUND):([NC]{1,5})",
+                           text.removeprefix(prefix))
+        insist(match is not None and (match[2]!="DEPTH_BOUND" or len(match[3])==5))
+        return ":".join(match.groups())
+    # Current exact pinned fixture's direct call sites, not historical V2 lines.
+    # Kotlin-generated lambda / default bridge frames may occur between these.
+    def exact_fixture_frames(rows, diagnostic):
+        frame=re.compile(r"^\s*at "+re.escape(cls)+
+                         r"\.(clickNode|exactFrame|waitFrame|await|localeVisit|"+
+                         re.escape(method)+r")\(FutureRecipeCatalogOrderDeviceTest\.kt:([1-9][0-9]{0,4})\)\s*$")
+        found=[(m[1],int(m[2])) for row in rows if (m:=frame.fullmatch(row))]
+        target=463 if diagnostic.startswith("RECENT:") else 464
+        insist(found and found[0]==("clickNode",445) and
+               found[1:2]==[("exactFrame",target)] and
+               found[-2:]==[("localeVisit",552),(method,604)] and
+               len(found)==6 and found[2]==("await",79) and
+               found[3]==("waitFrame",505))
+        insist(rows and frame.fullmatch(rows[0]) is not None)
+        return found
+    try:
+        insist(command_exit=="0" and stream_exit=="0")
+        state="before"; bundle={}; field=None; markers=[]; stack=[]; copies=[]
+        authority=None; authority_rows=None; duplicate_rows=[]; terminal_failures=0; terminal_counts=0
+        terminal_step=0
+        duplicate_frames=None
+        def finish_copy():
+            nonlocal duplicate_frames
+            if duplicate_frames is not None:
+                exact_fixture_frames(duplicate_frames[1],duplicate_frames[0])
+                duplicate_rows.append((duplicate_frames[2],duplicate_frames[1]))
+                duplicate_frames=None
+        def copy_if_present(text):
+            nonlocal duplicate_frames
+            if token in text:
+                # A complete duplicate is not authoritative; its pinned fixture
+                # frames must agree, not merely its diagnostic message.
+                finish_copy()
+                insist(state=="terminal" or (state=="running" and markers==expected[:5]))
+                duplicate_frames=(category(text.strip()),[],state)
+                copies.append(duplicate_frames[0])
+            elif duplicate_frames is not None:
+                if re.match(r"^\s*at ",text):
+                    duplicate_frames[1].append(text)
+                else:
+                    finish_copy()
+        for line in lines:
+            folded=line.casefold()
+            insist(not any(x in folded for x in bad))
+            # Inspect summary-shaped tokens before routing *all* lines,
+            # including structured field values and arbitrary continuations.
+            # A success summary anywhere contradicts the selected -2.
+            # Failure/count summaries count only as direct canonical terminal
+            # lines, exactly once each; stream copies never count.
+            if re.search(r"ok\s*\(",line,re.I):
+                raise Refused()
+            if re.search(r"failures\s*!+",line,re.I):
+                insist(state=="terminal" and line=="FAILURES!!!" and terminal_failures==terminal_counts==0)
+                if duplicate_frames is not None:
+                    finish_copy()
+                insist(terminal_step==4)
+                terminal_failures=1
+                continue
+            if re.search(r"tests\s+run|(?:failures|errors|skips)\s*:",line,re.I):
+                insist(state=="terminal" and terminal_failures==1 and terminal_counts==0 and
+                       re.fullmatch(r"Tests run: 1, {1,2}Failures: 1",line))
+                terminal_counts=1
+                continue
+            if duplicate_frames is not None and (line.startswith("INSTRUMENTATION_") or line=="FAILURES!!!"):
+                finish_copy()
+            if line.startswith("INSTRUMENTATION_STATUS: "):
+                insist(state in ("before","running"))
+                key,sep,value=line.removeprefix("INSTRUMENTATION_STATUS: ").partition("=")
+                insist(sep and key in set(identity)|{"future_catalog_order","stack","stream"} and key not in bundle)
+                bundle[key]=value; field=key
+                if key=="stack":
+                    insist(state=="running" and markers==expected[:5])
+                    stack=[value]
+                elif key=="stream":
+                    insist(not value.strip() or token in value)
+                    copy_if_present(value)
+                else:
+                    insist(token not in value)
+            elif line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+                code=line.removeprefix("INSTRUMENTATION_STATUS_CODE: ")
+                insist(state in ("before","running"))
+                if code=="1":
+                    insist(not copies and state=="before" and set(identity)<=set(bundle)<=set(identity)|{"stream"} and
+                           all(bundle[k]==v for k,v in identity.items()))
+                    state="running"
+                elif code=="2":
+                    insist(state=="running" and set(bundle)=={"future_catalog_order"} and
+                           len(markers)<5 and bundle["future_catalog_order"]==expected[len(markers)])
+                    markers.append(bundle["future_catalog_order"])
+                elif code=="-2":
+                    insist(state=="running" and authority is None and markers==expected[:5] and
+                           set(identity)|{"stack"}<=set(bundle)<=set(identity)|{"stack","stream"} and
+                           all(bundle[k]==v for k,v in identity.items()))
+                    insist(stack and stack[0]==bundle["stack"])
+                    authority=category(stack[0])
+                    exact_fixture_frames(stack[1:],authority)
+                    authority_rows=[row.strip() for row in stack[1:] if re.match(r"^\s*at ",row)]
+                    state="failed"
+                else: raise Refused()
+                bundle={}; field=None; stack=[]
+            elif line.startswith("INSTRUMENTATION_RESULT: "):
+                insist(state=="failed" and not bundle and line=="INSTRUMENTATION_RESULT: stream=")
+                state="terminal"; field=None
+            elif line.startswith("INSTRUMENTATION_CODE: "):
+                insist(state=="terminal" and terminal_failures==terminal_counts==1 and
+                       line=="INSTRUMENTATION_CODE: -1")
+                state="done"
+            elif line.startswith("INSTRUMENTATION_"):
+                raise Refused()
+            elif state=="terminal":
+                if not line.strip():
+                    copy_if_present(line)
+                    continue
+                insist(terminal_failures==terminal_counts==0)
+                if terminal_step==0:
+                    insist(re.fullmatch(r"Time: [0-9]+(?:[.,][0-9]+)?",line))
+                    terminal_step=1
+                elif terminal_step==1:
+                    insist(line=="There was 1 failure:")
+                    terminal_step=2
+                elif terminal_step==2:
+                    insist(line=="1) "+method+"("+cls+")")
+                    terminal_step=3
+                elif terminal_step==3:
+                    insist(category(line)==authority)
+                    copy_if_present(line); terminal_step=4
+                else:
+                    insist(duplicate_frames is not None and
+                           (re.match(r"^\s*at ",line) or re.fullmatch(r"\s*\.\.\. [0-9]+ (?:trimmed|more)",line)))
+                    copy_if_present(line)
+
+            elif field=="stack":
+                insist(token not in line)
+                insist(not line.strip() or re.match(r"^\s*at ",line) or re.fullmatch(r"\s*\.\.\. [0-9]+ (?:trimmed|more)",line))
+                stack.append(line)
+            elif field=="stream":
+                insist(not line.strip() or token in line or
+                       (state=="before" and line==cls+":") or
+                       (state=="running" and line=="Error in "+method+"("+cls+"):") or
+                       (duplicate_frames is not None and (re.match(r"^\s*at ",line) or
+                        re.fullmatch(r"\s*\.\.\. [0-9]+ (?:trimmed|more)",line))))
+                copy_if_present(line)
+            else:
+                insist(not line.strip())
+        insist(duplicate_frames is None)
+        insist(state=="done" and not bundle and authority is not None and
+               all(copy==authority for copy in copies))
+        # Runner status stream is the same trace; terminal JUnit may trim a
+        # runner-only tail, never the fixture prefix through selected method.
+        direct_tail="at "+cls+"."+method+"(FutureRecipeCatalogOrderDeviceTest.kt:604)"
+        insist(authority_rows is not None and authority_rows.count(direct_tail)==1)
+        for owner, rows in duplicate_rows:
+            normalized=[row.strip() for row in rows]
+            insist(normalized.count(direct_tail)==1)
+            if owner=="running": insist(normalized==authority_rows)
+            else: insist(normalized[:normalized.index(direct_tail)+1]==authority_rows[:authority_rows.index(direct_tail)+1])
+        return authority
+    except Refused:
+        return None
+
 
 def parser_fixtures():
     # Exact in-memory test protocol only; no fabricated actual stage output.
@@ -956,7 +1140,101 @@ def parser_fixtures():
         try: parse(good,*exits,False)
         except Gate: continue
         raise RuntimeError("NONZERO_PARSER_FIXTURE_ACCEPTED")
-    print("FUTURE_CATALOG_ORDER_DEVICE_V2_PARSER_FIXTURES=PASS",flush=True)
+    # Complete authoritative status plus terminal failure count. Matching
+    # duplicates carry exact fixture-frame identity; none can supply authority.
+    import itertools
+    first_five=fields+["INSTRUMENTATION_STATUS_CODE: 1"]
+    for marker in expected[:5]:
+        first_five+=["INSTRUMENTATION_STATUS: future_catalog_order="+marker,"INSTRUMENTATION_STATUS_CODE: 2"]
+    prefix="java.lang.IllegalStateException: CATALOG_CLICK_DIAG_V3:"
+    stack_key="INSTRUMENTATION_STATUS: stack="
+    def actual_failure(diag,duplicate=True):
+        target="463" if diag.startswith("RECENT:") else "464"
+        frames=["\tat "+cls+".clickNode(FutureRecipeCatalogOrderDeviceTest.kt:445)",
+                "\tat "+cls+".exactFrame(FutureRecipeCatalogOrderDeviceTest.kt:"+target+")",
+                "\tat "+cls+".await(FutureRecipeCatalogOrderDeviceTest.kt:79)",
+                "\tat "+cls+".waitFrame(FutureRecipeCatalogOrderDeviceTest.kt:505)",
+                "\tat "+cls+".localeVisit(FutureRecipeCatalogOrderDeviceTest.kt:552)",
+                "\tat "+cls+"."+method+"(FutureRecipeCatalogOrderDeviceTest.kt:604)"]
+        copy=[prefix+diag,*frames] if duplicate else []
+        return first_five+fields[:1]+fields[2:5]+[stack_key+prefix+diag,*frames,
+            "INSTRUMENTATION_STATUS: stream=",*copy,fields[1],"INSTRUMENTATION_STATUS_CODE: -2",
+            "INSTRUMENTATION_RESULT: stream=","","Time: 1.234","There was 1 failure:",
+            "1) "+method+"("+cls+")",prefix+diag,*frames,"","FAILURES!!!","Tests run: 1,  Failures: 1","","INSTRUMENTATION_CODE: -1"]
+    def reject_acceptance(transcript):
+        try: parse(transcript,"0","0",False)
+        except Gate: return
+        raise RuntimeError("DIAGNOSTIC_FAILURE_ACCEPTED")
+    def replace_first(seq,old,new):
+        seq=list(seq);seq[seq.index(old)]=new;return seq
+    for target in ("RECENT","NAME"):
+        for end in ("END_CHAIN","DEPTH_BOUND"):
+            for length in (range(1,6) if end=="END_CHAIN" else (5,)):
+                for mask in itertools.product("NC",repeat=length):
+                    diag=target+":"+end+":"+"".join(mask)
+                    for duplicate in (False,True):
+                        transcript=actual_failure(diag,duplicate)
+                        reject_acceptance(transcript)
+                        assert catalog_failure_category(transcript,"0","0")==diag
+    valid=actual_failure("RECENT:END_CHAIN:NC")
+    authoritative=stack_key+prefix+"RECENT:END_CHAIN:NC"
+    bad=[
+        replace_first(valid,authoritative,stack_key+prefix+"OTHER:END_CHAIN:N"),
+        replace_first(valid,authoritative,stack_key+prefix+"RECENT:END_CHAIN:"),
+        replace_first(valid,authoritative,stack_key+prefix+"RECENT:END_CHAIN:NNNNNN"),
+        replace_first(valid,authoritative,stack_key+prefix+"NAME:DEPTH_BOUND:NC"),
+        replace_first(valid,authoritative,stack_key+prefix+"NAME:END_CHAIN:N:EXTRA"),
+        replace_first(valid,authoritative,stack_key+prefix+"RECENT:END_CHAIN:X"),
+        replace_first(valid,authoritative,"INSTRUMENTATION_STATUS: stream="+prefix+"RECENT:END_CHAIN:NC"),
+        valid[:valid.index(authoritative)]+[authoritative]+valid[valid.index(authoritative):],
+        replace_first(valid,prefix+"RECENT:END_CHAIN:NC",prefix+"RECENT:END_CHAIN:NN"),
+        replace_first(valid,"INSTRUMENTATION_STATUS_CODE: -2","INSTRUMENTATION_STATUS_CODE: -3"),
+        replace_first(valid,"INSTRUMENTATION_STATUS: test="+method,"INSTRUMENTATION_STATUS: test=Other"),
+        replace_first(valid,"INSTRUMENTATION_STATUS: numtests=1","INSTRUMENTATION_STATUS: numtests=2"),
+        replace_first(valid,"INSTRUMENTATION_STATUS: current=1","INSTRUMENTATION_STATUS: current=2"),
+        replace_first(valid,"INSTRUMENTATION_STATUS: id=AndroidJUnitRunner","INSTRUMENTATION_STATUS: id=Other"),
+        replace_first(valid,"INSTRUMENTATION_STATUS: future_catalog_order="+expected[1],
+                      "INSTRUMENTATION_STATUS: future_catalog_order="+expected[0]),
+        replace_first(valid,"\tat "+cls+".clickNode(FutureRecipeCatalogOrderDeviceTest.kt:445)",
+                      "\tat "+cls+".clickNode(FutureRecipeCatalogOrderDeviceTest.kt:432)"),
+        replace_first(valid,"\tat "+cls+".exactFrame(FutureRecipeCatalogOrderDeviceTest.kt:463)",
+                      "\tat "+cls+".exactFrame(FutureRecipeCatalogOrderDeviceTest.kt:464)"),
+        replace_first(valid,"\tat "+cls+"."+method+"(FutureRecipeCatalogOrderDeviceTest.kt:604)",
+                      "\tat "+cls+".other(FutureRecipeCatalogOrderDeviceTest.kt:604)"),
+        replace_first(valid,"FAILURES!!!","OK (1 test)"),
+        replace_first(valid,"Tests run: 1,  Failures: 1","Tests run: 1,  Failures: 0"),
+        replace_first(valid,"INSTRUMENTATION_RESULT: stream=","INSTRUMENTATION_RESULT: shortMsg=Process crashed"),
+        valid+["Process crashed"], valid+["ignored"], valid+["skipped"],
+        valid[:-1], valid+["INSTRUMENTATION_CODE: -1"], valid+["FAILURES!!!"],
+        valid[:valid.index("INSTRUMENTATION_STATUS_CODE: -2")+1],
+        valid[:valid.index("INSTRUMENTATION_STATUS_CODE: -2")]+["INSTRUMENTATION_STATUS_CODE: -2"]+valid[valid.index("INSTRUMENTATION_STATUS_CODE: -2"):],
+        replace_first(valid,"There was 1 failure:","There were 2 failures:"),
+        replace_first(valid,"1) "+method+"("+cls+")","1) wrong("+cls+")"),
+    ]
+    stream_index=valid.index("INSTRUMENTATION_STATUS: stream=",valid.index(authoritative))
+    result_index=valid.index("INSTRUMENTATION_RESULT: stream=")
+    for summary in ("OK (1 test)","Tests run: 2, Failures: 0","FAILURES!!!",
+                    "oK( 1 test )","Tests   RUN : 2, failures: 0","Failures ! ! !",
+                    "prefix OK (1 test) suffix","prefix Tests run: 1, Failures: 1",
+                    "prefix FAILURES!!! suffix","Tests run: 1, Failures: 1",
+                    "FAILURES: 0","Tests run","failures!!!","prefixOK (1 test)",
+                    "prefixFAILURES!!!","prefixTests run: 2, Failures: 0","Errors: 1","Skips: 1"):
+        bad.append(valid[:stream_index]+["INSTRUMENTATION_STATUS: stream="+summary]+valid[stream_index+1:])
+        bad.append(valid[:stream_index+1]+[summary]+valid[stream_index+1:])
+        bad.append(valid[:result_index+1]+[summary]+valid[result_index+1:])
+    # A same category but wrong direct fixture frame in either copy is not matching.
+    for begin in (stream_index,result_index):
+        idx=valid.index("\tat "+cls+".clickNode(FutureRecipeCatalogOrderDeviceTest.kt:445)",begin)
+        changed=list(valid); changed[idx]="\tat "+cls+".clickNode(FutureRecipeCatalogOrderDeviceTest.kt:432)"
+        bad.append(changed)
+        bad.append(valid[:idx]+valid[idx+1:])
+    for transcript in bad:
+        reject_acceptance(transcript)
+        assert catalog_failure_category(transcript,"0","0") is None
+    assert catalog_failure_category(good,"0","0") is None
+    assert catalog_failure_category(valid,"124","0") is None
+    assert catalog_failure_category(valid,"0","1") is None
+    print("FUTURE_CATALOG_ORDER_DEVICE_V4_PARSER_FIXTURES=PASS",flush=True)
 
 parser_fixtures()
 path=Path(file)
@@ -965,9 +1243,16 @@ with path.open("rb") as f: raw=f.read(65537)
 assert len(raw)<=65536 and b"\0" not in raw
 lines=raw.decode("utf-8",errors="strict").splitlines()
 try: parse(lines,adb_exit,capture_exit,True)
-except Gate: raise SystemExit("Exact instrumentation acceptance refused")
-print("FUTURE_CATALOG_ORDER_DEVICE_V2_RUNNER="+method+":id-AndroidJUnitRunner,status1,status0,current1,numtests1,direct-stream,OK1,code-1,zero-skips")
-print("FUTURE_CATALOG_ORDER_DEVICE_V2_METHOD_PASS="+method)
+except Gate:
+    try:
+        diagnostic=catalog_failure_category(lines,adb_exit,capture_exit)
+    except Exception:
+        diagnostic=None
+    if diagnostic is not None:
+        print("FUTURE_CATALOG_ORDER_DEVICE_V4_CLICK_DIAGNOSTIC_COMPLETE_BUNDLE="+method+":"+diagnostic,flush=True)
+    raise SystemExit("Exact instrumentation acceptance refused")
+print("FUTURE_CATALOG_ORDER_DEVICE_V4_RUNNER="+method+":id-AndroidJUnitRunner,status1,status0,current1,numtests1,direct-stream,OK1,code-1,zero-skips")
+print("FUTURE_CATALOG_ORDER_DEVICE_V4_METHOD_PASS="+method)
 
 PY
 [[ "${codes[0]}" == 0 && "${codes[1]}" == 0 ]]
@@ -978,5 +1263,5 @@ verify_installed
 owned_now
 offline
 display_config
-echo FUTURE_CATALOG_ORDER_DEVICE_V2_TERMINAL_IDENTITY_OFFLINE=passed
-echo "FUTURE_CATALOG_ORDER_DEVICE_V2_ACCEPTANCE=passed (1 exact fresh shard):$CATALOG_ORDER_QA_METHOD"
+echo FUTURE_CATALOG_ORDER_DEVICE_V4_TERMINAL_IDENTITY_OFFLINE=passed
+echo "FUTURE_CATALOG_ORDER_DEVICE_V4_ACCEPTANCE=passed (1 exact fresh shard):$CATALOG_ORDER_QA_METHOD"
