@@ -1,0 +1,366 @@
+name: StoveSide future recipe catalog order actual Room and local events API34 (isolated QA V2)
+
+on:
+  push:
+    branches: [qa/stove-future-recipe-catalog-order-device-v2-20261229]
+
+permissions: {}
+
+jobs:
+  runtime:
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-future-recipe-catalog-order-device-v2-20261229' && github.run_attempt == '1'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CATALOG_ORDER_QA_METHOD: actualRecipeCatalogRoomOrderAndFixtureEvents
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONOPTIMIZE: '0'
+    steps:
+      - name: Admit exact first standard hosted attempt
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_EVENT_NAME" == push &&
+             "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux ]]
+          uid="$(id -u)" || exit 2
+          [[ "$uid" =~ ^[1-9][0-9]*$ ]]
+          [[ "$CATALOG_ORDER_QA_METHOD" == actualRecipeCatalogRoomOrderAndFixtureEvents ]]
+          echo FUTURE_CATALOG_ORDER_DEVICE_V2_FRESH_METHOD=actualRecipeCatalogRoomOrderAndFixtureEvents
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+          path: fixture
+
+      - name: Verify exact frozen/formal chain and debug-only event fixture QA scope
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          test ! -e keystore/keystore.properties || exit 2
+          test ! -L keystore/keystore.properties || exit 2
+          test ! -e keystore/release.jks || exit 2
+          test ! -L keystore/release.jks || exit 2
+          python3 - <<'PY'
+          import hashlib, os, subprocess
+          from pathlib import Path
+          base="0b78f93637decdaea8a752a14543fa6a9c0daa61"
+          base_tree="2a8038fb91b07e95ce7c868686ee720877c4ac53"
+          product_tree="1e0ce91898ba90341560c0368d51ba02645fd85c"
+          parent="8ed0192548bd3b6dfac8ded596f7084c3bf93391"
+          parent_tree="1f1fae4e66a0085b9a29debb4206a2b51e43b84f"
+          head=os.environ["GITHUB_SHA"]
+          def git(*args):
+              return subprocess.run(["git",*args],check=True,capture_output=True,timeout=30).stdout
+          def entries(commit):
+              out={}
+              for row in git("ls-tree","-rz",commit).split(b"\0"):
+                  if not row: continue
+                  header,name=row.split(b"\t",1)
+                  mode,typ,sha=header.decode("ascii").split()
+                  name=name.decode("utf-8")
+                  assert mode=="100644" and typ=="blob" and name not in out
+                  out[name]=sha
+              return out
+          def hash_tree(leaves):
+              root={}
+              for name,sha in leaves.items():
+                  node=root
+                  pieces=name.split("/")
+                  for part in pieces[:-1]: node=node.setdefault(part,{})
+                  assert pieces[-1] not in node
+                  node[pieces[-1]]=sha
+              def encode(node):
+                  data=b""
+                  for name,value in sorted(node.items(),key=lambda item:item[0].encode()+ (b"/" if isinstance(item[1],dict) else b"")):
+                      directory=isinstance(value,dict)
+                      mode=b"40000" if directory else b"100644"
+                      sha=encode(value) if directory else value
+                      data+=mode+b" "+name.encode()+b"\0"+bytes.fromhex(sha)
+                  return hashlib.sha1(b"tree "+str(len(data)).encode()+b"\0"+data).hexdigest()
+              return encode(root)
+          assert git("rev-parse","HEAD").decode().strip()==head
+          assert git("rev-list","--parents","-n1","HEAD").decode().split()==[head,parent]
+          assert git("rev-list","--parents","-n1",parent).decode().split()==[parent,base]
+          assert git("rev-parse",parent+"^{tree}").decode().strip()==parent_tree
+          assert git("rev-parse",base+"^{tree}").decode().strip()==base_tree
+          assert git("status","--porcelain","--untracked-files=all")==b""
+          old=entries(base); actual=entries(head); formal=entries(parent)
+          assert len(old)==259 and hash_tree(old)==base_tree
+          assert old["app/src/main/AndroidManifest.xml"]=="21363f9f0320a1c84e40415a6388531efcdf98f8"
+          future=dict(old)
+          delta={
+              "app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt":"2c5d34636efa4a5fb6072d310fb287a5c10261ae",
+              "app/src/main/java/cn/levanll/stoveside/ui/screen/RecipeCatalogOrder.kt":"325501cb0c559fbc440e70207bebecc5fa5a074d",
+              "app/src/test/java/cn/levanll/stoveside/ui/screen/RecipeCatalogOrderTest.kt":"2f022ddbed5a676841b2575ef6949838c83aab38",
+          }
+          future.update(delta)
+          assert len(future)==261 and hash_tree(future)==product_tree
+          formal_expected=dict(future)
+          formal_expected["scripts/qa_stove_future_recipe_catalog_order_formal_v1.py"]="c0adb247eb2587740e942d23c450baa968f1ae57"
+          formal_expected[".github/workflows/qa-stove-future-recipe-catalog-order-formal-v1.yml"]="7a5264f8d91505923cca6970a3557ce046306c12"
+          assert len(formal)==263 and formal==formal_expected and hash_tree(formal)==parent_tree
+          expected=dict(formal)
+          qa={
+              "app/src/debug/AndroidManifest.xml":"56a67f78ea8590dcfc46633c00240b33effe9275",
+              "app/src/debug/java/cn/levanll/stoveside/qa/RecipeCatalogOrderQaActivity.kt":"648a64dd5557e1ede02c6557d3580765a12ec953",
+              "app/src/androidTest/java/cn/levanll/stoveside/qa/FutureRecipeCatalogOrderDeviceTest.kt":"18db7c75c4b0c9aeaccdb80555cfb8e97f6c42f3",
+              "scripts/qa_stove_future_recipe_catalog_order_api34_v1.sh":"60740701ec13a72ef9a248f95990d19fb7aa9f81",
+              "app/build.gradle.kts":"e0bfa4a1f21312154c1c351678016810839f5c7c",
+          }
+          for path in qa:
+              assert (path in formal)==(path=="app/build.gradle.kts")
+          expected.update(qa)
+          workflow=".github/workflows/qa-stove-future-recipe-catalog-order-device-v1.yml"
+          assert workflow not in formal and workflow in actual
+          expected[workflow]=actual[workflow]  # exact workflow blob pinned externally with QA commit/tree
+          assert len(actual)==268 and actual==expected
+          assert hash_tree(actual)==git("rev-parse","HEAD^{tree}").decode().strip()
+          assert old["app/build.gradle.kts"]=="276a5c2b7d16757177e7e86d208b0cb4f518429e"
+          for path,sha in {**delta,**qa}.items():
+              assert Path(path).is_file() and not Path(path).is_symlink()
+              assert git("hash-object",path).decode().strip()==sha
+          import xml.etree.ElementTree as ET
+          a="{http://schemas.android.com/apk/res/android}"
+          x=ET.fromstring(Path("app/src/debug/AndroidManifest.xml").read_bytes())
+          assert x.tag=="manifest" and not x.attrib and len(x)==1
+          app=x[0]
+          assert app.tag=="application" and not app.attrib and len(app)==1
+          host=app[0]
+          assert host.tag=="activity" and not len(host)
+          assert host.attrib=={a+"name":"cn.levanll.stoveside.qa.RecipeCatalogOrderQaActivity",a+"exported":"false"}
+          source=git("show",base+":app/build.gradle.kts").decode()
+          assert source.count('        targetSdk = 34\n')==1
+          assert source.count('    androidTestImplementation(composeBom)\n')==1
+          assert source.count('            applicationIdSuffix = ".debug"\n')==1
+          overlay=source.replace('        targetSdk = 34\n','        targetSdk = 34\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n').replace(
+              '    androidTestImplementation(composeBom)\n',
+              '    androidTestImplementation(composeBom)\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")\n'
+          ).replace('            applicationIdSuffix = ".debug"\n','            // Isolated hosted synthetic QA only: use actual original application ID with debug signer.\n')
+          assert overlay==Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          print("FUTURE_CATALOG_ORDER_DEVICE_V2_EXACT_PRODUCT_AND_QA_SCOPE=PASS")
+          PY
+          bash -n scripts/qa_stove_future_recipe_catalog_order_api34_v1.sh
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17.0.21+2'
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+
+      - name: Build exact debug app and selected instrumentation APKs only
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -x "$sdk_root/build-tools/34.0.0/aapt"
+          test -x "$sdk_root/build-tools/34.0.0/apksigner"
+          test -x "$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          timeout --kill-after=10s 17m gradle --no-daemon --no-configuration-cache --no-build-cache --rerun-tasks --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify exact debug app and test APK identities before runtime
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          tools="$sdk_root/build-tools/34.0.0"
+          analyzer="$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          umask 077
+          runner_temp="$(realpath -e -- "$RUNNER_TEMP")" || exit 2
+          [[ "$runner_temp" == "$RUNNER_TEMP" && -d "$runner_temp" && ! -L "$runner_temp" ]]
+          temp_id="$(stat -c '%d:%i:%u:%a' -- "$runner_temp")" || exit 2
+          [[ "$(stat -c '%u' -- "$runner_temp")" == "$(id -u)" ]]
+          dir="$(mktemp -d "$runner_temp/stove-catalog-order-device-metadata.XXXXXXXX")" || exit 2
+          dir="$(realpath -e -- "$dir")" || exit 2
+          dir_id="$(stat -c '%d:%i:%u:%a' -- "$dir")" || exit 2
+          [[ "$(stat -c '%u:%a' -- "$dir")" == "$(id -u):700" ]]
+          readonly runner_temp temp_id dir dir_id
+          own_reports() {
+              local actual parent leaf identity
+              test -d "$runner_temp" && test ! -L "$runner_temp" || return 1
+              [[ "$(realpath -e -- "$runner_temp")" == "$runner_temp" && "$(stat -c '%d:%i:%u:%a' -- "$runner_temp")" == "$temp_id" ]] || return 1
+              test -d "$dir" && test ! -L "$dir" || return 1
+              actual="$(realpath -e -- "$dir")" || return 1
+              parent="$(dirname -- "$dir")" || return 1
+              leaf="$(basename -- "$dir")" || return 1
+              identity="$(stat -c '%d:%i:%u:%a' -- "$dir")" || return 1
+              [[ "$actual" == "$dir" && "$parent" == "$runner_temp" &&
+                 "$leaf" == stove-catalog-order-device-metadata.* && "$identity" == "$dir_id" ]]
+          }
+          cleanup_reports() {
+              local status=$? links
+              trap - EXIT
+              if own_reports && links="$(find "$dir" -xdev -type l -print -quit)" &&
+                 test -z "$links" && own_reports; then
+                  timeout --kill-after=5s 30s rm -rf --one-file-system -- "$dir" || status=2
+                  test ! -e "$dir" && test ! -L "$dir" || status=2
+              else status=2; fi
+              if test "$status" = 0; then echo FUTURE_CATALOG_ORDER_DEVICE_V2_METADATA_CLEANUP=PASS
+              else echo FUTURE_CATALOG_ORDER_DEVICE_V2_METADATA_CLEANUP=HOLD; fi
+              exit "$status"
+          }
+          trap cleanup_reports EXIT
+          own_reports
+          app=app/build/outputs/apk/debug/app-debug.apk
+          test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          test -f "$app" && test ! -L "$app" || exit 2
+          test -f "$test_apk" && test ! -L "$test_apk" || exit 2
+          app_bytes="$(stat -c%s -- "$app")" || exit 2
+          test_bytes="$(stat -c%s -- "$test_apk")" || exit 2
+          [[ "$app_bytes" =~ ^[1-9][0-9]{0,8}$ && "$test_bytes" =~ ^[1-9][0-9]{0,8}$ &&
+             "$app_bytes" -le 67108864 && "$test_bytes" -le 67108864 ]]
+          app_sha="$(head -c "$((app_bytes+1))" -- "$app" | sha256sum)" || exit 2
+          test_sha="$(head -c "$((test_bytes+1))" -- "$test_apk" | sha256sum)" || exit 2
+          app_sha="$(printf '%s\n' "$app_sha" | cut -d' ' -f1)"
+          test_sha="$(printf '%s\n' "$test_sha" | cut -d' ' -f1)"
+          [[ "$app_sha" =~ ^[0-9a-f]{64}$ && "$test_sha" =~ ^[0-9a-f]{64}$ ]]
+          verify_input() {
+              local file="$1" sha="$2" bytes="$3" now size after
+              [[ "$bytes" =~ ^[1-9][0-9]{0,8}$ && "$bytes" -le 67108864 ]] || return 1
+              test -f "$file" && test ! -L "$file" || return 1
+              size="$(stat -c%s -- "$file")" || return 1
+              test "$size" = "$bytes" || return 1
+              now="$(head -c "$((bytes+1))" -- "$file" | sha256sum)" || return 1
+              after="$(stat -c%s -- "$file")" || return 1
+              test "${now%% *}" = "$sha" && test "$after" = "$bytes" &&
+                 test -f "$file" && test ! -L "$file" || return 1
+          }
+          verify_built_pair() {
+              verify_input "$app" "$app_sha" "$app_bytes" &&
+              verify_input "$test_apk" "$test_sha" "$test_bytes"
+          }
+          verify_built_pair
+          for role in app test; do
+            file="$app"
+            [[ "$role" != test ]] || file="$test_apk"
+            own_reports && verify_built_pair || exit 2
+            timeout --kill-after=5s 30s "$tools/aapt" dump badging "$file" > "$dir/$role.badging"
+            timeout --kill-after=5s 30s "$analyzer" manifest print "$file" > "$dir/$role.xml"
+            timeout --kill-after=5s 30s "$tools/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$file" > "$dir/$role.signer"
+            own_reports && verify_built_pair || exit 2
+          done
+          python3 - "$dir" <<'PY'
+          import os, re, stat, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          A='{http://schemas.android.com/apk/res/android}'
+          pkg="cn.levanll.stoveside"
+          def read(role, ext):
+              path=root/(role+"."+ext)
+              before=path.lstat()
+              assert stat.S_ISREG(before.st_mode) and before.st_nlink==1 and 0<before.st_size<=1024*1024
+              key=lambda s:(s.st_dev,s.st_ino,s.st_mode,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+              fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+              try:
+                  assert key(os.fstat(fd))==key(before)
+                  with os.fdopen(fd,"rb",closefd=False) as stream: raw=stream.read(1024*1024+1)
+                  assert len(raw)==before.st_size and key(os.fstat(fd))==key(before)==key(path.lstat())
+              finally: os.close(fd)
+              text=raw.decode("utf-8",errors="strict")
+              assert "\0" not in text
+              return text
+          def manifest(role):
+              raw=read(role,"xml")
+              assert "<!DOCTYPE" not in raw.upper() and "<!ENTITY" not in raw.upper()
+              m=ET.fromstring(raw)
+              assert m.tag=="manifest"
+              return m
+          def signer(role):
+              lines=read(role,"signer").splitlines()
+              assert lines.count("Verifies")==1
+              assert [x for x in lines if x.startswith("Number of signers:")]==["Number of signers: 1"]
+              digests=[x.split(": ",1)[1] for x in lines if re.match(r"Signer #[0-9]+ certificate SHA-256 digest:",x)]
+              assert len(digests)==1 and re.fullmatch(r"[0-9a-f]{64}",digests[0])
+              return digests[0]
+          for role, expected in [("app",pkg),("test",pkg+".test")]:
+              badging=read(role,"badging").splitlines()
+              packages=[x for x in badging if x.startswith("package:")]
+              assert len(packages)==1 and packages[0].startswith("package: name='"+expected+"' ")
+              assert [x for x in badging if x.startswith("sdkVersion:")]==["sdkVersion:'24'"]
+              assert [x for x in badging if x.startswith("targetSdkVersion:")]==["targetSdkVersion:'34'"]
+              manifest_xml=manifest(role)
+              assert manifest_xml.get("package")==expected
+              sdk=manifest_xml.findall("uses-sdk")
+              assert len(sdk)==1 and sdk[0].get(A+"minSdkVersion")=="24" and sdk[0].get(A+"targetSdkVersion")=="34"
+              if role=="app":
+                  assert "versionCode='11' versionName='1.0.10'" in packages[0]
+                  assert "application-debuggable" in badging
+                  assert "application-label:'灶暖'" in badging
+                  assert "application-label-en:'StoveSide'" in badging
+                  apps=manifest_xml.findall("application")
+                  assert len(apps)==1
+                  a=apps[0]
+                  assert a.get(A+"name")=="cn.levanll.stoveside.StoveApp" and a.get(A+"debuggable")=="true"
+                  assert a.get(A+"allowBackup")=="true"
+                  launch=[x for x in a.findall("activity") if x.get(A+"name")=="cn.levanll.stoveside.MainActivity"]
+                  assert len(launch)==1 and launch[0].get(A+"exported")=="true"
+                  hosts=[x for x in a.findall("activity") if x.get(A+"name")=="cn.levanll.stoveside.qa.RecipeCatalogOrderQaActivity"]
+                  assert len(hosts)==1 and hosts[0].get(A+"exported")=="false" and hosts[0].get(A+"permission") is None and not hosts[0].findall("intent-filter")
+                  assert [x for x in a if (x.get(A+"name") or "").startswith(pkg+".qa.")]==hosts
+                  providers=[x for x in a.findall("provider") if x.get(A+"name")=="androidx.core.content.FileProvider"]
+                  assert len(providers)==1 and providers[0].get(A+"authorities")==pkg+".fileprovider"
+                  assert providers[0].get(A+"exported")=="false"
+              else:
+                  ins=manifest_xml.findall("instrumentation")
+                  assert len(ins)==1 and ins[0].get(A+"name")=="androidx.test.runner.AndroidJUnitRunner" and ins[0].get(A+"targetPackage")==pkg
+              print("QA_DEBUG_APK="+expected)
+          cert=signer("app")
+          assert signer("test")==cert
+          assert cert!="c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a"
+          cert_path=root/"validated-debug-cert.txt"
+          assert not cert_path.exists() and not cert_path.is_symlink()
+          with cert_path.open("x",encoding="ascii") as out: out.write(cert+"\n")
+          print("QA_DEBUG_SIGNER_SHA256="+cert)
+          PY
+          own_reports && verify_built_pair || exit 2
+          test -f "$dir/validated-debug-cert.txt" && test ! -L "$dir/validated-debug-cert.txt" || exit 2
+          cert="$(cat -- "$dir/validated-debug-cert.txt")" || exit 2
+          [[ "$cert" =~ ^[0-9a-f]{64}$ && "$cert" != c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a ]]
+          printf 'QA_DEBUG_APK_SHA256=%s;%s\nQA_DEBUG_APK_BYTES=%s;%s\n' "$app_sha" "$test_sha" "$app_bytes" "$test_bytes"
+          printf 'CATALOG_ORDER_QA_APP_SHA=%s\nCATALOG_ORDER_QA_TEST_SHA=%s\nCATALOG_ORDER_QA_APP_BYTES=%s\nCATALOG_ORDER_QA_TEST_BYTES=%s\nCATALOG_ORDER_QA_DEBUG_CERT=%s\n' \
+            "$app_sha" "$test_sha" "$app_bytes" "$test_bytes" "$cert" >> "$GITHUB_ENV"
+          echo FUTURE_CATALOG_ORDER_DEVICE_V2_RUNTIME_BUILD_ACCEPTANCE=passed
+      - name: Install official Android emulator and API 34 SDK system image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          sdkmanager=""
+          for d in "$sdk_root/cmdline-tools/latest/bin" "$sdk_root/cmdline-tools/12.0/bin" "$sdk_root/tools/bin"; do
+            if [[ -x "$d/sdkmanager" && -x "$d/avdmanager" ]]; then sdkmanager="$d/sdkmanager"; break; fi
+          done
+          if [[ -z "$sdkmanager" ]]; then echo ANDROID_CMDLINE_TOOLS_MISSING; exit 1; fi
+          dirname -- "$sdkmanager" >> "$GITHUB_PATH"
+          timeout --kill-after=5s 8m "$sdkmanager" --sdk_root="$sdk_root" --install emulator platform-tools 'system-images;android-34;google_apis;x86_64' </dev/null
+      - name: Run one exact recipe order fixture method in owned offline guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -L "fixture/scripts/qa_stove_future_recipe_catalog_order_api34_v1.sh" || exit 2
+          [[ "$(git -C fixture hash-object "scripts/qa_stove_future_recipe_catalog_order_api34_v1.sh")" == 60740701ec13a72ef9a248f95990d19fb7aa9f81 ]]
+          bash "fixture/scripts/qa_stove_future_recipe_catalog_order_api34_v1.sh"
+
+      - name: Verify exact source remained unchanged after actual guest cleanup
+        shell: bash
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          value="$(git rev-parse HEAD)" || exit 2
+          [[ "$value" == "$GITHUB_SHA" ]]
+          value="$(git status --porcelain --untracked-files=all)" || exit 2
+          [[ -z "$value" ]]
+          test ! -e keystore/keystore.properties || exit 2
+          test ! -L keystore/keystore.properties || exit 2
+          test ! -e keystore/release.jks || exit 2
+          test ! -L keystore/release.jks || exit 2
+          echo FUTURE_CATALOG_ORDER_DEVICE_V2_EXACT_SOURCE_TERMINAL=PASS
