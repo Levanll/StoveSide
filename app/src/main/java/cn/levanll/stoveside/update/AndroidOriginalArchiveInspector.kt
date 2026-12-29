@@ -178,6 +178,82 @@ internal class AndroidOriginalArchiveInspector(
                 observed.metadata.versionName, observed.metadata.versionCode, observed.currentSigners)
         }
 
+        internal data class InstalledArtifact(val installed:OriginalInstalledEvidence,val bytes:Long,val sha256:String)
+
+        /** Exact installed monolithic original base APK, bounded read and sole close. */
+        internal fun installedOriginalArtifact(context:Context,expectedBytes:Long,checkpoint:()->Unit):InstalledArtifact? {
+            val app=context.applicationContext
+            if(Build.VERSION.SDK_INT!=34||expectedBytes !in 1L..OriginalReleaseMetadata.MAX_APK_BYTES)return null
+            fun <T> checked(effect:()->T):T {
+                checkpoint()
+                val value=try{effect()}catch(t:Throwable){
+                    try{checkpoint()}catch(late:Throwable){throw merge(t,late)}
+                    throw t
+                }
+                checkpoint();return value
+            }
+            fun base():java.io.File? {
+                @Suppress("DEPRECATION")
+                val info=checked{app.packageManager.getApplicationInfo(PACKAGE,0)}
+                val path=info.sourceDir?:return null
+                val file=java.io.File(path)
+                val running=app.applicationInfo
+                return file.takeIf{info.packageName==PACKAGE&&info.uid==Process.myUid()&&
+                    info.flags and ApplicationInfo.FLAG_DEBUGGABLE==0&&info.splitSourceDirs.isNullOrEmpty()&&
+                    running.flags and ApplicationInfo.FLAG_DEBUGGABLE==0&&running.uid==Process.myUid()&&
+                    running.splitSourceDirs.isNullOrEmpty()&&file.path==path&&file.isAbsolute&&file.name=="base.apk"&&
+                    path.length in 1..4096&&file.path.split(java.io.File.separatorChar).none{it=="."||it==".."}&&
+                    running.sourceDir==path&&info.publicSourceDir==path&&running.publicSourceDir==path}
+            }
+            val installed=installedOriginal(app,checkpoint)?:return null
+            val file=base()?:return null
+            fun node(stat:android.system.StructStat)=stat.st_dev to stat.st_ino
+            val prior=checked{android.system.Os.lstat(file.path)}
+            if(!android.system.OsConstants.S_ISREG(prior.st_mode)||prior.st_size!=expectedBytes||prior.st_nlink<1L)return null
+            checkpoint()
+            val fd=try{android.system.Os.open(file.path,android.system.OsConstants.O_RDONLY or
+                android.system.OsConstants.O_NOFOLLOW or android.system.OsConstants.O_NONBLOCK or android.system.OsConstants.O_CLOEXEC,0)}
+            catch(t:Throwable){try{checkpoint()}catch(late:Throwable){throw merge(t,late)};throw t}
+            var primary:Throwable?=null
+            try {
+                checkpoint()
+                fun exact():Boolean {
+                    val a=checked{android.system.Os.fstat(fd)}
+                    val b=checked{android.system.Os.lstat(file.path)}
+                    return android.system.OsConstants.S_ISREG(a.st_mode)&&android.system.OsConstants.S_ISREG(b.st_mode)&&
+                        node(a)==node(prior)&&node(b)==node(prior)&&a.st_size==expectedBytes&&b.st_size==expectedBytes&&
+                        a.st_nlink>=1L&&b.st_nlink==a.st_nlink&&a.st_uid==b.st_uid&&a.st_mode==b.st_mode&&
+                        a.st_mtime==b.st_mtime&&a.st_ctime==b.st_ctime&&a.st_mtime==prior.st_mtime&&a.st_ctime==prior.st_ctime
+                }
+                if(!exact()||checked{android.system.Os.lseek(fd,0L,android.system.OsConstants.SEEK_SET)}!=0L)return null
+                val started=checked{android.os.SystemClock.elapsedRealtime()}
+                if(started<0L)return null
+                fun within():Boolean {
+                    val now=checked{android.os.SystemClock.elapsedRealtime()}
+                    return now>=started&&now-started<60_000L
+                }
+                val digest=MessageDigest.getInstance("SHA-256")
+                val buffer=ByteArray(32768)
+                var count=0L
+                while(count<expectedBytes) {
+                    if(!within())return null
+                    val wanted=minOf(buffer.size.toLong(),expectedBytes-count).toInt()
+                    val got=checked{android.system.Os.read(fd,buffer,0,wanted)}
+                    if(got !in 1..wanted)return null
+                    digest.update(buffer,0,got);count+=got
+                }
+                if(!within()||checked{android.system.Os.read(fd,buffer,0,1)}!=0||!exact()||
+                    installedOriginal(app,checkpoint)!=installed||base()!=file||!exact()||!within())return null
+                return InstalledArtifact(installed,count,digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)})
+            } catch(t:Throwable){primary=t;throw t}
+            finally {
+                var failure=primary
+                try{android.system.Os.close(fd)}catch(close:Throwable){failure=failure?.let{merge(it,close)}?:close}
+                try{checkpoint()}catch(stale:Throwable){failure=failure?.let{merge(it,stale)}?:stale}
+                if(failure!=null&&failure!==primary)throw checkNotNull(failure)
+            }
+        }
+
         @Suppress("DEPRECATION")
         private fun metadata(info: PackageInfo): MetadataOnly? {
             val application = info.applicationInfo ?: return null

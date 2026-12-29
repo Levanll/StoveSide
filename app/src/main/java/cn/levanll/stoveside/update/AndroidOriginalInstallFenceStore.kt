@@ -115,6 +115,8 @@ internal class AndroidOriginalInstallFenceStore(
         private val statusAdmission=AtomicReference<StatusAdmission?>(null)
         private var commitAdmissionAttempted=false
         private var last:Receipt?=null
+        private var restartObserved=false
+        private var restartReceipt:Receipt?=null
         @Volatile private var consumed=false
         @Volatile private var releaseWorker:OriginalUpdateProcessSession.Worker?=null
 
@@ -579,29 +581,111 @@ internal class AndroidOriginalInstallFenceStore(
 
         /** Native exact storage cleanup only; future composite terminal authority required.
          * No automatic restart reconciliation, caller/Session mutation or aggregate clear. */
+        private fun removeTerminalSlots(dirs:List<Dir>,marker:File,expected:Receipt) {
+            val remaining=expected.records.toMutableList()
+            for(slot in Slot.entries.asReversed()) {
+                remaining[slot.ordinal]?.let { removeExact(marker,slot,it,dirs) }
+                remaining[slot.ordinal]=null
+                for(checkSlot in Slot.entries) {
+                    val original=remaining[checkSlot.ordinal];val current=readSlot(marker,checkSlot,dirs)
+                    safe(if(original==null)current==null else original.same(current))
+                }
+            }
+            safe(snapshot(dirs,marker).observation==OriginalInstallFenceWire.Observation.NoSlotsObserved)
+        }
+
         fun clearExactTerminal(worker:OriginalUpdateProcessSession.Worker,expected:Receipt):Boolean =
             effect(worker,true) {
-                safe(expected===last&&expected.owner===this&&expected.observation is OriginalInstallFenceWire.Observation.Held)
+                safe(expected===last&&expected.owner===this&&expected.observation is OriginalInstallFenceWire.Observation.Held&&
+                    restartReceipt!==expected)
                 val grant=terminalAuthority.grant(expected,worker)
                 ownerCheck()
                 safe(grant!=null&&grant.receipt===expected&&grant.worker===worker)
                 withRoots(false) { dirs,root->
                     val marker=checkNotNull(root)
                     safe(same(snapshot(dirs,marker),expected))
-                    val remaining=expected.records.toMutableList()
-                    for(slot in Slot.entries.asReversed()) {
-                        remaining[slot.ordinal]?.let { removeExact(marker,slot,it,dirs) }
-                        remaining[slot.ordinal]=null
-                        for(checkSlot in Slot.entries) {
-                            val original=remaining[checkSlot.ordinal];val current=readSlot(marker,checkSlot,dirs)
-                            safe(if(original==null)current==null else original.same(current))
-                        }
-                    }
-                    safe(snapshot(dirs,marker).observation==OriginalInstallFenceWire.Observation.NoSlotsObserved)
+                    removeTerminalSlots(dirs,marker,expected)
                 }
                 last=null;consumed=true;releaseWorker=worker
                 true
             }
+
+        internal fun clearExactRestartTerminal(worker:OriginalUpdateProcessSession.Worker,
+            beforeClear:(Receipt,()->Unit)->Boolean):Boolean = effect(worker,true) {
+            safe(worker.kind==OriginalUpdateProcessSession.Kind.Cleanup&&!restartObserved&&last==null)
+            restartObserved=true
+            withRoots(false){dirs,root->
+                // First actual fixed-slot read uses the very descriptors
+                // retained through every subsequent status and clear effect.
+                if(root==null) {
+                    val empty=snapshot(dirs,null)
+                    safe(empty.observation==OriginalInstallFenceWire.Observation.NoSlotsObserved&&!claimWritten&&!preexisting)
+                    return@withRoots
+                }
+                val captured=dirs.map{it.node}
+                safe(captured.size==3)
+                val anchors=ArrayList<Triple<Slot,Record,FileDescriptor>>(4)
+                val ownedFds=ArrayList<FileDescriptor>(4)
+                var primary:Throwable?=null
+                try {
+                    val records=Slot.entries.map{slot->
+                        val path=file(root,slot)
+                        rootsExact(dirs)
+                        val stat=lstatOrAbsent(path)?:return@map null
+                        safe(regular(stat));ownerCheck()
+                        val fd=Os.open(path.path,OsConstants.O_RDONLY or OsConstants.O_NONBLOCK or OsConstants.O_NOFOLLOW or cloexec,0)
+                        ownedFds.add(fd)
+                        val pinned=call {Os.fstat(fd)}
+                        safe(regular(pinned)&&node(pinned)==node(stat))
+                        val record=Record(node(pinned),readExact(fd,path,node(pinned),dirs))
+                        anchors.add(Triple(slot,record,fd))
+                        record
+                    }
+                    rootsExact(dirs)
+                    for(slot in Slot.entries) if(records[slot.ordinal]==null)
+                        safe(lstatOrAbsent(file(root,slot))==null)
+                    val expected=Receipt.mint(this,records)
+                    last=expected
+                    if(expected.observation==OriginalInstallFenceWire.Observation.NoSlotsObserved) {
+                        safe(!claimWritten&&!preexisting)
+                        for(slot in Slot.entries)safe(lstatOrAbsent(file(root,slot))==null)
+                        return@withRoots
+                    }
+                    preexisting=true
+                    safe((expected.observation as? OriginalInstallFenceWire.Observation.Held)?.stage==
+                        OriginalInstallFenceWire.Stage.CommitAttempted)
+                    restartReceipt=expected
+                    val marker=root
+                    fun witness() {
+                        ownerCheck();rootsExact(dirs)
+                        safe(restartRootsMatch(captured,dirs.map{it.node})&&anchors.size==4)
+                        for((slot,record,fd) in anchors)
+                            safe(readExact(fd,file(marker,slot),record.node,dirs).contentEquals(record.bytes))
+                        ownerCheck()
+                    }
+                    witness()
+                    val prepared=try{beforeClear(expected,::witness)}catch(t:Throwable){
+                        try{witness()}catch(late:Throwable){throw merge(t,late)}
+                        throw t
+                    }
+                    witness();safe(prepared)
+                    val grant=terminalAuthority.grant(expected,worker)
+                    witness()
+                    safe(grant!=null&&grant.receipt===expected&&grant.worker===worker)
+                    removeTerminalSlots(dirs,marker,expected)
+                    for((slot,record,fd) in anchors)detachedExact(fd,file(marker,slot),record,dirs)
+                    rootsExact(dirs)
+                } catch(t:Throwable){primary=t;throw t}
+                finally {
+                    var failure=primary
+                    for(fd in ownedFds.asReversed())try{Os.close(fd)}
+                    catch(close:Throwable){failure=failure?.let{merge(it,close)}?:close}
+                    if(failure!=null&&failure!==primary)throw checkNotNull(failure)
+                }
+            }
+            last=null;consumed=true;releaseWorker=worker
+            true
+        }
 
         /** Read-only no-slot release only for an exact lease that never wrote
          * a claim and never observed preexisting presence. */
@@ -648,8 +732,10 @@ internal class AndroidOriginalInstallFenceStore(
         return owner
     }
 
-    private companion object {
-        val active=AtomicReference<Lease?>(null)
+    companion object {
+        internal fun restartRootsMatch(expected:List<Node>,observed:List<Node>):Boolean =
+            expected.size==3&&observed.size==3&&expected==observed
+        private val active=AtomicReference<Lease?>(null)
         fun priority(t:Throwable)=when {t !is Exception->3;t is CancellationException->2;else->1}
         fun merge(a:Throwable,b:Throwable):Throwable {
             if(a===b)return a
