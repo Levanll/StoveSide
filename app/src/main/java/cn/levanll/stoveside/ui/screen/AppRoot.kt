@@ -1,6 +1,8 @@
 package cn.levanll.stoveside.ui.screen
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
@@ -12,6 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -43,11 +46,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.LocalContext
 import cn.levanll.stoveside.domain.TimeText
 import cn.levanll.stoveside.domain.extensionTarget
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.AlarmPrompt
+import cn.levanll.stoveside.ui.CookingAwakeState
+import cn.levanll.stoveside.ui.CookingAwakeRoute
 import cn.levanll.stoveside.ui.StoveViewModel
 import cn.levanll.stoveside.ui.StepExtensionFeedback
 import cn.levanll.stoveside.ui.StepExtensionResult
@@ -67,6 +73,26 @@ fun AppRoot(vm: StoveViewModel) {
             if(current !is ComponentActivity) current=(current as? android.content.ContextWrapper)?.baseContext ?: return@remember null
         }
         current as? ComponentActivity
+    }
+    // Separate presentation-only Cooking visit. Never share backup/updater
+    // ownership, save the token, or acquire a window flag merely by rendering.
+    val cookingAwakeActivity = activity as? MainActivity
+    var cookingAwakeRoute by remember { mutableStateOf(CookingAwakeRoute(tab)) }
+    val renderedCookingRouteEpoch = cookingAwakeRoute.epoch
+    DisposableEffect(vm, cookingAwakeActivity, importUiEpoch, tab, renderedCookingRouteEpoch) {
+        val candidate = if (tab == 0 && cookingAwakeActivity != null) Any() else null
+        val attached = candidate?.let { cookingAwakeRoute.attach(renderedCookingRouteEpoch, it) }
+        val token = if (attached != null) candidate else null
+        if (attached != null && token != null) {
+            cookingAwakeRoute = attached
+            cookingAwakeActivity?.enterCookingAwakeVisit(token)
+        }
+        onDispose {
+            if (token != null) {
+                cookingAwakeRoute = cookingAwakeRoute.detach(renderedCookingRouteEpoch, token)
+                cookingAwakeActivity?.leaveCookingAwakeVisit(token)
+            }
+        }
     }
     var backupRoot by remember { mutableStateOf<OriginalImportActor.Root?>(null) }
     var backupVisit by remember { mutableStateOf<Any>(Any()) }
@@ -147,6 +173,11 @@ fun AppRoot(vm: StoveViewModel) {
         }
     }
     fun selectTab(next:Int) {
+        val transition = cookingAwakeRoute.select(tab, next)
+        // Publish the new route identity and revoke the old visit before
+        // navigation. The effect key changes even for a coalesced 0→1→0.
+        cookingAwakeRoute = transition.route
+        transition.retiredVisit?.let { cookingAwakeActivity?.leaveCookingAwakeVisit(it) }
         if(tab==2 && next!=2) retireUpdateVisit()
         if(tab==2 && next!=2) backupRoot?.let(OriginalImportActor::leaveSettingsBeforeNavigation)
         if(tab!=2 && next==2) backupVisit=Any()
@@ -238,14 +269,32 @@ fun AppRoot(vm: StoveViewModel) {
         },
     ) { pad ->
         key(importUiEpoch) { when (tab) {
-            0 -> CooksScreen(
-                vm = vm,
-                onBrowseRecipes = { selectTab(1) },
-                onCookActionMessage = { message ->
-                    if (rootScope.isActive) rootScope.launch { snackbars.showSnackbar(message) }
-                },
-                modifier = Modifier.padding(pad),
-            )
+            0 -> Column(Modifier.padding(pad).fillMaxSize()) {
+                if (cookingAwakeActivity != null) {
+                    val renderedVisit = cookingAwakeRoute.visit
+                    val renderedRouteEpoch = cookingAwakeRoute.epoch
+                    val renderedEpoch = importUiEpoch
+                    val renderedAwake = cookingAwakeActivity.cookingAwakePresentation
+                    CookingAwakeControl(
+                        state = renderedAwake.state,
+                        enabled = renderedVisit != null,
+                        onToggle = {
+                            if (renderedVisit != null && cookingAwakeRoute.current(renderedRouteEpoch, renderedVisit) &&
+                                tab == 0 && vm.importUiEpoch.value === renderedEpoch) {
+                                cookingAwakeActivity.toggleCookingAwake(renderedVisit, renderedAwake.actionToken)
+                            }
+                        },
+                    )
+                }
+                CooksScreen(
+                    vm = vm,
+                    onBrowseRecipes = { selectTab(1) },
+                    onCookActionMessage = { message ->
+                        if (rootScope.isActive) rootScope.launch { snackbars.showSnackbar(message) }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
             1 -> RecipesScreen(
                 vm = vm,
                 search = recipeSearch,
@@ -261,6 +310,51 @@ fun AppRoot(vm: StoveViewModel) {
                     retireUpdater={if(renderedVisit!=null&&updateVisit===renderedVisit)retireUpdateVisit()})
             }
         } }
+    }
+}
+
+/** Persistent Cooking control, outside the scrollable cook list. */
+@Composable
+private fun CookingAwakeControl(
+    state: CookingAwakeState,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+) {
+    val label = when (state) {
+        CookingAwakeState.Off -> I18n.t("本次屏幕常亮 · 最长约30分钟", "Keep this screen awake · ~30 min max")
+        CookingAwakeState.Active -> I18n.t("停止常亮请求", "Stop screen-awake request")
+        CookingAwakeState.Unconfirmed -> I18n.t("重试常亮请求", "Retry screen-awake request")
+    }
+    val status = when (state) {
+        CookingAwakeState.Off -> I18n.t("常亮请求关闭", "Screen-awake request off")
+        CookingAwakeState.Active -> I18n.t("常亮请求开启", "Screen-awake request on")
+        CookingAwakeState.Unconfirmed -> I18n.t("常亮状态未确认", "Screen-awake state unconfirmed")
+    }
+    val detail = when (state) {
+        CookingAwakeState.Off -> I18n.t(
+            "仅前台烹饪页，可能增加耗电。不改变计时或提醒。",
+            "Cooking page only; may use more battery. Timers and alerts are unchanged.",
+        )
+        CookingAwakeState.Active -> I18n.t(
+            "约30分钟后或离开、退后台时结束，不会自动续期。",
+            "Ends after about 30 min, when leaving or backgrounding; no auto-renewal.",
+        )
+        CookingAwakeState.Unconfirmed -> I18n.t(
+            "未确认常亮状态；如有需要可锁屏。不会自动开启。",
+            "Screen-awake state unconfirmed; lock the screen if needed. No automatic activation.",
+        )
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        OutlinedButton(
+            onClick = onToggle,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth().semantics { stateDescription = status },
+        ) { Text(label) }
+        Text(
+            detail,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
