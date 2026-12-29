@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,6 +29,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -105,10 +107,17 @@ fun RecipesScreen(
         showHiddenSaveNotice = false
         onSearchChange(value)
     }
-    val visibleRecipes = remember(recipes, search) {
+    val matchingRecipes = remember(recipes, search) {
         val query = search.trim()
         recipes.filter { recipeMatchesSearch(it.name, it.note, query) }
     }
+    // Per-visit presentation only; the full catalog remains the identity source.
+    var requestedOrder by remember { mutableStateOf(RecipeCatalogOrder.Recent) }
+    val chineseOrder = I18n.lang == I18n.Lang.ZH
+    val presentation = remember(matchingRecipes, requestedOrder, chineseOrder) {
+        recipeCatalogPresentation(matchingRecipes, requestedOrder, chineseOrder)
+    }
+    val visibleRecipes = presentation.rows
 
     if (editing) {
         val editorScope = rememberCoroutineScope()
@@ -259,6 +268,34 @@ fun RecipesScreen(
                             } else null,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                    }
+                    if (recipes.size > 1) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(I18n.t("排序方式", "Sort by"))
+                                FilterChip(
+                                    selected = presentation.order == RecipeCatalogOrder.Recent,
+                                    onClick = { requestedOrder = RecipeCatalogOrder.Recent },
+                                    label = { Text(I18n.t("最近编辑（默认）", "Recently edited (default)")) },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                )
+                                FilterChip(
+                                    selected = presentation.order == RecipeCatalogOrder.Name,
+                                    onClick = { requestedOrder = RecipeCatalogOrder.Name },
+                                    enabled = presentation.nameAvailable,
+                                    label = { Text(I18n.t("名称", "Name")) },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                )
+                                if (!presentation.nameAvailable) Text(
+                                    I18n.t(
+                                        "这些结果暂不能按名称排序；当前显示最近编辑顺序。可尝试缩小搜索范围。",
+                                        "Name ordering is unavailable for these results; showing recently edited order. Try narrowing the search.",
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                     if (showHiddenSaveNotice && search.isNotBlank()) {
                         item {
