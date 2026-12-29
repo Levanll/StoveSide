@@ -316,27 +316,29 @@ class FutureRecipeTimerSumDeviceTest {
 
     private fun actualConfiguration(a: RecipeSumQaActivity) = main {
         val c = a.resources.configuration
-        check(c.orientation == Configuration.ORIENTATION_PORTRAIT && c.screenWidthDp == 400 &&
-            c.densityDpi == 360 && c.fontScale == 1.0f)
+        check(c.orientation == Configuration.ORIENTATION_PORTRAIT && c.screenWidthDp == 320 &&
+            c.densityDpi == 360 && c.fontScale == 2.0f)
         val metrics = a.windowManager.currentWindowMetrics.bounds
-        check(metrics.width() == 900 && metrics.height() == 1600)
+        check(metrics.width() == 720 && metrics.height() == 1280)
     }
 
-    private data class Ui(val rootId: Int, val nodes: List<AccessibilityNodeInfo>)
+    private data class Ui(val rootId: Int, val nodes: List<AccessibilityNodeInfo>, val all: List<AccessibilityNodeInfo>)
     private fun dialogNodes(a: RecipeSumQaActivity, id: Long?): Ui? {
         if (!owner(a, id)) return null
         val root = ins.uiAutomation.rootInActiveWindow ?: return null
         if (root.packageName?.toString() != pkg || root.windowId < 0) return null
         val list = ArrayList<AccessibilityNodeInfo>()
+        val all = ArrayList<AccessibilityNodeInfo>()
         var visited = 0
         var rejected = false
         fun visit(n: AccessibilityNodeInfo, depth: Int) {
             check(++visited <= 512 && depth <= 32)
             if (n.windowId != root.windowId || n.packageName?.toString() != pkg) { rejected = true; return }
+            all += n
             val bounds = Rect()
             n.getBoundsInScreen(bounds)
             if (n.isVisibleToUser && bounds.width() > 0 && bounds.height() > 0) {
-                check(bounds.left >= 0 && bounds.top >= 0 && bounds.right <= 900 && bounds.bottom <= 1600)
+                check(bounds.left >= 0 && bounds.top >= 0 && bounds.right <= 720 && bounds.bottom <= 1280)
                 list += n
             }
             for (i in 0 until n.childCount) {
@@ -346,7 +348,7 @@ class FutureRecipeTimerSumDeviceTest {
         }
         visit(root, 0)
         if (rejected || !owner(a, id)) return null
-        return Ui(root.windowId, list)
+        return Ui(root.windowId, list, all)
     }
 
     private fun labels(ui: Ui): List<String> = ui.nodes.mapNotNull { it.text?.toString() }
@@ -367,23 +369,173 @@ class FutureRecipeTimerSumDeviceTest {
             "配置计时合计：无（所有步骤均不计时）。不代表实际烹饪总耗时。",
             "配置计时合计：1193046 小时 28 分钟 14 秒。不代表实际烹饪总耗时；未计时步骤、重叠计时等会影响实际耗时。"))
 
-    private fun exactUi(ui: Ui, w: Words, index: Int): Boolean {
+
+    private fun bounds(n: AccessibilityNodeInfo) = Rect().also { n.getBoundsInScreen(it) }
+    private fun has(n: AccessibilityNodeInfo, action: Int) = n.actionList.any { it.id == action }
+    private fun forward(n: AccessibilityNodeInfo) = has(n, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+    private fun backward(n: AccessibilityNodeInfo) = has(n, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+
+    /** Every currently exposed accessibility descendant is inspected, even
+     * invisible nodes. Only visible bounded nodes count as reach witnesses. */
+    private fun checkedFrame(ui: Ui, w: Words, index: Int): Boolean {
         val text = labels(ui)
-        if (text.count { it == w.title } != 1 || text.count { it == w.close } != 1 ||
-            text.count { it == recipeFixtures[index].name } != 1) return false
-        val totals = text.filter { it.startsWith(en.sumPrefix) || it.startsWith(zh.sumPrefix) }
-        val counts = text.filter { it.startsWith(en.overviewPrefix) || it.startsWith(zh.overviewPrefix) }
-        return if (index == 3) text.count { it == w.empty } == 1 && totals.isEmpty() &&
-            counts.isEmpty() && ui.nodes.none { it.isScrollable }
-        else totals == listOf(w.sum[index]) && counts == listOf(w.overview[index]) &&
-            text.none { it == en.empty || it == zh.empty }
+        val allText = ui.all.mapNotNull { it.text?.toString() }
+        if (text.count { it == w.title } != 1 || text.count { it == w.close } != 1) return false
+        check(allText.count { it == w.title } == 1 && allText.count { it == w.close } == 1)
+        val totals = allText.filter { it.startsWith(en.sumPrefix) || it.startsWith(zh.sumPrefix) }
+        val counts = allText.filter { it.startsWith(en.overviewPrefix) || it.startsWith(zh.overviewPrefix) }
+        val empty = allText.filter { it == en.empty || it == zh.empty }
+        check(allText.count { it == recipeFixtures[index].name } <= 1)
+        if (index == 3) {
+            check(totals.isEmpty() && counts.isEmpty() && (empty.isEmpty() || empty == listOf(w.empty)))
+        } else {
+            check((totals.isEmpty() || totals == listOf(w.sum[index])) &&
+                (counts.isEmpty() || counts == listOf(w.overview[index])) && empty.isEmpty())
+            val lastStep = stepFixtures.last { it.recipeId == recipeFixtures[index].id }
+            check(allText.count { it == lastStep.title } <= 1 &&
+                allText.count { it == lastStep.note } <= 1)
+        }
+        return true
+    }
+
+    private fun scrollNode(ui: Ui, w: Words): AccessibilityNodeInfo? {
+        // A second exposed scroller is ambiguous even when invisible.
+        // Invisible nodes can reject admission, never authorize an action.
+        val candidates = ui.all.filter { it.isScrollable || forward(it) || backward(it) }
+        check(candidates.size <= 1)
+        val n = candidates.singleOrNull() ?: return null
+        check(ui.nodes.any { it == n } && n.isVisibleToUser &&
+            n.isScrollable && n.isEnabled && n.windowId == ui.rootId &&
+            n.packageName?.toString() == pkg)
+        val title = ui.nodes.single { it.text?.toString() == w.title }
+        val close = ui.nodes.single { it.text?.toString() == w.close }
+        val area = bounds(n)
+        check(area.width() > 0 && area.height() > 0 &&
+            !Rect.intersects(area, bounds(title)) && !Rect.intersects(area, bounds(close)))
+        // An advertised scroller with neither action is ambiguous, not a
+        // witnessed terminal. The non-scrollable empty dialog needs no action.
+        check(forward(n) || backward(n))
+        return n
+    }
+
+    private data class NodeStamp(val text: String, val kind: String, val rect: Rect,
+        val scrollForward: Boolean, val scrollBackward: Boolean, val scrollable: Boolean)
+    private fun signature(ui: Ui): List<NodeStamp> = ui.nodes.map {
+        NodeStamp(it.text?.toString().orEmpty(), it.className?.toString().orEmpty(),
+            bounds(it), forward(it), backward(it), it.isScrollable)
+    }
+
+    // Two identical observations after real motion or initial load; never
+    // infer scroll progress from performAction's boolean receipt alone.
+    private fun stableFrame(a: RecipeSumQaActivity, id: Long, w: Words, index: Int,
+                            expectedWindow: Int?, previous: List<NodeStamp>? = null,
+                            initial: Boolean = false): Ui {
+        var last: List<NodeStamp>? = null
+        var accepted: Ui? = null
+        var lastWindow: Int? = null
+        await("stable exact dialog frame", ms = if (initial) 15000 else 5000) {
+            val next = dialogNodes(a, id)
+            if (next == null || (expectedWindow != null && next.rootId != expectedWindow) ||
+                !checkedFrame(next, w, index)) {
+                last = null; lastWindow = null
+                false
+            } else {
+                val allText = next.all.mapNotNull { it.text?.toString() }
+                val loaded = !initial || (allText.none { it == "Loading steps…" || it == "正在读取步骤…" } &&
+                    (if (index == 3) w.empty in allText else w.overview[index] in allText))
+                val sig = signature(next)
+                if (!loaded || (previous != null && sig == previous)) {
+                    last = null; lastWindow = null
+                    false
+                } else if (last == sig && lastWindow == next.rootId) {
+                    accepted = next
+                    true
+                } else {
+                    last = sig
+                    lastWindow = next.rootId
+                    false
+                }
+            }
+        }
+        return checkNotNull(accepted)
+    }
+
+    /** Exact terminal frame, retained through the actual Close boundary. */
+    private data class ScannedTerminal(val windowId: Int, val stamp: List<NodeStamp>,
+        val scroller: AccessibilityNodeInfo?, val moves: Int)
+
+    private fun requireTerminal(ui: Ui, w: Words, index: Int, terminal: ScannedTerminal) {
+        check(ui.rootId == terminal.windowId && checkedFrame(ui, w, index) &&
+            signature(ui) == terminal.stamp)
+        val current = scrollNode(ui, w)
+        if (terminal.moves == 0) {
+            check(index == 3 && terminal.scroller == null && current == null)
+        } else {
+            check(terminal.scroller != null && current != null && current == terminal.scroller &&
+                backward(current) && !forward(current))
+        }
+    }
+
+    /**
+     * Traverse from witnessed top to witnessed forward-terminal using only the
+     * unique app-owned scroll semantic action. The actual summary can be
+     * taller than the viewport: require exact accessible text at positive
+     * visible bounds and actual scroll reach, not all glyphs visible at once.
+     */
+    private fun scan(a: RecipeSumQaActivity, w: Words, index: Int): ScannedTerminal {
+        val id = recipeFixtures[index].id
+        val initial = stableFrame(a, id, w, index, null, initial = true)
+        val windowId = initial.rootId
+        check(scrollNode(initial, w)?.let(::backward) != true)
+        var ui = initial
+        val observations = LinkedHashMap<String, AccessibilityNodeInfo>()
+        fun witness(name: String, frame: Ui) {
+            val found = frame.nodes.filter { it.text?.toString() == name }
+            check(found.size <= 1)
+            found.singleOrNull()?.let { node ->
+                // A distinct node with the same summary or other required
+                // label during the one forward scan is not counted twice.
+                val old = observations[name]
+                check(old == null || old == node)
+                observations[name] = node
+            }
+        }
+        var moves = 0
+        val required = if (index == 3) listOf(recipeFixtures[index].name, w.empty)
+        else {
+            val lastStep = stepFixtures.last { it.recipeId == id }
+            listOf(recipeFixtures[index].name, w.overview[index], w.sum[index],
+                lastStep.title, lastStep.note)
+        }
+        while (true) {
+            check(ui.rootId == windowId && checkedFrame(ui, w, index))
+            required.forEach { witness(it, ui) }
+            val scroller = scrollNode(ui, w)
+            if (scroller == null || !forward(scroller)) {
+                // Require real forward progress for every nonempty recipe;
+                // an absent final scroller after actual movement is not EOF.
+                check(if (moves == 0) index == 3 && scroller == null
+                    else scroller != null && backward(scroller))
+                check(required.all { observations.containsKey(it) })
+                return ScannedTerminal(windowId, signature(ui), scroller, moves)
+            }
+            check(moves < 12)
+            val before = signature(ui)
+            val fresh = stableFrame(a, id, w, index, windowId)
+            val action = checkNotNull(scrollNode(fresh, w))
+            check(signature(fresh) == before && action == scroller &&
+                forward(action) && owner(a, id))
+            check(action.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
+            moves++
+            ui = stableFrame(a, id, w, index, windowId, previous = before)
+        }
     }
 
     /** Actual production Close semantics, never an invented coordinate or direct callback. */
-    private fun close(a: RecipeSumQaActivity, w: Words, index: Int) {
+    private fun close(a: RecipeSumQaActivity, w: Words, index: Int, terminal: ScannedTerminal) {
         val id = recipeFixtures[index].id
         val ui = checkNotNull(dialogNodes(a, id))
-        check(exactUi(ui, w, index))
+        requireTerminal(ui, w, index, terminal)
         val label = ui.nodes.single { it.text?.toString() == w.close }
         var candidate: AccessibilityNodeInfo? = label
         var action: AccessibilityNodeInfo? = null
@@ -399,7 +551,7 @@ class FutureRecipeTimerSumDeviceTest {
         }
         val admitted = checkNotNull(action)
         val fresh = checkNotNull(dialogNodes(a, id))
-        check(fresh.rootId == ui.rootId && exactUi(fresh, w, index))
+        requireTerminal(fresh, w, index, terminal)
         val freshLabel = fresh.nodes.single { it.text?.toString() == w.close }
         var freshAction: AccessibilityNodeInfo? = freshLabel
         for (i in 0..4) {
@@ -424,17 +576,15 @@ class FutureRecipeTimerSumDeviceTest {
         val recipe = recipeFixtures[index]
         invariant(data, p, rt)
         main { a.select(recipe) }
-        await("exact visible configured timer summary") {
-            dialogNodes(a, recipe.id)?.let { exactUi(it, w, index) } == true
-        }
+        val terminal = scan(a, w, index)
         invariant(data, p, rt)
-        close(a, w, index)
+        close(a, w, index, terminal)
         invariant(data, p, rt)
     }
 
     @Suppress("DEPRECATION")
     @Test
-    fun actualConfiguredTimerSumDialogAndRoom() {
+    fun actualNarrowConfiguredTimerSumDialogAndRoom() {
         verifyIdentity()
         val info = app.packageManager.getActivityInfo(ComponentName(app, RecipeSumQaActivity::class.java), 0)
         check(!info.exported && info.enabled && info.permission == null &&
@@ -448,7 +598,7 @@ class FutureRecipeTimerSumDeviceTest {
             var captured: RecipeSumQaActivity? = null
             scenario.onActivity { captured = it }
             val a = checkNotNull(captured)
-            actualConfiguration(a); mark("NORMAL_CONFIG_400DP_100PCT")
+            actualConfiguration(a); mark("NARROW_CONFIG_320DP_200PCT")
             await("exact isolated host") {
                 dialogNodes(a, null)?.let { labels(it).count { s -> s == "QA_COMPONENT_HOST" } == 1 } == true
             }

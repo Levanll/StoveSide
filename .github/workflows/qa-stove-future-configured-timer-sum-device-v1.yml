@@ -1,20 +1,20 @@
-name: StoveSide future configured timer sum actual component API34 (isolated QA V1)
+name: StoveSide future configured timer sum narrow component API34 (isolated QA V4)
 
 on:
   push:
-    branches: [qa/stove-future-configured-timer-sum-device-v1-20261229]
+    branches: [qa/stove-future-configured-timer-sum-device-v4-20261229]
 
 permissions: {}
 
 jobs:
   runtime:
-    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-future-configured-timer-sum-device-v1-20261229' && github.run_attempt == '1'
+    if: github.repository == 'Levanll/StoveSide' && github.ref == 'refs/heads/qa/stove-future-configured-timer-sum-device-v4-20261229' && github.run_attempt == '1'
     permissions:
       contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      TIMER_SUM_QA_METHOD: actualConfiguredTimerSumDialogAndRoom
+      TIMER_SUM_QA_METHOD: actualNarrowConfiguredTimerSumDialogAndRoom
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONOPTIMIZE: '0'
     steps:
@@ -26,17 +26,17 @@ jobs:
              "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux ]]
           uid="$(id -u)" || exit 2
           [[ "$uid" =~ ^[1-9][0-9]*$ ]]
-          [[ "$TIMER_SUM_QA_METHOD" == actualConfiguredTimerSumDialogAndRoom ]]
-          echo FUTURE_TIMER_SUM_DEVICE_V1_FRESH_METHOD=actualConfiguredTimerSumDialogAndRoom
+          [[ "$TIMER_SUM_QA_METHOD" == actualNarrowConfiguredTimerSumDialogAndRoom ]]
+          echo FUTURE_TIMER_SUM_DEVICE_V4_FRESH_METHOD=actualNarrowConfiguredTimerSumDialogAndRoom
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
           path: fixture
 
-      - name: Verify exact frozen/formal chain and debug-only component QA scope
+      - name: Verify exact frozen/formal/normal component chain and narrow QA scope
         shell: bash
         working-directory: fixture
         run: |
@@ -53,6 +53,8 @@ jobs:
           product_tree="ba387ff6e6f569f755e8693b2ad25accc850dae9"
           parent="bbbd9bb7f0d900ff21cd917c2016e369ca58773d"
           parent_tree="c83bd372bc5b5b5e1a15f6dc7495d35254ffa3ef"
+          prior="fcad60e7bf42b5a8042a38ce6bd43a6fa5559d1a"
+          prior_tree="0c3a513202a490a8d5463b2b79c584963c8d24e8"
           head=os.environ["GITHUB_SHA"]
           def git(*args):
               return subprocess.run(["git",*args],check=True,capture_output=True,timeout=30).stdout
@@ -84,12 +86,14 @@ jobs:
                   return hashlib.sha1(b"tree "+str(len(data)).encode()+b"\0"+data).hexdigest()
               return encode(root)
           assert git("rev-parse","HEAD").decode().strip()==head
-          assert git("rev-list","--parents","-n1","HEAD").decode().split()==[head,parent]
+          assert git("rev-list","--parents","-n1","HEAD").decode().split()==[head,prior]
+          assert git("rev-list","--parents","-n1",prior).decode().split()==[prior,parent]
+          assert git("rev-parse",prior+"^{tree}").decode().strip()==prior_tree
           assert git("rev-list","--parents","-n1",parent).decode().split()==[parent,base]
           assert git("rev-parse",parent+"^{tree}").decode().strip()==parent_tree
           assert git("rev-parse",base+"^{tree}").decode().strip()==base_tree
           assert git("status","--porcelain","--untracked-files=all")==b""
-          old=entries(base); actual=entries(head); formal=entries(parent)
+          old=entries(base); actual=entries(head); formal=entries(parent); normal=entries(prior)
           assert len(old)==259 and hash_tree(old)==base_tree
           assert old["app/src/main/AndroidManifest.xml"]=="21363f9f0320a1c84e40415a6388531efcdf98f8"
           future=dict(old)
@@ -116,6 +120,11 @@ jobs:
           expected.update(qa)
           workflow=".github/workflows/qa-stove-future-configured-timer-sum-device-v1.yml"
           assert workflow not in formal and workflow in actual
+          expected[workflow]="255040e1ca836a3afb66c981104ce5e0c90b896c"
+          assert len(normal)==266 and normal==expected and hash_tree(normal)==prior_tree
+          qa["app/src/androidTest/java/cn/levanll/stoveside/qa/FutureRecipeTimerSumDeviceTest.kt"]="ecea3f18abbe8f74909252c7984fa99e771528b4"
+          qa["scripts/qa_stove_future_timer_sum_api34_v1.sh"]="6384c3e62dd31c1ad6aab0aea6e7113735a5e070"
+          expected.update(qa)
           expected[workflow]=actual[workflow]  # exact workflow blob pinned externally with QA commit/tree
           assert len(actual)==266 and actual==expected
           assert hash_tree(actual)==git("rev-parse","HEAD^{tree}").decode().strip()
@@ -141,7 +150,7 @@ jobs:
               '    androidTestImplementation(composeBom)\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")\n'
           ).replace('            applicationIdSuffix = ".debug"\n','            // Isolated hosted synthetic QA only: use actual original application ID with debug signer.\n')
           assert overlay==Path("app/build.gradle.kts").read_text(encoding="utf-8")
-          print("FUTURE_TIMER_SUM_DEVICE_V1_EXACT_PRODUCT_AND_QA_SCOPE=PASS")
+          print("FUTURE_TIMER_SUM_DEVICE_V4_EXACT_PRODUCT_AND_QA_SCOPE=PASS")
           PY
           bash -n scripts/qa_stove_future_timer_sum_api34_v1.sh
 
@@ -204,8 +213,8 @@ jobs:
                   timeout --kill-after=5s 30s rm -rf --one-file-system -- "$dir" || status=2
                   test ! -e "$dir" && test ! -L "$dir" || status=2
               else status=2; fi
-              if test "$status" = 0; then echo FUTURE_TIMER_SUM_DEVICE_V1_METADATA_CLEANUP=PASS
-              else echo FUTURE_TIMER_SUM_DEVICE_V1_METADATA_CLEANUP=HOLD; fi
+              if test "$status" = 0; then echo FUTURE_TIMER_SUM_DEVICE_V4_METADATA_CLEANUP=PASS
+              else echo FUTURE_TIMER_SUM_DEVICE_V4_METADATA_CLEANUP=HOLD; fi
               exit "$status"
           }
           trap cleanup_reports EXIT
@@ -328,7 +337,7 @@ jobs:
           printf 'QA_DEBUG_APK_SHA256=%s;%s\nQA_DEBUG_APK_BYTES=%s;%s\n' "$app_sha" "$test_sha" "$app_bytes" "$test_bytes"
           printf 'TIMER_SUM_QA_APP_SHA=%s\nTIMER_SUM_QA_TEST_SHA=%s\nTIMER_SUM_QA_APP_BYTES=%s\nTIMER_SUM_QA_TEST_BYTES=%s\nTIMER_SUM_QA_DEBUG_CERT=%s\n' \
             "$app_sha" "$test_sha" "$app_bytes" "$test_bytes" "$cert" >> "$GITHUB_ENV"
-          echo FUTURE_TIMER_SUM_DEVICE_V1_RUNTIME_BUILD_ACCEPTANCE=passed
+          echo FUTURE_TIMER_SUM_DEVICE_V4_RUNTIME_BUILD_ACCEPTANCE=passed
       - name: Install official Android emulator and API 34 SDK system image
         shell: bash
         run: |
@@ -346,7 +355,7 @@ jobs:
         run: |
           set -euo pipefail
           test ! -L "fixture/scripts/qa_stove_future_timer_sum_api34_v1.sh" || exit 2
-          [[ "$(git -C fixture hash-object "scripts/qa_stove_future_timer_sum_api34_v1.sh")" == 3124d3707227f11795ab98bcc8f1551afed4d5fe ]]
+          [[ "$(git -C fixture hash-object "scripts/qa_stove_future_timer_sum_api34_v1.sh")" == 6384c3e62dd31c1ad6aab0aea6e7113735a5e070 ]]
           bash "fixture/scripts/qa_stove_future_timer_sum_api34_v1.sh"
 
       - name: Verify exact source remained unchanged after actual guest cleanup
@@ -362,4 +371,4 @@ jobs:
           test ! -L keystore/keystore.properties || exit 2
           test ! -e keystore/release.jks || exit 2
           test ! -L keystore/release.jks || exit 2
-          echo FUTURE_TIMER_SUM_DEVICE_V1_EXACT_SOURCE_TERMINAL=PASS
+          echo FUTURE_TIMER_SUM_DEVICE_V4_EXACT_SOURCE_TERMINAL=PASS
