@@ -1,0 +1,55 @@
+name: QA StoveSide Google APIs API34 no-app root state transition observation once
+on:
+  push:
+    branches:
+      - qa/stove-googleapi-api34-no-app-root-state-transition-20261230-v2
+permissions: {}
+jobs:
+  qualification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    permissions: {}
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_SYSTEM: /dev/null
+    steps:
+      - name: Anonymous exact source checkout and static qualification preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Levanll/StoveSide
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/qa/stove-googleapi-api34-no-app-root-state-transition-20261230-v2
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(id -u)" != 0
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test -z "${QA_READ_TOKEN+x}"
+          base=0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test -z "$(ls -A)"
+          git init --quiet
+          git remote add origin https://github.com/Levanll/StoveSide.git
+          git -c credential.helper= fetch --quiet --no-tags --depth=2 origin "$GITHUB_SHA"
+          git checkout --quiet --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git rev-parse "$base^{tree}")" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test -z "$(git status --porcelain)"
+          test "$(git diff --name-status "$base" HEAD)" = "$(printf 'A\t.github/workflows/qa-stove-googleapi-api34-no-app-root-qualification-once.yml\nA\tscripts/qa_stove_googleapi_api34_no_app_root_qualification.sh\nA\tscripts/qa_stove_googleapi_root_response.py')"
+          test "$(git hash-object scripts/qa_stove_googleapi_api34_no_app_root_qualification.sh)" = 98fd80c3701ae24d8d59bf80cf5cfb09562b0ca4
+          test "$(git hash-object scripts/qa_stove_googleapi_root_response.py)" = 28397e5dd09688969cd4c624287c4f539dd13268
+          bash -n scripts/qa_stove_googleapi_api34_no_app_root_qualification.sh
+          python3 scripts/qa_stove_googleapi_root_response.py self-test
+          test -z "$(git status --porcelain)"
+          echo STOVE_GOOGLEAPI_QUAL_SOURCE=PASS
+      - name: One distinct official Google APIs no-app root state observation and cleanup
+        timeout-minutes: 24
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${QA_READ_TOKEN+x}"
+          bash scripts/qa_stove_googleapi_api34_no_app_root_qualification.sh
