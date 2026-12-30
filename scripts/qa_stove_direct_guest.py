@@ -1,0 +1,1324 @@
+"""Direct signed upgrade acceptance: owned disposable synthetic API34 only."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+import shlex
+from contextlib import closing
+import qa_stove_direct_typed as typed
+import xml.etree.ElementTree as ET
+
+PKG = "cn.levanll.stoveside"
+OLD_SHA = "d5a98668c37621e23bd9489512e05f01481dd19dee2499e92722f11d0d39575d"
+OLD_BYTES = 10086416
+EXPECTED_MODEL = "sdk_gphone64_x86_64"
+EXPECTED_FINGERPRINT = "google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys"
+LABELS = ("设置", "Settings", "English", "语言", "Language", "仅通知", "Notification only",
+          "食谱", "Recipes", "新建食谱", "New recipe", "菜名", "Dish name",
+          "保存", "Save", "加一步", "Add step", "What to do", "Minutes (blank = none)",
+          "在煮", "Cooking", "Data", "Export", "Import", "About", "Updates",
+          "No recipes yet — paste one to start", "StoveSide 1.0.7 (8)")
+PREF = "stoveside_prefs.xml"
+MAX = 8 * 1024 * 1024
+SEED_NAME = "DOTQA_STOVE_OLD"
+
+class Hold(Exception): pass
+
+def require(ok, stage):
+    if not ok: raise Hold(stage)
+
+def emit(name, value="PASS"):
+    print("STOVE_DIRECT_UPGRADE_" + name + "=" + value, flush=True)
+
+def run(argv, timeout=20, cap=65536, stdin=None, strict_stderr=False):
+    # Concurrent bounded reads: limit applies before retention, not after
+    # communicate() or PIPE capture. No raw stderr is returned or printed.
+    require(isinstance(cap,int) and 0 < cap <= 64 * 1024 * 1024 + 1 and timeout>0 and type(strict_stderr) is bool, "COMMAND_BOUND")
+    deadline=time.monotonic()+timeout
+    child=subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           start_new_session=True, stdin=stdin)
+    done=False
+    try:
+        streams={child.stdout:bytearray(),child.stderr:bytearray()}
+        limits={child.stdout:cap,child.stderr:min(cap,65536)}
+        with selectors.DefaultSelector() as poll:
+            for stream in streams:
+                os.set_blocking(stream.fileno(),False)
+                poll.register(stream,selectors.EVENT_READ)
+            while poll.get_map():
+                left=deadline-time.monotonic()
+                require(left>0,"COMMAND_TIMEOUT")
+                for key,_ in poll.select(min(left,0.2)):
+                    stream=key.fileobj
+                    try:
+                        chunk=os.read(stream.fileno(),min(65536,limits[stream]-len(streams[stream])+1))
+                    except BlockingIOError:
+                        continue
+                    if not chunk:
+                        poll.unregister(stream)
+                        continue
+                    require(len(streams[stream])+len(chunk)<=limits[stream],"COMMAND_OUTPUT_LIMIT")
+                    streams[stream].extend(chunk)
+            left=deadline-time.monotonic()
+            require(left>0,"COMMAND_TIMEOUT")
+            try: rc=child.wait(timeout=left)
+            except subprocess.TimeoutExpired: raise Hold("COMMAND_TIMEOUT") from None
+        done=True
+        require(rc==0,"COMMAND_EXIT")
+        if strict_stderr:require(not streams[child.stderr],"COMMAND_STDERR")
+        return bytes(streams[child.stdout])
+    finally:
+        try:
+            if not done:
+                # Only this freshly spawned command's isolated process group.
+                # Kill even if the leader exited but a descendant holds a pipe.
+                try: os.killpg(child.pid,signal.SIGKILL)
+                except ProcessLookupError: pass
+                child.wait(timeout=3)
+        finally:
+            for stream in (child.stdout,child.stderr): stream.close()
+
+def self_test():
+    exe=sys.executable
+    pair=lambda code:[exe,"-c",code]
+    assert run(pair("import sys;sys.stdout.buffer.write(b'A'*32);sys.stderr.buffer.write(b'B'*32)"),cap=32)==b"A"*32
+    for code,limit,seconds,expected in (
+        ("import sys;sys.stdout.buffer.write(b'A'*33);sys.stdout.flush()",32,2,"COMMAND_OUTPUT_LIMIT"),
+        ("import sys;sys.stderr.buffer.write(b'B'*33);sys.stderr.flush()",32,2,"COMMAND_OUTPUT_LIMIT"),
+        ("import time;time.sleep(3)",32,0.15,"COMMAND_TIMEOUT"),
+        ("raise SystemExit(7)",32,2,"COMMAND_EXIT"),
+    ):
+        try: run(pair(code),timeout=seconds,cap=limit)
+        except Hold as exc: assert str(exc)==expected
+        else: raise AssertionError("expected bounded command rejection")
+    emit("BOUNDED_READ_SELF_TEST")
+
+
+# Official adb client emits exactly one streamed-mode preamble followed by
+# PackageManager's terminal Success. This is not proof an APK installed:
+# actual installed identity/UID/version/exact signed base bytes must follow.
+INSTALL_SUCCESS_LINES={
+    b"Success":"SUCCESS_SINGLE",
+    b"Success\n":"SUCCESS_SINGLE",
+    b"Success\r\n":"SUCCESS_SINGLE",
+    b"Performing Streamed Install\nSuccess\n":"SUCCESS_STREAMED",
+    b"Performing Streamed Install\r\nSuccess\r\n":"SUCCESS_STREAMED",
+}
+
+def install_response(raw):
+    require(type(raw) is bytes,"INSTALL_RESPONSE_TYPE")
+    if not raw:return "EMPTY"
+    return INSTALL_SUCCESS_LINES.get(raw,"UNADMITTED")
+
+def install_once(d,apk,replace=False):
+    require(type(replace) is bool,"INSTALL_OPTIONS")
+    label="INSTALL_R" if replace else "OLD_INSTALL"
+    # The existing exact install options are unchanged. No retry, alternate
+    # binary, alternate adb mode or output-derived success assumption.
+    argv=("install","-r",apk) if replace else ("install",apk)
+    d.owner(False)
+    try:
+        raw=d.command(*argv,timeout=90,cap=4096,strict_stderr=True)
+    except Hold as exc:
+        reason=str(exc)
+        emit(label+"_COMMAND","HOLD_"+(reason if reason in
+            {"COMMAND_BOUND","COMMAND_TIMEOUT","COMMAND_OUTPUT_LIMIT","COMMAND_EXIT","COMMAND_STDERR"} else "OTHER"))
+        raise
+    except OSError:
+        emit(label+"_COMMAND","HOLD_IO")
+        raise Hold("INSTALL_COMMAND_IO") from None
+    emit(label+"_COMMAND","ZERO_EMPTY_STDERR")
+    category=install_response(raw)
+    emit(label+"_RESPONSE",category)
+    require(category in ("SUCCESS_SINGLE","SUCCESS_STREAMED"),label)
+    emit(label+"_RESPONSE_ACCEPTED")
+
+def install_response_self_test():
+    for exact in (b"Success",b"Success\n",b"Success\r\n"):
+        assert install_response(exact)=="SUCCESS_SINGLE"
+    for exact in (b"Performing Streamed Install\nSuccess\n",
+                  b"Performing Streamed Install\r\nSuccess\r\n"):
+        assert install_response(exact)=="SUCCESS_STREAMED"
+    assert install_response(b"")=="EMPTY"
+    for bad in (
+        b"Success\n\n",b"Success ",b" Success",b"\nSuccess\n",b"success",
+        b"Success\x00",b"Success: created install session [123]\n",
+        b"Failure [INSTALL_FAILED]\nSuccess\n",b"Success\nError: extra\n",
+        b"Performing Streamed Install\nSuccess",b"Performing Streamed Install\r\nSuccess\n",
+        b"Performing Streamed Install\nSuccess\r\n",b"Performing Streamed Install\n\nSuccess\n",
+        b"Performing Streamed Install\nSuccess\nSuccess\n",
+        b"Performing Push Install\nSuccess\n",b"Performing Incremental Install\nSuccess\n",
+        b"Warning: unrelated\nSuccess\n",b"Performing Streamed Install\nFailure\n",
+        b"Performing Streamed Install\n",
+    ):
+        assert install_response(bad)=="UNADMITTED"
+    import contextlib
+    import io
+    class Fake:
+        def __init__(self,stdout=b"",failure=None):
+            self.stdout=stdout;self.failure=failure;self.calls=[]
+        def owner(self,rooted):self.calls.append(("owner",rooted))
+        def command(self,*args,**kw):
+            self.calls.append((args,kw))
+            if self.failure is not None:raise self.failure
+            return self.stdout
+    with contextlib.redirect_stdout(io.StringIO()) as sink:
+        for replace,expected in ((False,("install","synthetic.apk")),(True,("install","-r","synthetic.apk"))):
+            for raw in (b"Success\n",b"Performing Streamed Install\nSuccess\n"):
+                d=Fake(raw);install_once(d,"synthetic.apk",replace)
+                assert d.calls==[("owner",False),(expected,{"timeout":90,"cap":4096,"strict_stderr":True})]
+            for raw,exc in ((b"Failure\n",None),(b"Success\n",Hold("COMMAND_EXIT")),
+                            (b"Success\n",Hold("COMMAND_STDERR")),(b"",Hold("COMMAND_TIMEOUT"))):
+                d=Fake(raw,exc)
+                try:install_once(d,"synthetic.apk",replace)
+                except Hold:pass
+                else:raise AssertionError("expected install HOLD")
+                assert d.calls==[("owner",False),(expected,{"timeout":90,"cap":4096,"strict_stderr":True})]
+    output=sink.getvalue()
+    assert "STOVE_DIRECT_UPGRADE_OLD_INSTALL_RESPONSE=SUCCESS_STREAMED" in output
+    assert "STOVE_DIRECT_UPGRADE_INSTALL_R_COMMAND=HOLD_COMMAND_STDERR" in output
+    assert "synthetic.apk" not in output and "Failure" not in output
+    # Native local bounded-child strict stderr/rc behavior, no adb.
+    exe=sys.executable
+    assert run([exe,"-c","print('Success')"],cap=32,strict_stderr=True)==b"Success\n"
+    try:run([exe,"-c","import sys;print('Success');sys.stderr.write('warning')"],cap=32,strict_stderr=True)
+    except Hold as exc:assert str(exc)=="COMMAND_STDERR"
+    else:raise AssertionError("stderr was accepted")
+    try:run([exe,"-c","print('Success');raise SystemExit(2)"],cap=32,strict_stderr=True)
+    except Hold as exc:assert str(exc)=="COMMAND_EXIT"
+    else:raise AssertionError("nonzero status was accepted")
+    emit("INSTALL_RESPONSE_SOURCE_SELF_TEST")
+
+
+class Device:
+    def __init__(self, a):
+        self.a = a
+        self.adb = [a.adb, "-s", a.serial]
+        self.process = Path("/proc") / str(a.pid) / "stat"
+    def command(self, *args, **kw): return run(self.adb + list(args), **kw)
+    def shell(self, *args): return self.command("shell", *args).decode("utf-8").replace("\r", "").strip()
+    def owner(self, rooted=None):
+        require(self.process.read_text().split()[21] == self.a.pid_start, "EMU_PID")
+        require(run([self.a.adb, "devices"]).decode().replace("\r","").strip().splitlines()
+                == ["List of devices attached", self.a.serial+"\tdevice"], "SERIAL")
+        require(self.command("emu","avd","name").decode().replace("\r","").strip()
+                == self.a.avd+"\nOK", "AVD")
+        require(self.a.fingerprint == EXPECTED_FINGERPRINT and
+                self.shell("getprop","ro.build.fingerprint") == EXPECTED_FINGERPRINT and
+                self.shell("getprop","ro.system.build.fingerprint") == EXPECTED_FINGERPRINT and
+                self.shell("getprop","ro.product.model") == EXPECTED_MODEL and
+                self.shell("getprop","ro.product.cpu.abi") == "x86_64" and
+                self.shell("getprop","ro.build.version.sdk") == "34" and
+                self.shell("getprop","ro.hardware") == "ranchu" and
+                self.shell("getprop","ro.build.type") == "userdebug" and
+                self.shell("getprop","sys.boot_completed") == "1" and
+                self.shell("getprop","ro.debuggable") == "1" and
+                self.shell("getprop","ro.secure") == "1" and
+                self.shell("am","get-current-user") == "0", "GUEST")
+        require(self.shell("settings","get","global","airplane_mode_on") == "1" and
+                self.shell("settings","get","global","mobile_data") == "0" and
+                "wifi is disabled" in self.shell("cmd","wifi","status").lower() and
+                "Active default network: none" in [x.strip() for x in self.shell("dumpsys","connectivity").splitlines()],
+                "OFFLINE")
+        if rooted is not None: require(self.shell("id","-u") == ("0" if rooted else "2000"), "ROOT_MODE")
+    def restart_adbd(self, root):
+        self.owner(not root)
+        result = self.command("root" if root else "unroot", timeout=15).decode().strip()
+        require(result == ("restarting adbd as root" if root else "restarting adbd as non root"), "ROOT_RESTART")
+        self.command("wait-for-device", timeout=20)
+        self.owner(root)
+    def hierarchy(self):
+        self.owner(False)
+        b = self.command("exec-out","uiautomator","dump","/dev/tty",timeout=15,cap=256*1024)
+        require(b.count(b"<hierarchy")==1 and b.count(b"</hierarchy>")==1,"UI_XML")
+        start=b.index(b"<hierarchy"); end=b.index(b"</hierarchy>")+len(b"</hierarchy>")
+        root=ET.fromstring(b[start:end]); require(root.tag=="hierarchy" and len(list(root.iter("node")))<=1500,"UI_TREE")
+        require(self.a.serial.startswith("emulator-"),"SERIAL")
+        return root
+
+BASE="/data/user/0/"+PKG
+DB=BASE+"/databases/stoveside.db"
+PREFPATH=BASE+"/shared_prefs/stoveside_prefs.xml"
+SIGNER="c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a"
+COMMIT="0b78f93637decdaea8a752a14543fa6a9c0daa61"
+TREE="2a8038fb91b07e95ce7c868686ee720877c4ac53"
+UNSIGNED="ddccc106222ddc04efe611d00d7a3a9978d9a75a7eff67d46ea32097e8a1bced"
+NOTE_BEFORE="DOTQA instance paused B1"
+NOTE_AFTER="DOTQA post upgrade note"
+CAP=64*1024*1024
+def fixed(s): return shlex.quote(s)
+def local_apk(path,sha,size,version,code,a):
+    p=Path(path)
+    b=typed.read_fixed(p,CAP)
+    require(len(b)==size and hashlib.sha256(b).hexdigest()==sha,"APK_BYTES")
+    q=run([a.aapt,"dump","badging",str(p)],cap=1048576).decode("utf-8")
+    lines=[x for x in q.splitlines() if x.startswith("package: ")]
+    require(len(lines)==1 and re.search(r"\bname='cn[.]levanll[.]stoveside'",lines[0]) and
+        re.search(r"\bversionCode='"+str(code)+r"'",lines[0]) and
+        re.search(r"\bversionName='"+re.escape(version)+r"'",lines[0]),"APK_BADGING")
+    require("sdkVersion:'24'" in q.splitlines() and "application-debuggable" not in q,"APK_MIN_DEBUG")
+    if code==11: require("targetSdkVersion:'34'" in q.splitlines(),"APK_TARGET")
+    manifest=ET.fromstring(run([a.analyzer,"manifest","print",str(p)],cap=1048576))
+    ns="{http://schemas.android.com/apk/res/android}"
+    apps=manifest.findall("application")
+    require(manifest.tag=="manifest" and manifest.get("package")==PKG and
+            manifest.get(ns+"versionCode")==str(code) and manifest.get(ns+"versionName")==version and
+            len(apps)==1 and apps[0].get(ns+"debuggable","false")=="false","APK_MANIFEST")
+    cert=run([a.signer,"verify","--min-sdk-version","24","--max-sdk-version","34","--verbose","--print-certs",str(p)],cap=131072).decode()
+    found=re.findall(r"^Signer #([1-9][0-9]*) certificate SHA-256 digest: ([0-9a-f]{64})$",cert,flags=re.M)
+    require(found==[("1",SIGNER)] and re.findall(r"^Number of signers: ([0-9]+)$",cert,flags=re.M)==["1"],"APK_SIGNER")
+    return (sha,size,code)
+def pins(f):
+    b=f["base"]
+    projection={k:f[k] for k in ("old","seed","expected","prefsFixture","archiveFixture")}
+    projection["unsignedArtifact"]=b["candidateUnsignedArtifact"]
+    data=typed.canonical(projection)
+    require(hashlib.sha1(b"blob "+str(len(data)).encode()+b"\x00"+data).hexdigest()=="f39ec2acd2b978f1defbeed0ff93abb5a811f3af","FIXTURE_CONTRACT")
+    require(b["candidateCommit"]==COMMIT and b["candidateTree"]==TREE and b["package"]==PKG and
+            b["candidateVersionName"]=="1.0.10" and b["candidateVersionCode"]==11,"CANDIDATE_SOURCE")
+    sha,n=b["candidateSignedSha256"],b["candidateSignedBytes"]
+    require(type(sha) is str and re.fullmatch(r"[a-f0-9]{64}",sha) and sha!=UNSIGNED and
+            type(n) is int and 0<n<=CAP and b["candidateFullSignerReceipt"]==[SIGNER],"SIGNED_CANDIDATE_MISSING")
+    prov=b["candidateBuildProvenance"]
+    require(type(prov) is dict and prov=={"sourceCommit":COMMIT,"sourceTree":TREE,"unsignedSha256":UNSIGNED,
+         "unsignedArtifactId":18126820432,"signedSha256":sha,"signedBytes":n,"originalFullSignerSet":[SIGNER],
+         "independentlyVerified":True},"SIGNED_PROVENANCE_MISSING")
+    require(b["candidateUnsignedArtifact"]["id"]==18126820432 and b["candidateUnsignedArtifact"]["apkSha256"]==UNSIGNED,"UNSIGNED_PROVENANCE")
+    return sha,n,11
+def installed_observation(d,expected,uid=None):
+    d.owner()
+    p=d.shell("pm","list","packages","-U",PKG)
+    m=re.fullmatch(r"package:cn[.]levanll[.]stoveside uid:([1-9][0-9]{4,6})",p)
+    require(m is not None and (uid is None or m.group(1)==uid),"APP_UID")
+    package_uid=m.group(1)
+    raw=d.shell("pm","path",PKG)
+    require(re.fullmatch(r"package:/data/app/[A-Za-z0-9_./~+=-]+/base[.]apk",raw) and "/../" not in raw and "/./" not in raw,"MONOLITHIC")
+    path=raw.removeprefix("package:")
+    require(d.shell("realpath",path)==path,"INSTALLED_CANONICAL")
+    meta=d.shell("test -f "+fixed(path)+" && test ! -L "+fixed(path)+" && stat -c '%u:%g:%a:%d:%i:%s:%h' "+fixed(path))
+    st=re.fullmatch(r"([0-9]+):([0-9]+):([0-7]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+)",meta)
+    require(st and int(st.group(6))==expected[1] and st.group(7)=="1","INSTALLED_FILE_METADATA")
+    # PackageInfo application UID is independent of the installed APK's file
+    # owner; do not require the APK file to be owned by the app sandbox UID.
+    # Exact observed owner/group/mode/device/inode/size/nlink must be unchanged.
+    ds=d.shell("dumpsys","package",PKG)
+    codes=re.findall(r"(?m)^\s*versionCode=([0-9]+)\b",ds)
+    require(codes==[str(expected[2])],"INSTALLED_CODE")
+    return package_uid,path,tuple(st.groups()),codes[0]
+def installed(d, expected, uid=None):
+    before=installed_observation(d,expected,uid)
+    sha,n,code=expected
+    b=d.command("exec-out","head","-c",str(n+1),before[1],cap=n+1,timeout=35)
+    require(len(b)==n and hashlib.sha256(b).hexdigest()==sha,"INSTALLED_BYTES")
+    after=installed_observation(d,expected,before[0])
+    require(after==before,"INSTALLED_FILE_OR_PM_DRIFT")
+    return before[0]
+def stop(d):
+    d.owner(False)
+    d.shell("am","force-stop",PKG)
+    stopped(d,False)
+def stopped(d,root):
+    d.owner(root)
+    require(not any(re.fullmatch(re.escape(PKG)+r"(?::[A-Za-z0-9_.-]+)?",x.strip()) for x in d.shell("ps","-A","-o","NAME").splitlines()),"APP_STOP")
+    services=d.shell("dumpsys","activity","services",PKG)
+    require(not any("ServiceRecord{" in x and PKG in x for x in services.splitlines()),"APP_SERVICE_STOP")
+def exact_dir(d,p,uid):
+    s=d.shell("test -d "+fixed(p)+" && test ! -L "+fixed(p)+" && stat -c '%u:%g:%a:%d:%i' "+fixed(p))
+    m=re.fullmatch(r"([0-9]+):([0-9]+):([0-7]+):([0-9]+):([0-9]+)",s)
+    require(m and m.group(1)==uid,"DIR_METADATA")
+    require(d.shell("realpath",p) in (p,p.replace(BASE,"/data/data/"+PKG,1)),"DIR_CANONICAL")
+    return s
+def metadata(d,p,uid,optional=False,cap=MAX):
+    exists=d.shell("if test -e "+fixed(p)+" || test -L "+fixed(p)+"; then echo PRESENT; else echo ABSENT; fi")
+    if exists=="ABSENT":
+        require(optional,"FILE_ABSENT");return None
+    require(exists=="PRESENT","FILE_EXISTENCE")
+    v=d.shell("test -f "+fixed(p)+" && test ! -L "+fixed(p)+" && stat -c '%u:%g:%a:%d:%i:%s:%h' "+fixed(p))
+    m=re.fullmatch(r"([0-9]+):([0-9]+):([0-7]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+)",v)
+    require(m and m.group(1)==uid and int(m.group(6))<=cap and m.group(7)=="1","FILE_METADATA")
+    context=d.shell("ls","-Zd",p).split()
+    require(len(context)==2 and context[1]==p and re.fullmatch(r"u:object_r:app_data_file:s0(?::c[0-9]+(?:,c[0-9]+)*)?",context[0]),"FILE_CONTEXT")
+    return tuple(m.groups())+(context[0],)
+def file_read(d,p,uid,optional=False,cap=MAX):
+    a=metadata(d,p,uid,optional,cap)
+    if a is None:return None
+    b=d.command("exec-out","head","-c",str(cap+1),p,cap=cap+1,timeout=20)
+    require(a==metadata(d,p,uid,False,cap) and len(b)==int(a[5]),"FILE_DRIFT")
+    return a,b
+def archive_list(d,uid):
+    p=BASE+"/files/backups"
+    state=d.shell("if test -e "+fixed(p)+" || test -L "+fixed(p)+"; then echo PRESENT; else echo ABSENT; fi")
+    if state=="ABSENT":return {}
+    require(state=="PRESENT","ARCHIVE_DIR")
+    exact_dir(d,BASE+"/files",uid);exact_dir(d,p,uid)
+    # Only expected legacy files; arbitrary entries cause HOLD, no deletion.
+    listing=d.shell("find "+fixed(p)+" -mindepth 1 -maxdepth 1 -print")
+    paths=listing.splitlines() if listing else []
+    require(all(x.startswith(p+"/") for x in paths),"ARCHIVE_PATHS")
+    names=[x[len(p)+1:] for x in paths]
+    require(len(names)<=32 and len(set(names))==len(names) and all(re.fullmatch(r"auto-[0-9]{8}-[0-9]{6}[.]json",x) for x in names),"ARCHIVE_NAMES")
+    return {n:file_read(d,p+"/"+n,uid,cap=MAX)[1] for n in sorted(names)}
+def root_observe(d,uid):
+    stopped(d,True)
+    dirs={p:exact_dir(d,p,uid) for p in (BASE,BASE+"/databases")}
+    prefdir=BASE+"/shared_prefs"
+    state=d.shell("if test -e "+fixed(prefdir)+" || test -L "+fixed(prefdir)+"; then echo PRESENT; else echo ABSENT; fi")
+    if state=="PRESENT":dirs[prefdir]=exact_dir(d,prefdir,uid)
+    else:require(state=="ABSENT","PREF_DIR")
+    files={p:file_read(d,p,uid,p!=DB,4096 if p.startswith(prefdir) else MAX) for p in
+           (DB,DB+"-wal",DB+"-shm",DB+"-journal",PREFPATH,PREFPATH+".bak")}
+    require(files[DB+"-journal"] is None and files[PREFPATH+".bak"] is None,"PENDING_SIDECAR")
+    archives=archive_list(d,uid)
+    for p,x in files.items():require(file_read(d,p,uid,p!=DB,4096 if p.startswith(prefdir) else MAX)==x,"FILE_SET_DRIFT")
+    require(archives==archive_list(d,uid),"ARCHIVE_DRIFT")
+    for p,x in dirs.items():require(exact_dir(d,p,uid)==x,"DIR_DRIFT")
+    return files,dirs,archives
+def root_snapshot(d,uid,scratch,label,fixture):
+    d.restart_adbd(True)
+    try: files,dirs,archives=root_observe(d,uid)
+    finally:d.restart_adbd(False)
+    data={Path(p).name:x[1] for p,x in files.items() if x is not None and p in (DB,DB+"-wal",DB+"-shm")}
+    host=typed.materialize(scratch/label,data)
+    with closing(typed.open_read(host)) as c:s=typed.snapshot(c,fixture)
+    prefs=typed.preference(files[PREFPATH][1] if files[PREFPATH] else None)
+    return s,prefs,{n:typed.digest(b) for n,b in archives.items()},host
+def process_open(d,uid,expected):
+    # Root-only read of exact target process and its exact DB file descriptors.
+    d.owner(True);require(installed(d,expected,uid)==uid,"OPEN_APP")
+    pid=d.shell("pidof",PKG)
+    require(re.fullmatch(r"[1-9][0-9]{0,6}",pid),"APP_PID")
+    def ident():
+        status=d.shell("cat","/proc/"+pid+"/status")
+        ids=re.findall(r"(?m)^Uid:\s+([0-9]+)\s+([0-9]+)\s+([0-9]+)\s+([0-9]+)$",status)
+        require(ids==[(uid,uid,uid,uid)],"PROCESS_UID")
+        s=d.shell("cat","/proc/"+pid+"/stat")
+        require(s.startswith(pid+" ("+PKG+") "),"PROCESS_ID")
+        fields=s[s.rfind(") ")+2:].split()
+        require(len(fields)>19 and fields[19].isdigit(),"PROCESS_START")
+        return fields[19]
+    id0=ident()
+    meta=metadata(d,DB,uid);want=meta[3]+":"+meta[4]
+    script="for f in /proc/"+pid+"/fd/*; do t=$(readlink \"$f\") || continue; case \"$t\" in "+DB+"|/data/data/"+PKG+"/databases/stoveside.db) stat -Lc '%d:%i' \"$f\" || exit 1;; esac; done"
+    found=d.shell(script).splitlines()
+    require(want in found and all(re.fullmatch(r"[0-9]+:[0-9]+",x) for x in found),"DB_DESCRIPTOR")
+    require(ident()==id0 and d.shell("pidof",PKG)==pid and metadata(d,DB,uid)[3:5]==meta[3:5],"APP_OPEN_DRIFT")
+    return pid,id0,meta[3:5]
+def permission_receipt_component(line):
+    # Canonical exact internal recipient, never printed. Short or full forms
+    # refer to the same component; no unknown/substring package is accepted.
+    for p in CONTROLLERS:
+        for namespace in CONTROLLERS:
+            for suffix in (".permission.ui.GrantPermissionsActivity",".GrantPermissionsActivity"):
+                c=namespace+suffix
+                if controller_component((p,c)):
+                    forms={"Activity: "+p+"/"+c}
+                    if c.startswith(p+"."): forms.add("Activity: "+p+"/"+c[len(p):])
+                    if line in forms:return (p,c)
+    return None
+
+def launch_response(raw):
+    # Same V10 normalization and Status/Activity acceptance; classification
+    # is diagnostic only, not permission to accept an alternative Activity.
+    require(type(raw) is bytes and len(raw)<=4096,"LAUNCH_OUTPUT_BOUND")
+    try:
+        lines=raw.decode("utf-8").replace("\r","").strip().splitlines()
+    except UnicodeDecodeError:
+        return ("UNDECODABLE",)*5
+    status=[x for x in lines if x.startswith("Status:")]
+    activity=[x for x in lines if x.startswith("Activity:")]
+    if not status: sc="ABSENT"
+    elif len(status)>1: sc="DUPLICATE"
+    elif status==["Status: ok"]: sc="OK"
+    elif status==["Status: timeout"]: sc="TIMEOUT"
+    else: sc="OTHER"
+    if not activity: ac="ABSENT"
+    elif len(activity)>1: ac="DUPLICATE"
+    elif activity==["Activity: "+PKG+"/.MainActivity"]: ac="EXACT_APP_SHORT"
+    elif activity==["Activity: "+PKG+"/"+PKG+".MainActivity"]: ac="EXACT_APP_FULL"
+    else:
+        ac="KNOWN_PERMISSION_COMPONENT" if permission_receipt_component(activity[0]) is not None else "OTHER"
+    def count(n):return "ABSENT" if n==0 else "SINGLE" if n==1 else "MULTIPLE"
+    return (sc,ac,count(sum(x.startswith("Error") for x in lines)),
+            count(sum(x.startswith("Warning:") for x in lines)),
+            count(sum(x=="Complete" for x in lines)))
+
+def permission_pending_envelope(raw):
+    # Android14 ActivityManagerShellCommand runStartActivity -W prints a
+    # fixed ordered envelope. The fixed -n intent contains only target cmp,
+    # LaunchState is the API34 WaitResult enumeration, and times are
+    # nonnegative Java longs. TotalTime alone is optional for value < 0.
+    # This strict grammar applies only to the new pending interposition.
+    if type(raw) is not bytes or not 0<len(raw)<=4096:return None
+    if raw.endswith(b"\r\n"):
+        if b"\r" in raw.replace(b"\r\n",b"") or b"\n" in raw.replace(b"\r\n",b""):return None
+        parts=raw[:-2].split(b"\r\n")
+    elif raw.endswith(b"\n"):
+        if b"\r" in raw:return None
+        parts=raw[:-1].split(b"\n")
+    else:return None
+    if len(parts) not in (6,7) or any(not p or any(x<32 or x>126 for x in p) for p in parts):return None
+    lines=[p.decode("ascii") for p in parts]
+    if lines[0]!="Starting: Intent { cmp="+PKG+"/.MainActivity }" or lines[1]!="Status: ok":return None
+    if lines[2] not in {"LaunchState: "+v for v in ("COLD","WARM","HOT","RELAUNCH","UNKNOWN (0)")}:return None
+    component=permission_receipt_component(lines[3])
+    if component is None:return None
+    def number(line,label):
+        m=re.fullmatch(re.escape(label)+r": (0|[1-9][0-9]{0,18})",line)
+        return m is not None and int(m.group(1))<=9223372036854775807
+    if len(lines)==7 and not number(lines[4],"TotalTime"):return None
+    if not number(lines[-2],"WaitTime") or lines[-1]!="Complete":return None
+    return component
+
+def launch_once(d):
+    # Fixed exact command once; no alternative mode, repeat or raw output.
+    try:
+        raw=d.command("shell","am","start","-W","-n",PKG+"/.MainActivity",cap=4096,strict_stderr=True)
+    except Hold as exc:
+        reason=str(exc)
+        emit("LAUNCH_COMMAND","HOLD_"+(reason if reason in
+            {"COMMAND_BOUND","COMMAND_TIMEOUT","COMMAND_OUTPUT_LIMIT","COMMAND_EXIT","COMMAND_STDERR"} else "OTHER"))
+        raise
+    except OSError:
+        emit("LAUNCH_COMMAND","HOLD_IO")
+        raise Hold("LAUNCH_COMMAND_IO") from None
+    emit("LAUNCH_COMMAND","ZERO_EMPTY_STDERR")
+    sc,ac,ec,wc,cc=launch_response(raw)
+    for name,value in (("STATUS",sc),("ACTIVITY",ac),("ERROR_COUNT",ec),("WARNING_COUNT",wc),("COMPLETE_COUNT",cc)):
+        emit("LAUNCH_"+name,value)
+    if sc=="OK" and ac in ("EXACT_APP_SHORT","EXACT_APP_FULL"):
+        emit("LAUNCH_RESPONSE_ACCEPTED")
+        return None
+    # An exact Controller WaitResult is not activation or proof of dialog.
+    # Diagnostic receipt only; further admission requires live exact evidence.
+    require(sc=="OK" and ac=="KNOWN_PERMISSION_COMPONENT" and
+            ec==wc=="ABSENT" and cc=="SINGLE","LAUNCH")
+    pending=permission_pending_envelope(raw)
+    require(pending is not None,"LAUNCH_PENDING_ENVELOPE")
+    emit("LAUNCH_PERMISSION_PENDING")
+    return pending
+
+def launch_response_self_test():
+    import contextlib,io
+    short=b"Status: ok\nActivity: cn.levanll.stoveside/.MainActivity\n"
+    full=b"Status: ok\r\nActivity: cn.levanll.stoveside/cn.levanll.stoveside.MainActivity\r\n"
+    assert launch_response(short)==("OK","EXACT_APP_SHORT","ABSENT","ABSENT","ABSENT")
+    assert launch_response(full+b"Complete\r\n")==("OK","EXACT_APP_FULL","ABSENT","ABSENT","SINGLE")
+    fixtures=[
+        (b"",("ABSENT","ABSENT","ABSENT","ABSENT","ABSENT")),
+        (b"Error type 3\nError: Activity class unknown\n",("ABSENT","ABSENT","MULTIPLE","ABSENT","ABSENT")),
+        (short.replace(b"Status: ok",b"Status: timeout"),("TIMEOUT","EXACT_APP_SHORT","ABSENT","ABSENT","ABSENT")),
+        (short.replace(b"Status: ok",b"Status: other"),("OTHER","EXACT_APP_SHORT","ABSENT","ABSENT","ABSENT")),
+        (short+b"Status: ok\n",("DUPLICATE","EXACT_APP_SHORT","ABSENT","ABSENT","ABSENT")),
+        (short+b"Activity: other\n",("OK","DUPLICATE","ABSENT","ABSENT","ABSENT")),
+        (b"Status: ok\n",("OK","ABSENT","ABSENT","ABSENT","ABSENT")),
+        (short.replace(b"cn.levanll.stoveside/.MainActivity",b"cn.levanll.stoveside/.Other"),("OK","OTHER","ABSENT","ABSENT","ABSENT")),
+        (short.replace(b"cn.levanll.stoveside/.MainActivity",b"com.google.android.permissioncontroller/.permission.ui.GrantPermissionsActivity"),("OK","KNOWN_PERMISSION_COMPONENT","ABSENT","ABSENT","ABSENT")),
+        (short.replace(b"cn.levanll.stoveside/.MainActivity",b"com.android.permissioncontroller/com.android.permissioncontroller.permission.ui.GrantPermissionsActivity"),("OK","KNOWN_PERMISSION_COMPONENT","ABSENT","ABSENT","ABSENT")),
+        (short.replace(b"cn.levanll.stoveside/.MainActivity",b"com.android.permissioncontroller/.Other"),("OK","OTHER","ABSENT","ABSENT","ABSENT")),
+        (b"Warning: x\nComplete\nComplete\n",("ABSENT","ABSENT","ABSENT","SINGLE","MULTIPLE")),
+        (b"\xff",("UNDECODABLE",)*5),
+    ]
+    class Fake:
+        def __init__(self,raw,exc=None):self.raw=raw;self.exc=exc;self.calls=[]
+        def command(self,*args,**kw):
+            self.calls.append((args,kw))
+            if self.exc is not None:raise self.exc
+            return self.raw
+    expected=(("shell","am","start","-W","-n",PKG+"/.MainActivity"),{"cap":4096,"strict_stderr":True})
+    with contextlib.redirect_stdout(io.StringIO()) as sink:
+        for raw in (short,full):
+            f=Fake(raw);launch_once(f);assert f.calls==[expected]
+        for raw,want in fixtures:
+            assert launch_response(raw)==want
+            f=Fake(raw)
+            try:launch_once(f)
+            except Hold:pass
+            else:raise AssertionError("launch fixture must HOLD")
+            assert f.calls==[expected]
+        # Known receipt only PENDING with complete no-warning/no-error envelope.
+        known=(b"Starting: Intent { cmp=cn.levanll.stoveside/.MainActivity }\n"
+               b"Status: ok\nLaunchState: COLD\n"
+               b"Activity: com.google.android.permissioncontroller/.permission.ui.GrantPermissionsActivity\n"
+               b"TotalTime: 100\nWaitTime: 120\nComplete\n")
+        recipient=("com.google.android.permissioncontroller","com.google.android.permissioncontroller.permission.ui.GrantPermissionsActivity")
+        for good in (known,known.replace(b"\n",b"\r\n"),known.replace(b"TotalTime: 100\n",b""),
+                     known.replace(b"LaunchState: COLD",b"LaunchState: UNKNOWN (0)")):
+            f=Fake(good)
+            assert permission_pending_envelope(good)==recipient and launch_once(f)==recipient
+            assert f.calls==[expected]
+        bad=[known+b"Warning: x\n",known+b"Error: x\n",known+b"Complete\n",
+             fixtures[8][0]+b"Complete\n",known[:-1],known+b"\n",
+             known.replace(b"Status: ok\n",b"Status: ok\r\n"),
+             known.replace(b"Status: ok",b"\rStatus: ok"),
+             known.replace(b"Status: ok",b"Status:\tok"),
+             known.replace(b"Status: ok",b"Status: ok\x00"),
+             known.replace(b"Status: ok",b"Status: ok\x0b"),
+             known.replace(b"Starting: Intent { cmp=cn.levanll.stoveside/.MainActivity }",b"Starting: Intent { cmp=foreign/.Other }"),
+             known.replace(b"LaunchState: COLD",b"LaunchState: UNKNOWN (1)"),
+             known.replace(b"TotalTime: 100",b"TotalTime: -1"),
+             known.replace(b"WaitTime: 120",b"WaitTime: 0120"),
+             known.replace(b"WaitTime: 120",b"WaitTime: 9223372036854775808"),
+             known.replace(b"Status: ok\n",b"Status: ok\nStatus: ok\n"),
+             known.replace(b"Complete\n",b"Complete\nWaitTime: 1\n"),
+             known.replace(b"Complete\n",b"\tComplete\n"),
+             known.replace(b"Complete\n",b"Unknown line\nComplete\n")]
+        for line in (b" Error: additional failure",b" Warning: extra",b" Status: timeout",b" Activity: foreign/.Other"):
+            bad.append(known.replace(b"Complete\n",line+b"\nComplete\n"))
+        for raw in bad:
+            assert permission_pending_envelope(raw) is None
+            f=Fake(raw)
+            try:launch_once(f)
+            except Hold:pass
+            else:raise AssertionError("pending envelope must HOLD")
+            assert f.calls==[expected]
+        for reason in ("COMMAND_EXIT","COMMAND_STDERR","COMMAND_TIMEOUT","COMMAND_OUTPUT_LIMIT"):
+            f=Fake(short,Hold(reason))
+            try:launch_once(f)
+            except Hold:pass
+            else:raise AssertionError("command fixture must HOLD")
+            assert f.calls==[expected]
+        for raw in (b"x"*4097,"not bytes"):
+            try:launch_response(raw)
+            except Hold:pass
+            else:raise AssertionError("launch bound fixture must HOLD")
+        assert "Warning: x" not in sink.getvalue() and "Activity class unknown" not in sink.getvalue()
+    emit("LAUNCH_RESPONSE_SOURCE_SELF_TEST")
+
+def launch(d,uid,expected):
+    d.owner(False);require(installed(d,expected,uid)==uid,"LAUNCH_ID")
+    pending=launch_once(d)
+    if pending is not None:
+        permission_gate(d,uid,expected,pending)
+    # Never root or admit a launch until the exact original app is foreground.
+    # No UI mutation while root. Actual PID/DB descriptor must be stable.
+    time.sleep(3)
+    assert_current(d)
+    emit("LAUNCH_EXACT_APP_FOREGROUND")
+    d.restart_adbd(True)
+    try:
+        first=process_open(d,uid,expected)
+        time.sleep(2)
+        require(process_open(d,uid,expected)==first,"APP_OPEN_DRIFT")
+    finally:d.restart_adbd(False)
+    assert_current(d)
+    emit("LAUNCH_EXACT_APP_UID_DB_OPEN")
+# Exact Android 14 Task/DisplayContent current-state grammar from the prior
+# old-discovery V9 G1 gate; retain full component, not just package.
+CONTROLLERS={"com.android.permissioncontroller","com.google.android.permissioncontroller"}
+APP_COMPONENT=(PKG,PKG+".MainActivity")
+def parse_window_record(data,key,activity):
+    lines=[x for x in data.splitlines() if re.match(r"^\s*"+re.escape(key)+r"\b",x)]
+    require(len(lines)<=1,"WINDOW_RECORD_DUPLICATE")
+    if not lines:return None
+    record=re.fullmatch(r"\s*"+re.escape(key)+r"=([^\r\n]+)",lines[0])
+    require(record is not None,"WINDOW_RECORD_MALFORMED")
+    value=record.group(1)
+    if value=="null":return None
+    pkg=r"(?P<pkg>[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*)"
+    component=pkg+r"/(?P<cls>\.?[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)*)"
+    pattern=(r"ActivityRecord\{[0-9a-f]{1,8} u0 "+component+r" t[0-9]{1,10}\}" if activity else
+             r"Window\{[0-9a-f]{1,8} u0 "+component+r"\}")
+    m=re.fullmatch(pattern,value)
+    require(m is not None,"WINDOW_RECORD_MALFORMED")
+    p,c=m.group("pkg","cls")
+    return p,p+c if c.startswith(".") else c
+def current_windows(d):
+    d.owner(False)
+    def dump(*args):
+        return d.command("shell","dumpsys",*args,timeout=15,cap=256*1024).decode("utf-8").replace("\r","")
+    return (parse_window_record(dump("activity","activities"),"topResumedActivity",True),
+            parse_window_record(dump("window","windows"),"mCurrentFocus",False))
+def is_app(pair):return pair==(APP_COMPONENT,APP_COMPONENT)
+def assert_current(d):
+    require(is_app(current_windows(d)),"UI_CURRENT_TARGET")
+def fresh_ui(d,app=True):
+    before=current_windows(d);root=d.hierarchy();after=current_windows(d)
+    require(before==after,"UI_WINDOW_CHANGED")
+    if app:require(is_app(after),"UI_CURRENT_TARGET")
+    return root,after
+def bounds(node):
+    m=re.fullmatch(r"\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]",node.get("bounds",""))
+    if not m:return None
+    x1,y1,x2,y2=map(int,m.groups())
+    return (x1,y1,x2,y2) if x2>x1 and y2>y1 and x2<=4096 and y2<=4096 else None
+def own_nodes(root,package=PKG):
+    return [n for n in root.iter("node") if n.get("package")==package and bounds(n) is not None]
+def match_nodes(root,label,edit=False):
+    return [n for n in own_nodes(root) if n.get("enabled")=="true" and
+            ((n.get("text")==label and n.get("class")=="android.widget.EditText") if edit else
+            (n.get("text")==label or n.get("content-desc")==label))]
+def unique(nodes,stage):
+    # Distinct hierarchy nodes sharing bounds are still ambiguous.
+    require(len(nodes)==1,stage);return nodes[0]
+def visible(d,label,edit=False):
+    deadline=time.monotonic()+35
+    while time.monotonic()<deadline:
+        root,_=fresh_ui(d);nodes=match_nodes(root,label,edit)
+        if len(nodes)==1:return root
+        require(len(nodes)<=1,"UI_DUPLICATE");time.sleep(.5)
+    raise Hold("UI_LABEL")
+def effect(d,pair,*args):
+    # Same exact current focused window/component again, no stale route.
+    require(current_windows(d)==pair,"UI_WINDOW_CHANGED")
+    d.shell("input",*args)
+def click_node(d,pair,node,*,edit=False):
+    require(node.get("enabled")=="true" and (node.get("focusable")=="true" if edit else node.get("clickable")=="true"),"UI_NOT_ACTIONABLE")
+    pos=bounds(node);require(pos is not None,"UI_BOUNDS")
+    x1,y1,x2,y2=pos
+    effect(d,pair,"tap",str((x1+x2)//2),str((y1+y2)//2))
+def seek_note(d,label):
+    for attempt in range(5):
+        root,pair=fresh_ui(d);nodes=match_nodes(root,label)
+        if len(nodes)==1:return
+        require(not nodes and attempt<4,"NOTE_SCROLL_BOUND")
+        # Distinct nodes counted, not deduplicated by bounds.
+        candidates=[n for n in own_nodes(root) if n.get("scrollable")=="true" and n.get("enabled")=="true"
+                    and bounds(n)[2]-bounds(n)[0]>=200 and bounds(n)[3]-bounds(n)[1]>=300]
+        target=unique(candidates,"NOTE_SCROLL_CONTAINER")
+        x1,y1,x2,y2=bounds(target);x=(x1+x2)//2
+        effect(d,pair,"swipe",str(x),str(y1+(y2-y1)*3//4),str(x),str(y1+(y2-y1)//3),"400")
+        time.sleep(.6)
+    raise Hold("NOTE_SCROLL_BOUND")
+TITLE="Note for this run"
+FIELD_LABEL="e.g. heat was high, cut 2 min next time"
+def modal_scope(root,value=None,focused=False):
+    # Exact pinned product NoteDialog is a Material3 AlertDialog: its title,
+    # field label, EditText, Save and Cancel share one semantic content tree.
+    # No fallback to a generic root/decor or ancestor click. The actual
+    # UIAutomator XML must expose this structural witness or HOLD.
+    def exact_text(tree,label):
+        return [n for n in own_nodes(tree) if n.get("text")==label or n.get("content-desc")==label]
+    title=unique(exact_text(root,TITLE),"NOTE_DIALOG_TITLE")
+    label=unique(exact_text(root,FIELD_LABEL),"NOTE_FIELD_LABEL")
+    save=unique(exact_text(root,"Save"),"NOTE_SAVE_UNIQUE")
+    cancel=unique(exact_text(root,"Cancel"),"NOTE_CANCEL_UNIQUE")
+    fields=[n for n in own_nodes(root) if n.get("class")=="android.widget.EditText"]
+    field=unique(fields,"NOTE_FIELD_UNIQUE")
+    require(len({id(x) for x in (title,label,field,save,cancel)})==5,"NOTE_SCOPE_DISTINCT")
+    parent={child:n for n in root.iter() for child in n}
+    def lineage(n):
+        chain=[n]
+        while chain[-1] in parent:chain.append(parent[chain[-1]])
+        return chain
+    chains=[lineage(n) for n in (title,label,field,save,cancel)]
+    common=set(chains[0]).intersection(*[set(c) for c in chains[1:]])
+    # Unique deepest common Compose semantic node, never <hierarchy>, a
+    # top-level app root, decor/frame or arbitrary generic ancestor.
+    scope=next((n for n in chains[0] if n in common),None)
+    require(scope is not None and scope.tag=="node" and scope is not root and scope not in (title,label,field,save,cancel) and
+            scope.get("package")==PKG and scope.get("class")=="android.view.View" and bounds(scope) is not None and
+            scope.get("enabled")=="true" and scope.get("clickable")!="true","NOTE_MODAL_SCOPE")
+    require(all(all(n.get("package")==PKG for n in chain[:chain.index(scope)+1]) for chain in chains),"NOTE_MODAL_SCOPE_OWNER")
+    sx1,sy1,sx2,sy2=bounds(scope)
+    require(all(sx1<=bounds(n)[0]<bounds(n)[2]<=sx2 and sy1<=bounds(n)[1]<bounds(n)[3]<=sy2 for n in (title,label,field,save,cancel)),"NOTE_MODAL_SCOPE_GEOMETRY")
+    ancestors=lineage(scope)[1:]
+    content=[n for n in ancestors if n.tag=="node" and n.get("package")==PKG and
+             n.get("resource-id")=="android:id/content" and n.get("class")=="android.widget.FrameLayout"]
+    content_node=unique(content,"NOTE_MODAL_CONTENT_ROOT")
+    # The modal's branches remain within one app-owned content window.
+    require(all(n.get("package")==PKG for n in ancestors[:ancestors.index(content_node)+1]),"NOTE_MODAL_SCOPE_OWNER")
+    # Scope cannot be the generic direct Compose root of the activity content.
+    # Source AlertDialog has separate title, text/field and button sections;
+    # require that exact three-section structural witness, not a wide ancestor
+    # combining a body subtree and an unrelated Save/Cancel subtree.
+    require(parent.get(scope) is not content_node,"NOTE_MODAL_DIRECT_ROOT")
+    def branch(chain):
+        i=chain.index(scope)
+        require(i>0,"NOTE_MODAL_BRANCH")
+        return chain[i-1]
+    tb,lb,fb,sb,cb=[branch(c) for c in chains]
+    require(lb is fb and sb is cb and len({tb,lb,sb})==3,"NOTE_MODAL_THREE_SECTIONS")
+    require(all(n.get("package")==PKG and bounds(n) is not None for n in (tb,lb,sb)),"NOTE_MODAL_SECTION_OWNER")
+    # Title, textbox and buttons are vertically distinct in pinned NoteDialog.
+    # If Android exposes a flattened/alternative accessibility tree, HOLD;
+    # never infer a modal from a broader app-owned container.
+    require(bounds(title)[3]<=min(bounds(label)[1],bounds(field)[1]) and
+            max(bounds(label)[3],bounds(field)[3])<=min(bounds(save)[1],bounds(cancel)[1]),"NOTE_MODAL_SECTION_ORDER")
+    require(not any(exact_text(scope,x) for x in ("On the stove","Start a new cook","Recipes","Settings")),"NOTE_MODAL_SCOPE_MAIN_CONTENT")
+    require(all(n.get("enabled")=="true" and n.get("clickable")=="true" for n in (save,cancel)),"NOTE_MODAL_CONTROLS")
+    action_bounds=[bounds(n) for n in (field,save,cancel)]
+    require(all(not (max(x[0],y[0])<min(x[2],y[2]) and max(x[1],y[1])<min(x[3],y[3])) for i,x in enumerate(action_bounds) for y in action_bounds[i+1:]),"NOTE_MODAL_ACTION_OVERLAP")
+    require(field.get("enabled")=="true" and field.get("focusable")=="true" and (value is None or field.get("text")==value),"NOTE_FIELD_VALUE")
+    if focused:require(field.get("focused")=="true","NOTE_FIELD_FOCUS")
+    # Structural path from hierarchy, stable across expected edit-value changes;
+    # coordinates alone never stand in for node identity.
+    def path(n):
+        out=[]
+        while n in parent:
+            p=parent[n];out.append(list(p).index(n));n=p
+        return tuple(reversed(out))
+    ident=(path(content_node),path(scope),scope.get("class"),scope.get("resource-id",""),path(field),
+           bounds(field),field.get("resource-id",""),field.get("class",""),field.get("package",""))
+    return field,save,ident
+def modal_field(root,value,focused=False):
+    return modal_scope(root,value,focused)[0]
+def await_field(d,value,identity=None,seconds=8):
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
+        root,pair=fresh_ui(d)
+        field,save,ident=modal_scope(root)
+        require(identity is None or ident==identity,"NOTE_FIELD_CHANGED")
+        if field.get("text")==value and field.get("focused")=="true":
+            field,save,ident=modal_scope(root,value,True)
+            return root,pair,field,save,ident
+        time.sleep(.25)
+    raise Hold("NOTE_FIELD_TRANSITION")
+def ui_postwrite(d):
+    # Search is read-only; each actual touch uses a newly observed exact scoped
+    # hierarchy. No ancestor traversal, fallback to other labels or global Save.
+    visible(d,"On the stove");seek_note(d,NOTE_BEFORE)
+    root,pair=fresh_ui(d)
+    require(not match_nodes(root,TITLE) and not any(n.get("class")=="android.widget.EditText" for n in own_nodes(root)),"NOTE_ROUTE")
+    n=unique(match_nodes(root,NOTE_BEFORE),"NOTE_TARGET_UNIQUE")
+    click_node(d,pair,n)
+    visible(d,NOTE_BEFORE,True)
+    root,pair=fresh_ui(d);n=modal_field(root,NOTE_BEFORE)
+    click_node(d,pair,n,edit=True)
+    root,pair,n,save,ident=await_field(d,NOTE_BEFORE)
+    # Every individual key gets a fresh exact focused modal field and expected
+    # value, then the same current-window check immediately before the effect.
+    root,pair,n,save,_=await_field(d,NOTE_BEFORE,ident)
+    effect(d,pair,"keyevent","KEYCODE_MOVE_END")
+    for i in range(len(NOTE_BEFORE),0,-1):
+        root,pair,n,save,_=await_field(d,NOTE_BEFORE[:i],ident)
+        effect(d,pair,"keyevent","KEYCODE_DEL")
+    root,pair,n,save,_=await_field(d,"",ident)
+    effect(d,pair,"text",NOTE_AFTER.replace(" ","%s"))
+    root,pair,n,save,_=await_field(d,NOTE_AFTER,ident)
+    # Save from this same exact fresh modal, exact focused field and new value.
+    # save is the exact scoped node returned by the same fresh modal read.
+    click_node(d,pair,save)
+    deadline=time.monotonic()+35
+    while time.monotonic()<deadline:
+        root,_=fresh_ui(d)
+        if len(match_nodes(root,NOTE_AFTER))==1 and not match_nodes(root,NOTE_AFTER,True) and not match_nodes(root,TITLE):return
+        time.sleep(.5)
+    raise Hold("NOTE_SAVE_TRANSITION")
+def controller_component(component):
+    if component is None or component[0] not in CONTROLLERS:return False
+    return component[1] in {p+".permission.ui.GrantPermissionsActivity" for p in CONTROLLERS}|{p+".GrantPermissionsActivity" for p in CONTROLLERS}
+def permission_unique_hit(nodes,deny):
+    # UIAutomator geometry is not an atomic touch guarantee. Admit only a
+    # uniquely witnessed actionable center: every other action-capable node
+    # (including ancestors and foreign packages) must be disjoint from that
+    # point. Unknown action-state or malformed actionable bounds is a HOLD.
+    db=bounds(deny)
+    if db is None:return False
+    x,y=(db[0]+db[2])//2,(db[1]+db[3])//2
+    flags=("clickable","long-clickable","checkable","focusable","scrollable")
+    seen=0
+    for n in nodes:
+        state=[n.get(k) for k in ("enabled",)+flags]
+        if any(v not in ("true","false") for v in state):return False
+        if n is deny:
+            seen+=1
+            if n.get("enabled")!="true" or n.get("clickable")!="true":return False
+            continue
+        # Even a disabled but action-capable node could intercept a touch.
+        if not any(v=="true" for v in state[1:]):continue
+        r=bounds(n)
+        if r is None:return False
+        # Treat the boundary itself as ambiguous rather than infer platform
+        # dispatch or z-order from the accessibility snapshot.
+        if r[0]<=x<=r[2] and r[1]<=y<=r[3]:return False
+    return seen==1
+
+def permission_candidate(root,pair):
+    top,focus=pair
+    if not controller_component(focus) or not (top==APP_COMPONENT or top==focus):return None
+    p=focus[0];namespaces={p,"com.android.permissioncontroller"}
+    # Count raw resource-ID matches before package/bounds filtering. A duplicate,
+    # including a malformed/hidden/wrong-package duplicate, remains ambiguous.
+    nodes=list(root.iter("node"))
+    def resource(name):
+        return [n for n in nodes if n.get("resource-id") in {x+":id/"+name for x in CONTROLLERS}]
+    message,allow,deny=(resource(x) for x in ("permission_message","permission_allow_button","permission_deny_button"))
+    if not (len(message)==len(allow)==len(deny)==1):return None
+    m,a,b=message[0],allow[0],deny[0]
+    if any(n.get("package")!=p or bounds(n) is None or n.get("resource-id") not in
+            {x+":id/"+name for x in namespaces}
+            for n,name in ((m,"permission_message"),(a,"permission_allow_button"),(b,"permission_deny_button"))):return None
+    msg=m.get("text","")
+    en=msg in {f"Allow {name} to send you notifications?" for name in ("StoveSide","灶暖")}
+    zh=msg in {f"允许{name}向您发送通知吗？" for name in ("StoveSide","灶暖")}
+    if not (en or zh):return None
+    at,dt=a.get("text",""),b.get("text","")
+    if en and (at!="Allow" or dt not in ("Don't allow","Don’t allow")):return None
+    if zh and (at!="允许" or dt not in ("不允许","不准许")):return None
+    if any(n.get("enabled")!="true" or n.get("clickable")!="true" for n in (a,b)):return None
+    mb,ab,db=map(bounds,(m,a,b))
+    if max(ab[0],db[0])<min(ab[2],db[2]) and max(ab[1],db[1])<min(ab[3],db[3]):return None
+    if not permission_unique_hit(nodes,b):return None
+    # Full exact recipient, all resource identities, texts and bounds are
+    # preserved across two independent owned hierarchy captures.
+    return (pair,m.get("resource-id"),a.get("resource-id"),b.get("resource-id"),msg,at,dt,mb,ab,db),b
+
+def permission_gate(d,uid,expected,pending):
+    require(controller_component(pending),"PERMISSION_RECEIPT_COMPONENT")
+    d.owner(False)
+    require(installed(d,expected,uid)==uid,"PERMISSION_INSTALLED")
+    root,pair=fresh_ui(d,False)
+    require(pair[1]==pending,"PERMISSION_RECEIPT_WINDOW")
+    candidate=permission_candidate(root,pair)
+    require(candidate is not None,"PERMISSION_CONTENT")
+    witness,_=candidate
+    # Exact owner and installed version/hash+UID before the fresh second
+    # hierarchy; never act using the first capture or a different recipient.
+    d.owner(False)
+    require(installed(d,expected,uid)==uid,"PERMISSION_INSTALLED")
+    second,pair2=fresh_ui(d,False)
+    fresh=permission_candidate(second,pair2)
+    require(pair2==pair and pair2[1]==pending and fresh is not None and fresh[0]==witness,"PERMISSION_CHANGED")
+    # Same exact current window is reobserved by click_node/effect. One denial
+    # tap only in this launch; no grant, second tap, extra start or fallback.
+    click_node(d,pair2,fresh[1])
+    emit("ACTUAL_NOTIFICATION_DENY_TAP")
+    deadline=time.monotonic()+30
+    while time.monotonic()<deadline:
+        root3,pair3=fresh_ui(d,False)
+        if is_app(pair3):
+            d.owner(False)
+            require(installed(d,expected,uid)==uid,"PERMISSION_INSTALLED_AFTER")
+            assert_current(d)
+            emit("PERMISSION_RETURN_EXACT_APP")
+            return
+        # No effect and no alternate window accepted; same dialog may briefly
+        # remain while the one requested action settles, never clicked again.
+        require(pair3==pair2,"PERMISSION_RETURN_WINDOW")
+        again=permission_candidate(root3,pair3)
+        require(again is not None and again[0]==witness,"PERMISSION_RETURN_CONTENT")
+        time.sleep(.5)
+    raise Hold("UI_RESUME")
+
+def root_context(d,p):
+    x=d.shell("ls","-Zd",p).split()
+    require(len(x)==2 and x[1]==p and re.fullmatch(r"u:object_r:app_data_file:s0(?::c[0-9]+(?:,c[0-9]+)*)?",x[0]),"DIR_CONTEXT")
+    return x[0]
+def ensure_absent(d,p):
+    require(d.shell("if test -e "+fixed(p)+" || test -L "+fixed(p)+"; then echo PRESENT; else echo ABSENT; fi")=="ABSENT","NO_CLOBBER")
+def guest_stage(d,uid,guest,host,raw,attrs):
+    # Root-only fixed sibling, no arbitrary destination and no overwrite.
+    require(guest in (DB+".dotqa-new",PREFPATH+".dotqa-new"),"STAGE_PATH")
+    stopped(d,True);ensure_absent(d,guest)
+    require(typed.read_fixed(host)==raw,"HOST_STAGE_DRIFT")
+    with Path(host).open("rb") as infile:
+        d.command("shell","-T","umask 077; set -C; cat > "+fixed(guest),stdin=infile,timeout=30)
+    def stage_inode():
+        stopped(d,True)
+        v=d.shell("test -f "+fixed(guest)+" && test ! -L "+fixed(guest)+" && stat -c '%d:%i:%s:%h' "+fixed(guest))
+        m=re.fullmatch(r"([0-9]+):([0-9]+):([0-9]+):1",v)
+        require(m and int(m.group(3))==len(raw),"STAGE_INODE")
+        return v
+    staged_inode=stage_inode()
+    u,g,mode,ctx=attrs
+    require(u==uid and re.fullmatch(r"[0-9]+",g) and re.fullmatch(r"[0-7]{3,4}",mode),"STAGE_ATTR")
+    d.shell("chown",u+":"+g,guest)
+    require(stage_inode()==staged_inode,"STAGE_INODE_DRIFT");d.shell("chmod",mode,guest)
+    require(stage_inode()==staged_inode,"STAGE_INODE_DRIFT");d.shell("chcon",ctx,guest)
+    require(stage_inode()==staged_inode,"STAGE_INODE_DRIFT")
+    got=file_read(d,guest,uid)
+    require(got[1]==raw and (got[0][0],got[0][1],got[0][2],got[0][7])==attrs,"STAGE_READBACK")
+    return got
+def original_attrs(x):return (x[0][0],x[0][1],x[0][2],x[0][7])
+def same_original(d,p,uid,x):
+    return file_read(d,p,uid,p!=DB,4096 if p.startswith(BASE+"/shared_prefs/") else MAX)==x
+def seed_guest(d,uid,fixture,scratch,original,clone_path,clone_raw):
+    # Old generated snapshot must independently match immediately before any writes.
+    # Deliberately no root write to package other than this literal owned synthetic DB and prefs.
+    prefraw=fixture["prefsFixture"]["raw"].encode("utf-8")
+    require(len(prefraw)==fixture["prefsFixture"]["bytes"] and typed.digest(prefraw)==fixture["prefsFixture"]["sha256"],"PREF_FIXTURE")
+    prefp=scratch/"synthetic-prefs.xml";typed.put_new(prefp,prefraw)
+    d.restart_adbd(True)
+    try:
+        files,dirs,archives=root_observe(d,uid)
+        data={Path(p).name:x[1] for p,x in files.items() if x is not None and p in (DB,DB+"-wal",DB+"-shm")}
+        oldpath=typed.materialize(scratch/"old-immediate-root",data)
+        with closing(typed.open_read(oldpath)) as c:now=typed.snapshot(c,fixture)
+        prefs=typed.preference(files[PREFPATH][1] if files[PREFPATH] else None)
+        require(now==original[0] and prefs==original[1] and {n:typed.digest(b) for n,b in archives.items()}==original[2],"OLD_IMMEDIATE_DRIFT")
+        require(prefs in ({},{"lang":"zh"},{"alarm_mode":"sound_vibrate"},{"lang":"zh","alarm_mode":"sound_vibrate"}),"OLD_PREF_NOT_DEFAULT")
+        # Absent prefs dir is an explicit HOLD rather than fabricate Android metadata.
+        require(BASE+"/shared_prefs" in dirs,"PREF_DIR_ABSENT")
+        if files[PREFPATH] is not None: pattrs=original_attrs(files[PREFPATH])
+        else:
+            # Android MODE_PRIVATE new file within existing verified app-owned dir.
+            pdir=dirs[BASE+"/shared_prefs"].split(":")
+            require(pdir[0]==uid and pdir[1]==uid,"PREF_DIR_GROUP")
+            pattrs=(uid,uid,"600",root_context(d,BASE+"/shared_prefs"))
+        rootctx=root_context(d,BASE+"/databases")
+        require(rootctx==files[DB][0][7],"DB_CONTEXT")
+        dnew=guest_stage(d,uid,DB+".dotqa-new",clone_path,clone_raw,original_attrs(files[DB]))
+        pnew=guest_stage(d,uid,PREFPATH+".dotqa-new",prefp,prefraw,pattrs)
+        stopped(d,True)
+        # No-clobber, owned recovery directory; originals also retained in host snapshot.
+        recovery=BASE+"/databases/.dotqa-recovery"
+        ensure_absent(d,recovery)
+        d.shell("umask 077; mkdir "+fixed(recovery))
+        require(d.shell("test -d "+fixed(recovery)+" && test ! -L "+fixed(recovery)+" && stat -c '%u:%a' "+fixed(recovery))=="0:700","RECOVERY_DIR")
+        rid=d.shell("stat -c '%d:%i' "+fixed(recovery))
+        require(re.fullmatch(r"[0-9]+:[0-9]+",rid),"RECOVERY_ID")
+        def check_dirs():
+            stopped(d,True)
+            require(all(exact_dir(d,p,uid)==x for p,x in dirs.items()),"SEED_DIR_DRIFT")
+            require(d.shell("test -d "+fixed(recovery)+" && test ! -L "+fixed(recovery)+" && stat -c '%u:%a:%d:%i' "+fixed(recovery))=="0:700:"+rid,"RECOVERY_DRIFT")
+        for side in (DB+"-wal",DB+"-shm"):
+            check_dirs()
+            require(same_original(d,side,uid,files[side]),"SIDECAR_DRIFT")
+            if files[side] is not None:
+                dest=recovery+"/"+Path(side).name
+                ensure_absent(d,dest)
+                d.shell("mv","-n",side,dest)
+                ensure_absent(d,side)
+                require(file_read(d,dest,uid)==files[side],"SIDECAR_RETIRE")
+        check_dirs()
+        require(same_original(d,DB,uid,files[DB]) and file_read(d,DB+".dotqa-new",uid)==dnew and dnew[0][3]==files[DB][0][3],"REPLACE_DRIFT")
+        # Fixed same-directory atomic rename; original main bytes preserved host-side.
+        d.shell("mv","-f",DB+".dotqa-new",DB)
+        ensure_absent(d,DB+".dotqa-new")
+        require(file_read(d,DB,uid)==dnew,"DB_REPLACE")
+        ensure_absent(d,DB+"-wal");ensure_absent(d,DB+"-shm");ensure_absent(d,DB+"-journal")
+        check_dirs()
+        require(same_original(d,PREFPATH,uid,files[PREFPATH]) and file_read(d,PREFPATH+".dotqa-new",uid)==pnew,"PREF_REPLACE_DRIFT")
+        d.shell("mv","-n" if files[PREFPATH] is None else "-f",PREFPATH+".dotqa-new",PREFPATH)
+        ensure_absent(d,PREFPATH+".dotqa-new")
+        require(file_read(d,PREFPATH,uid,cap=4096)==pnew,"PREF_REPLACE")
+        ensure_absent(d,PREFPATH+".bak")
+        # Independent actual installed data bytes readback and typed verification before launch.
+        final,_,newarchives=root_observe(d,uid)
+        require(final[DB][1]==clone_raw and final[PREFPATH][1]==prefraw and newarchives==archives,"SEED_ACTUAL_READBACK")
+        path=typed.materialize(scratch/"actual-seeded-before-launch",{"stoveside.db":final[DB][1]})
+        with closing(typed.open_read(path)) as c:seeded=typed.snapshot(c,fixture)
+        typed.verify_fixture(seeded,fixture)
+        require(typed.structure(seeded)==typed.structure(original[0]),"SEED_SCHEMA")
+        emit("CONTROLLED_NON_UI_SEED_TYPED_READBACK")
+    finally:d.restart_adbd(False)
+def same_snapshot(s,expected,fixture,post=False):
+    typed.verify_fixture(s[0],fixture,postwrite=post)
+    require(typed.structure(s[0])==typed.structure(expected[0]) and
+            s[1]==fixture["expected"]["prefs"] and s[2]==expected[2],"PRESERVATION")
+def main():
+    p=argparse.ArgumentParser()
+    for key in ("old_apk","candidate_apk","fixture","aapt","analyzer","signer"):
+        p.add_argument("--"+key.replace("_","-"),required=True)
+    for key in ("adb","serial","avd","pid_start","fingerprint","scratch"):
+        p.add_argument("--"+key.replace("_","-"))
+    p.add_argument("--pid",type=int)
+    p.add_argument("--preflight",action="store_true")
+    a=p.parse_args()
+    stage="SIGNED_ADMISSION"
+    try:
+        # Fail closed on missing pins before ADB, boot, APK install or data writes.
+        fixture=json.loads(typed.read_fixed(a.fixture,65536).decode("utf-8"))
+        expected=pins(fixture)
+        require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and
+           os.environ.get("GITHUB_RUN_ATTEMPT")=="1" and os.getuid()!=0,"HOST_ADMISSION")
+        old=local_apk(a.old_apk,OLD_SHA,OLD_BYTES,"1.0.7",8,a)
+        require(local_apk(a.candidate_apk,expected[0],expected[1],"1.0.10",11,a)==expected,"CANDIDATE_APK")
+        emit("BOTH_HOST_ORIGINAL_SIGNED_IDENTITIES")
+        if a.preflight:return 0
+        require(all(getattr(a,k) for k in ("adb","serial","avd","pid_start","fingerprint","scratch","pid")) and a.serial=="emulator-5582","GUEST_ARGUMENTS")
+        root=Path(a.scratch).resolve(strict=True)
+        require(root.is_dir() and not Path(a.scratch).is_symlink() and root.stat().st_uid==os.getuid(),"SCRATCH_OWNER")
+        scratch=root/"direct-upgrade";scratch.mkdir(mode=0o700)
+        d=Device(a);stage="GUEST_ADMISSION";d.owner(False);time.sleep(1);d.owner(False)
+        require(d.shell("pm","list","packages",PKG)=="","ABSENT_BEFORE_INSTALL")
+        install_once(d,a.old_apk)
+        uid=installed(d,old);emit("OLD_INSTALLED_EXACT_UID",uid)
+        stage="OLD_GENERATED"
+        launch(d,uid,old);emit("OLD_ACTUAL_DB_OPEN")
+        stop(d);baseline=root_snapshot(d,uid,scratch,"old-empty",fixture)
+        require(all(not x for x in baseline[0]["rows"].values()) and baseline[0]["sequence"]==[],"OLD_EMPTY")
+        emit("OLD_GENERATED_EMPTY_TYPED")
+        stage="CONTROLLED_SYNTHETIC_SEED"
+        clone=scratch/"standalone-seed.db"
+        oldstructure,seed,raw=typed.make_seed(baseline[3],clone,fixture)
+        require(oldstructure==baseline[0],"BASELINE_CLONE_DRIFT")
+        seed_guest(d,uid,fixture,scratch,baseline,clone,raw)
+        stage="OLD_SEEDED_ACCEPTANCE"
+        launch(d,uid,old);emit("OLD_SYNTHETIC_DB_OPEN")
+        stop(d);oldseed=root_snapshot(d,uid,scratch,"old-seeded",fixture)
+        same_snapshot(oldseed,baseline,fixture)
+        emit("OLD_QUIESCENT_TYPED_FIXTURE")
+        emit("LEGACY_ARCHIVE_EXISTING_BYTES_COUNT",str(len(oldseed[2])))
+        stage="SIGNED_INSTALL_R"
+        # One exact normal-shell in-place upgrade. No uninstall/clear/retry/downgrade.
+        require(installed(d,old,uid)==uid and local_apk(a.candidate_apk,expected[0],expected[1],"1.0.10",11,a)==expected,"PRE_UPGRADE_ID")
+        d.owner(False)
+        install_once(d,a.candidate_apk,replace=True)
+        require(installed(d,expected,uid)==uid,"NEW_SAME_UID")
+        emit("INSTALL_R_SAME_UID_EXACT_SIGNED_BYTES",uid)
+        # Verify before candidate launch and after two distinct normal launches.
+        stop(d);pre=root_snapshot(d,uid,scratch,"new-before-launch",fixture)
+        same_snapshot(pre,oldseed,fixture);emit("NEW_PRELAUNCH_TYPED_EQUAL")
+        for n in (1,2):
+            stage="NEW_LAUNCH_"+str(n)
+            launch(d,uid,expected);stop(d)
+            snap=root_snapshot(d,uid,scratch,"new-launch-"+str(n),fixture)
+            same_snapshot(snap,oldseed,fixture)
+            emit("NEW_LAUNCH_"+str(n)+"_TYPED_EQUAL")
+        stage="GENUINE_UI_POSTWRITE"
+        launch(d,uid,expected);ui_postwrite(d);stop(d)
+        written=root_snapshot(d,uid,scratch,"new-postwrite",fixture)
+        same_snapshot(written,oldseed,fixture,post=True)
+        emit("GENUINE_NOTE_ONLY_TYPED_WRITE")
+        stage="POSTWRITE_RESTART"
+        launch(d,uid,expected);visible(d,"On the stove");seek_note(d,NOTE_AFTER);stop(d)
+        persisted=root_snapshot(d,uid,scratch,"new-postwrite-relaunch",fixture)
+        same_snapshot(persisted,oldseed,fixture,post=True)
+        require(installed(d,expected,uid)==uid,"FINAL_UID")
+        emit("POSTWRITE_RELAUNCH_TYPED_EQUAL")
+        emit("DIRECT_ORIGINAL_SIGNED_UPGRADE", "PASS")
+        return 0
+    except BaseException as exc:
+        # Only fixed stage and bounded fixed internal diagnostic; never raw provider data.
+        value=str(exc) if isinstance(exc,(Hold,typed.Hold)) and re.fullmatch(r"[A-Z0-9_]{1,80}",str(exc)) else "UNCLASSIFIED"
+        emit("HOLD",stage+":"+value);return 2
+
+def source_self_test():
+    self_test()  # inherited bounded subprocess read, no ADB
+    install_response_self_test()
+    launch_response_self_test()
+    typed.sequence_self_test()
+    top="  topResumedActivity=ActivityRecord{abc u0 cn.levanll.stoveside/.MainActivity t1}"
+    focus="  mCurrentFocus=Window{def u0 cn.levanll.stoveside/cn.levanll.stoveside.MainActivity}"
+    assert is_app((parse_window_record(top,"topResumedActivity",True),parse_window_record(focus,"mCurrentFocus",False)))
+    def reject(fn):
+        try:fn()
+        except Hold:pass
+        else:raise AssertionError("expected HOLD")
+    for text in (top+"\n"+top, "topResumedActivity=prefix "+top, top+" f", "topResumedActivity broken"):
+        reject(lambda:parse_window_record(text,"topResumedActivity",True))
+    assert not is_app((parse_window_record(top.replace(".MainActivity",".Other"),"topResumedActivity",True),APP_COMPONENT))
+    reject(lambda:parse_window_record(focus+"\n"+focus,"mCurrentFocus",False))
+    root=ET.Element("hierarchy")
+    def node(parent,package,text,cls="android.widget.TextView",**attrs):
+        data={"package":package,"text":text,"class":cls,"enabled":"true","bounds":"[10,10][300,80]",
+              "clickable":"false","long-clickable":"false","checkable":"false","focusable":"false","scrollable":"false"}
+        data.update(attrs);return ET.SubElement(parent,"node",data)
+    decor=node(root,PKG,"","android.widget.FrameLayout",bounds="[0,0][500,500]")
+    content=node(decor,PKG,"","android.widget.FrameLayout",**{"resource-id":"android:id/content","bounds":"[0,0][500,500]"})
+    viewport=node(content,PKG,"","android.view.View",clickable="false",bounds="[0,0][500,500]")
+    modal=node(viewport,PKG,"","android.view.View",clickable="false",bounds="[0,0][400,400]")
+    title=node(modal,PKG,TITLE,bounds="[10,10][300,50]")
+    text_section=node(modal,PKG,"","android.view.View",bounds="[10,60][300,200]")
+    node(text_section,PKG,FIELD_LABEL,bounds="[10,60][300,90]")
+    n=node(text_section,PKG,NOTE_BEFORE,"android.widget.EditText",focusable="true",focused="true",bounds="[10,85][300,200]")
+    buttons=node(modal,PKG,"","android.view.View",bounds="[100,250][300,300]")
+    save=node(buttons,PKG,"Save",clickable="true",bounds="[220,250][300,300]")
+    node(buttons,PKG,"Cancel",clickable="true",bounds="[100,250][200,300]")
+    assert modal_field(root,NOTE_BEFORE,True) is n and modal_scope(root,NOTE_BEFORE,True)[1] is save
+    n.set("focused","false");reject(lambda:modal_field(root,NOTE_BEFORE,True))
+    n.set("focused","true");reject(lambda:modal_field(root,NOTE_AFTER,True))
+    same=node(text_section,PKG,NOTE_BEFORE,"android.widget.EditText",focusable="true",focused="true")
+    reject(lambda:modal_field(root,NOTE_BEFORE,True));text_section.remove(same)
+    another=node(modal,PKG,TITLE)
+    reject(lambda:modal_field(root,NOTE_BEFORE,True));modal.remove(another)
+    # Prior explicit split to content sibling, plus the reviewer V4
+    # counterexample: direct broad root with separate body/button branches.
+    sibling=node(content,PKG,"","android.view.View",clickable="false")
+    buttons.remove(save);sibling.append(save)
+    reject(lambda:modal_scope(root,NOTE_BEFORE,True))
+    sibling.remove(save);buttons.append(save);content.remove(sibling)
+    viewport.remove(modal);content.append(modal)
+    reject(lambda:modal_scope(root,NOTE_BEFORE,True))
+    content.remove(modal);viewport.append(modal)
+    # Even a nested same-root scope must not combine one title/text/field
+    # subtree and a separate buttons subtree: need the exact three sections.
+    body=node(modal,PKG,"","android.view.View",bounds="[10,10][300,200]")
+    modal.remove(title);modal.remove(text_section);body.append(title);body.append(text_section)
+    reject(lambda:modal_scope(root,NOTE_BEFORE,True))
+    body.remove(title);body.remove(text_section);modal.remove(body);modal.append(title);modal.append(text_section)
+    duplicate_save=node(content,PKG,"Save",clickable="true",enabled="false",bounds="[220,250][300,300]")
+    reject(lambda:modal_scope(root,NOTE_BEFORE,True));content.remove(duplicate_save)
+    content.set("resource-id","unrelated")
+    reject(lambda:modal_scope(root,NOTE_BEFORE,True));content.set("resource-id","android:id/content")
+    # A broad main-screen common ancestor must not become modal authority.
+    main_label=node(modal,PKG,"On the stove")
+    reject(lambda:modal_scope(root,NOTE_BEFORE,True));modal.remove(main_label)
+    save.set("bounds","[100,250][200,300]");reject(lambda:modal_scope(root,NOTE_BEFORE,True))
+    save.set("bounds","[220,250][300,300]")
+    title.set("bounds","[10,100][300,150]");reject(lambda:modal_scope(root,NOTE_BEFORE,True))
+    title.set("bounds","[10,10][300,50]")
+    assert modal_scope(root,NOTE_BEFORE,True)[1] is save
+    pair=(APP_COMPONENT,("com.android.permissioncontroller","com.android.permissioncontroller.permission.ui.GrantPermissionsActivity"))
+    p=pair[1][0]
+    perm=ET.Element("hierarchy")
+    node(perm,p,"Allow StoveSide to send you notifications?",**{"resource-id":p+":id/permission_message"})
+    node(perm,p,"Allow",clickable="true",**{"resource-id":p+":id/permission_allow_button","bounds":"[10,90][300,150]"})
+    denied=node(perm,p,"Don't allow",clickable="true",**{"resource-id":p+":id/permission_deny_button","bounds":"[10,160][300,220]"})
+    assert permission_candidate(perm,pair)[1] is denied
+    # Exact independent V12 counterexamples at deny center (155, 190).
+    for package in (p,"foreign.pkg"):
+        extra=node(perm,package,"Other",clickable="true",**{"resource-id":package+":id/unrelated","bounds":"[140,180][160,200]"})
+        assert permission_candidate(perm,pair) is None
+        perm.remove(extra)
+    for flag in ("long-clickable","checkable","focusable","scrollable"):
+        extra=node(perm,p,"Other",**{flag:"true","bounds":"[140,180][160,200]"})
+        assert permission_candidate(perm,pair) is None
+        perm.remove(extra)
+    extra=node(perm,p,"Disabled",enabled="false",clickable="true",bounds="[140,180][160,200]")
+    assert permission_candidate(perm,pair) is None
+    perm.remove(extra)
+    # Ancestors are not implicitly trusted; actionable overlap is ambiguous.
+    ancestor=node(perm,p,"Ancestor",clickable="true",bounds="[0,0][400,400]")
+    perm.remove(denied);ancestor.append(denied)
+    assert permission_candidate(perm,pair) is None
+    ancestor.set("clickable","false")
+    assert permission_candidate(perm,pair)[1] is denied
+    ancestor.remove(denied);perm.append(denied);perm.remove(ancestor)
+    for attrs in ({"clickable":"true","bounds":"bad"},
+                  {"clickable":"true","bounds":"[200,200][100,100]"},
+                  {"clickable":"maybe","bounds":"[400,400][450,450]"},
+                  {"clickable":"true","bounds":"[155,100][160,190]"}):
+        extra=node(perm,p,"Other",**attrs)
+        assert permission_candidate(perm,pair) is None
+        perm.remove(extra)
+    extra=node(perm,p,"Unknown")
+    del extra.attrib["clickable"]
+    assert permission_candidate(perm,pair) is None
+    perm.remove(extra)
+    # Canonical passive or separately located controls remain admissible.
+    for attrs in ({"clickable":"false","bounds":"[140,180][160,200]"},
+                  {"clickable":"true","bounds":"[200,250][300,300]"}):
+        extra=node(perm,p,"Other",**attrs)
+        assert permission_candidate(perm,pair)[1] is denied
+        perm.remove(extra)
+    duplicate=node(perm,p,"Don't allow",clickable="true",**{"resource-id":p+":id/permission_deny_button","bounds":"[10,160][300,220]"})
+    assert permission_candidate(perm,pair) is None
+    perm.remove(duplicate)
+    denied.set("bounds","[10,90][300,150]");assert permission_candidate(perm,pair) is None
+    denied.set("bounds","[10,160][300,220]")
+    assert permission_candidate(perm,(APP_COMPONENT,APP_COMPONENT)) is None
+    assert permission_candidate(perm,(APP_COMPONENT,(p,p+".Other"))) is None
+    # Native source-only permission interposition oracle: no ADB or real UI.
+    denied.set("bounds","[10,160][300,210]")
+    assert permission_candidate(perm,pair) is not None
+    malformed=node(perm,p,"Don't allow",**{"resource-id":p+":id/permission_deny_button","bounds":"bad"})
+    assert permission_candidate(perm,pair) is None
+    perm.remove(malformed)
+    wrong=node(perm,"com.google.android.permissioncontroller","Don't allow",
+               **{"resource-id":"com.google.android.permissioncontroller:id/permission_deny_button"})
+    assert permission_candidate(perm,pair) is None
+    perm.remove(wrong)
+    import copy
+    app_pair=(APP_COMPONENT,APP_COMPONENT)
+    empty=ET.Element("hierarchy")
+    altered=copy.deepcopy(perm)
+    different=copy.deepcopy(perm)
+    malformed_after=copy.deepcopy(perm)
+    for n in altered.iter("node"):
+        if n.get("resource-id")==p+":id/permission_message":
+            n.set("bounds","[11,10][300,80]")
+    for n in different.iter("node"):
+        if n.get("resource-id")==p+":id/permission_message":
+            n.set("text","Allow a different app to send you notifications?")
+    for n in malformed_after.iter("node"):
+        if n.get("resource-id")==p+":id/permission_message":
+            n.set("bounds","bad")
+    class FakePermission:
+        def __init__(self):self.effects=[];self.owners=[]
+        def owner(self,rooted):self.owners.append(rooted);assert rooted is False
+        def shell(self,*args):self.effects.append(args)
+    scope=globals()
+    originals={k:scope[k] for k in ("fresh_ui","installed","current_windows","launch_once","permission_gate")}
+    orig_clock,orig_sleep=time.monotonic,time.sleep
+    def model(fresh,windows,identities,expect_tap,success,pending=pair[1]):
+        f=FakePermission()
+        fs=iter(fresh);ws=iter(windows);ids=iter(identities);clock=iter(range(0,200,10))
+        scope["fresh_ui"]=lambda d,app=False:next(fs)
+        scope["installed"]=lambda d,expected,uid:next(ids)
+        scope["current_windows"]=lambda d:next(ws)
+        time.monotonic=lambda:next(clock)
+        time.sleep=lambda n:None
+        import contextlib,io
+        with contextlib.redirect_stdout(io.StringIO()) as sink:
+            try:
+                originals["permission_gate"](f,"10141",("fixture",3,8),pending)
+            except Hold:
+                assert not success
+            else:assert success
+        assert ("ACTUAL_NOTIFICATION_DENY_TAP" in sink.getvalue())==expect_tap
+        assert ("PERMISSION_RETURN_EXACT_APP" in sink.getvalue())==success
+        assert f.effects==([("input","tap","155","185")] if expect_tap else [])
+        assert all(x is False for x in f.owners)
+    try:
+        model([(perm,pair),(perm,pair),(empty,app_pair)],[pair,app_pair],["10141"]*3,True,True)
+        model([(perm,pair)],[],["10141"],False,False,("com.google.android.permissioncontroller","com.google.android.permissioncontroller.permission.ui.GrantPermissionsActivity"))
+        model([(empty,pair)],[],["10141"],False,False)
+        model([(perm,pair),(altered,pair)],[],["10141"]*2,False,False)
+        model([(perm,pair),(perm,app_pair)],[],["10141"]*2,False,False)
+        model([(perm,pair),(perm,pair)],[app_pair],["10141"]*2,False,False)
+        model([],[],["10142"],False,False)
+        model([(perm,pair)],[],["10141","10142"],False,False)
+        model([(perm,pair),(perm,pair),(perm,pair),(perm,pair)],[pair],["10141"]*2,True,False)
+        model([(perm,pair),(perm,pair),(perm,pair),(empty,app_pair)],[pair,app_pair],["10141"]*3,True,True)
+        # Same controller pair cannot conceal a changed or malformed prompt
+        # even if a subsequent app observation would otherwise pass.
+        model([(perm,pair),(perm,pair),(different,pair),(empty,app_pair)],[pair,app_pair],["10141"]*3,True,False)
+        model([(perm,pair),(perm,pair),(altered,pair),(empty,app_pair)],[pair,app_pair],["10141"]*3,True,False)
+        model([(perm,pair),(perm,pair),(malformed_after,pair),(empty,app_pair)],[pair,app_pair],["10141"]*3,True,False)
+        model([(perm,pair),(perm,pair),(empty,(APP_COMPONENT,None))],[pair],["10141"]*2,True,False)
+        model([(perm,pair),(perm,pair),(empty,app_pair)],[pair],["10141","10141","10142"],True,False)
+        class FakeLaunch(FakePermission):
+            def restart_adbd(self,rooted):raise AssertionError("root must not be reached")
+        f=FakeLaunch()
+        scope["installed"]=lambda d,expected,uid:uid
+        scope["launch_once"]=lambda d:pair[1]
+        def fail(*args):raise Hold("PENDING_NOT_ADMITTED")
+        scope["permission_gate"]=fail
+        reject(lambda:launch(f,"10141",("fixture",3,8)))
+        assert f.effects==[]
+    finally:
+        scope.update(originals);time.monotonic=orig_clock;time.sleep=orig_sleep
+    emit("PERMISSION_INTERPOSITION_SOURCE_SELF_TEST")
+
+    # No effect on contradictory current window. Stub never performs an input.
+    class NoInput:
+        def shell(self,*args):raise AssertionError("unexpected input")
+    old=globals()["current_windows"]
+    try:
+        globals()["current_windows"]=lambda d:(APP_COMPONENT,None)
+        reject(lambda:effect(NoInput(),(APP_COMPONENT,APP_COMPONENT),"keyevent","KEYCODE_DEL"))
+    finally:globals()["current_windows"]=old
+    # Exact installed-file observer: only fake package-manager/metadata/bytes.
+    class FakeInstalled:
+        def __init__(self,defect=""):self.defect=defect;self.phase=0
+        def owner(self,*args):pass
+        def shell(self,*args):
+            path="/data/app/~~fixture/cn.levanll.stoveside-fixture/base.apk"
+            if args[:4]==("pm","list","packages","-U"):
+                self.phase+=1
+                return "package:"+PKG+" uid:"+("10142" if self.defect=="UID_DRIFT" and self.phase==2 else "10141")
+            if args[:2]==("pm","path"):
+                if self.defect=="DUPLICATE_PATH":return "package:"+path+"\npackage:"+path
+                return "package:"+path.replace("fixture/base","other/base") if self.defect=="PATH_DRIFT" and self.phase==2 else "package:"+path
+            if args[0]=="realpath":return args[1]+".other" if self.defect=="NONCANONICAL" else args[1]
+            if args[0].startswith("test -f "):
+                if self.defect=="SYMLINK":raise Hold("COMMAND_EXIT")
+                ino="1235" if self.defect=="INODE_DRIFT" and self.phase==2 else "1234"
+                owner="0" if self.defect=="FILE_OWNER_DRIFT" and self.phase==2 else "1000"
+                count="4" if self.defect=="SIZE" else "3"
+                return owner+":1000:644:9:"+ino+":"+count+":1"
+            if args[:2]==("dumpsys","package"):
+                return "versionCode="+("12" if self.defect=="CODE_DRIFT" and self.phase==2 else "11")
+            raise AssertionError("unexpected mock shell")
+        def command(self,*args,**kw):
+            assert args[:3]==("exec-out","head","-c") and kw["cap"]==4
+            return b"bad" if self.defect=="HASH" else b"apk"
+    want=(hashlib.sha256(b"apk").hexdigest(),3,11)
+    assert installed(FakeInstalled(),want)=="10141"
+    for defect in ("UID_DRIFT","PATH_DRIFT","DUPLICATE_PATH","NONCANONICAL","SYMLINK","INODE_DRIFT","FILE_OWNER_DRIFT","SIZE","CODE_DRIFT","HASH"):
+        reject(lambda:installed(FakeInstalled(defect),want))
+    emit("UI_SOURCE_SYNTHETIC")
+if __name__=="__main__":
+    if sys.argv[1:]==["--self-test"]:source_self_test()
+    else:sys.exit(main())
+
