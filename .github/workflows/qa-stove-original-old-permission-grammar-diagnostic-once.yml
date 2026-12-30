@@ -1,0 +1,62 @@
+name: QA StoveSide old original public-only installed-no-launch permission grammar diagnostic once
+on:
+  push:
+    branches:
+      - qa/stove-original-old-permission-grammar-diagnostic-20261230-v5
+permissions: {}
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    permissions: {}
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_SYSTEM: /dev/null
+    steps:
+      - name: Anonymous exact frozen source checkout and pure synthetic preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Levanll/StoveSide
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/qa/stove-original-old-permission-grammar-diagnostic-20261230-v5
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(id -u)" != 0
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test -z "${QA_READ_TOKEN+x}${GH_TOKEN+x}${GITHUB_TOKEN+x}"
+          base=0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test -z "$(ls -A)"
+          git init --quiet
+          git remote add origin https://github.com/Levanll/StoveSide.git
+          git -c credential.helper= fetch --quiet --no-tags --depth=2 origin "$GITHUB_SHA"
+          git checkout --quiet --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git rev-parse "$base^{tree}")" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test -z "$(git status --porcelain)"
+          test "$(git ls-tree -r "$base" | wc -l)" = 259
+          test "$(git ls-tree -r HEAD | wc -l)" = 263
+          test "$(git diff --name-status --no-renames "$base" HEAD)" = "$(printf 'A\t.github/workflows/qa-stove-original-old-permission-grammar-diagnostic-once.yml\nA\tscripts/qa_stove_googleapi_api34_old_permission_grammar.sh\nA\tscripts/qa_stove_googleapi_no_app_reads.py\nA\tscripts/qa_stove_old_permission_grammar_diagnostic.py')"
+          test "$(git hash-object scripts/qa_stove_googleapi_api34_old_permission_grammar.sh)" = 9ddf306f8b54914fbb855f85a849b80b2b78f235
+          test "$(git ls-tree HEAD -- scripts/qa_stove_googleapi_api34_old_permission_grammar.sh | cut -d' ' -f1)" = 100644
+          test "$(git hash-object scripts/qa_stove_googleapi_no_app_reads.py)" = 0a83c2019ef62ced3c687b6c5f8146da34ad0852
+          test "$(git ls-tree HEAD -- scripts/qa_stove_googleapi_no_app_reads.py | cut -d' ' -f1)" = 100644
+          test "$(git hash-object scripts/qa_stove_old_permission_grammar_diagnostic.py)" = d4a9e367f74feabadb3f30c0a3a36901a1c5999c
+          test "$(git ls-tree HEAD -- scripts/qa_stove_old_permission_grammar_diagnostic.py | cut -d' ' -f1)" = 100644
+          bash -n scripts/qa_stove_googleapi_api34_old_permission_grammar.sh
+          python3 scripts/qa_stove_googleapi_no_app_reads.py self-test
+          python3 scripts/qa_stove_old_permission_grammar_diagnostic.py self-test
+          test -z "$(git status --porcelain)"
+          echo STOVE_PERMISSION_GRAMMAR_DIAG_SOURCE=PASS
+      - name: One public old app install without launch, exact bounded permission grammar diagnostics, cleanup
+        timeout-minutes: 29
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${QA_READ_TOKEN+x}${GH_TOKEN+x}${GITHUB_TOKEN+x}"
+          bash scripts/qa_stove_googleapi_api34_old_permission_grammar.sh
