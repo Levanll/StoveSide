@@ -1,0 +1,100 @@
+name: QA StoveSide original signed direct upgrade Google APIs r14 BACK dismissed no choice once
+on:
+  push:
+    branches:
+      - qa/stove-original-signed-direct-googleapi-20261230-back-v3
+permissions: {}
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: write
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_SYSTEM: /dev/null
+    steps:
+      - name: Anonymous exact source checkout and preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Levanll/StoveSide
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/qa/stove-original-signed-direct-googleapi-20261230-back-v3
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(id -u)" != 0
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          base=0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test -z "$(ls -A)"
+          git init --quiet
+          git remote add origin https://github.com/Levanll/StoveSide.git
+          git -c credential.helper= fetch --quiet --no-tags --depth=2 origin "$GITHUB_SHA"
+          git checkout --quiet --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git rev-parse "$base^{tree}")" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test -z "$(git status --porcelain)"
+          test "$(git diff --name-status "$base" HEAD)" = "$(printf 'A\t.github/workflows/qa-stove-original-signed-direct-once.yml\nA\tscripts/qa_stove_direct_fetch.py\nA\tscripts/qa_stove_direct_fixture.json\nA\tscripts/qa_stove_direct_guest.py\nA\tscripts/qa_stove_direct_host.sh\nA\tscripts/qa_stove_direct_typed.py\nA\tscripts/qa_stove_googleapi_focus_observation.py\nA\tscripts/qa_stove_googleapi_root_response.py\nA\tscripts/qa_stove_signed_draft_admission_diagnostic.py')"
+          test "$(git hash-object scripts/qa_stove_direct_fetch.py)" = 27ab62a2ff5d4986698ec4408c9e67b18ed2f7f3
+          test "$(git hash-object scripts/qa_stove_direct_fixture.json)" = 3e9b25d071f442d8736877c8a250b7f355012854
+          test "$(git hash-object scripts/qa_stove_direct_guest.py)" = adf7a5716a1eeaf4e1da0b740a9d5c0e3281c40e
+          test "$(git hash-object scripts/qa_stove_direct_host.sh)" = 06280f09348d1dd06c1b008d40919cc4879ead36
+          test "$(git hash-object scripts/qa_stove_direct_typed.py)" = 1342c9b3c44978ae0fb914d4f532e8f74021c894
+          test "$(git hash-object scripts/qa_stove_googleapi_focus_observation.py)" = 664f0bb5cabd2278a17ca6fa684d484954fb82d2
+          test "$(git hash-object scripts/qa_stove_googleapi_root_response.py)" = b92349a5481002761439ff023f37cc07fdd09980
+          test "$(git hash-object scripts/qa_stove_signed_draft_admission_diagnostic.py)" = 59f46797544d4d14a4b51f7a89653d91e2281dd6
+          bash -n scripts/qa_stove_direct_host.sh
+          python3 - <<'PY'
+          import ast,json,sys
+          from pathlib import Path
+          for name in ("guest","typed","fetch"):
+              ast.parse(Path("scripts/qa_stove_direct_"+name+".py").read_bytes())
+          ast.parse(Path("scripts/qa_stove_signed_draft_admission_diagnostic.py").read_bytes())
+          ast.parse(Path("scripts/qa_stove_googleapi_root_response.py").read_bytes())
+          ast.parse(Path("scripts/qa_stove_googleapi_focus_observation.py").read_bytes())
+          sys.path.insert(0,"scripts")
+          import qa_stove_direct_guest as guest
+          p=Path("scripts/qa_stove_direct_fixture.json")
+          assert guest.pins(json.loads(p.read_text(encoding="utf-8")))==("bb4db28afb5d4afa78802fa90af6c3ab7a3fa358e4eadaf7feb2c5f0bdd67e60",10562561,11)
+          PY
+          python3 scripts/qa_stove_direct_guest.py --self-test
+          python3 scripts/qa_stove_direct_fetch.py self-test
+          python3 scripts/qa_stove_googleapi_root_response.py self-test
+          python3 scripts/qa_stove_googleapi_focus_observation.py self-test
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK unavailable}}"
+          test -x "$sdk_root/build-tools/34.0.0/aapt"
+          test -x "$sdk_root/build-tools/34.0.0/apksigner"
+          test -x "$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          java -version 2>&1 | grep -E 'version "17([.]|")' >/dev/null
+          test -z "$(git status --porcelain)"
+          echo STOVE_DIRECT_TRANSPORT_SOURCE=PASS
+      - name: Instrumented exact local and fixed GET-only signed draft admission and staging
+        id: stage
+        timeout-minutes: 9
+        shell: bash
+        env:
+          QA_READ_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/qa_stove_direct_fetch.py fetch
+      - name: Owned Google APIs API34 r14 strict no-app admission and direct signed upgrade
+        id: guest
+        timeout-minutes: 37
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/qa_stove_direct_fetch.py verify
+          root="$RUNNER_TEMP/stove-direct-signed-transport"
+          bash scripts/qa_stove_direct_host.sh "$root/old.apk" "$root/signed.apk" scripts/qa_stove_direct_fixture.json
+      - name: Exact private transport cleanup
+        if: ${{ always() && steps.stage.outcome != 'skipped' }}
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/qa_stove_direct_fetch.py cleanup
