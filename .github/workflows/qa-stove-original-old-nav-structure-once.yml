@@ -1,0 +1,70 @@
+name: QA StoveSide original old public navigation structure diagnostic V4 once
+on:
+  push:
+    branches:
+      - qa/stove-original-old-nav-structure-diagnostic-20261230-v4
+permissions: {}
+jobs:
+  diagnostic:
+    if: github.repository == 'Levanll/StoveSide' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions: {}
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_SYSTEM: /dev/null
+    steps:
+      - name: Exact public source and pure synthetic preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Levanll/StoveSide
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/qa/stove-original-old-nav-structure-diagnostic-20261230-v4
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(id -u)" != 0
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test -z "${QA_READ_TOKEN+x}${GH_TOKEN+x}${GITHUB_TOKEN+x}"
+          base=0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test -z "$(ls -A)"
+          git init --quiet
+          git remote add origin https://github.com/Levanll/StoveSide.git
+          git -c credential.helper= fetch --quiet --no-tags --depth=2 origin "$GITHUB_SHA"
+          git checkout --quiet --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git rev-parse "$base^{tree}")" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          test -z "$(git status --porcelain)"
+          test "$(git ls-tree -r "$base" | wc -l)" = 259
+          test "$(git ls-tree -r HEAD | wc -l)" = 266
+          test "$(git diff --name-status --no-renames "$base" HEAD)" = "$(printf 'A\t.github/workflows/qa-stove-original-old-nav-structure-once.yml\nA\tscripts/qa_stove_googleapi_focus_observation.py\nA\tscripts/qa_stove_googleapi_old_nav_structure.sh\nA\tscripts/qa_stove_googleapi_root_response.py\nA\tscripts/qa_stove_old_nav_command.py\nA\tscripts/qa_stove_old_nav_oracle.py\nA\tscripts/qa_stove_old_nav_structure.py')"
+          test "$(git hash-object scripts/qa_stove_old_nav_command.py)" = d1ec9d9d477bc31f916fad0a472073ae826b5f04
+          test "$(git ls-tree HEAD -- scripts/qa_stove_old_nav_command.py | cut -d' ' -f1)" = 100644
+          test "$(git hash-object scripts/qa_stove_googleapi_root_response.py)" = 1a1f977093b63db6a7dfd8e8ac2b6d43fcf51bb6
+          test "$(git ls-tree HEAD -- scripts/qa_stove_googleapi_root_response.py | cut -d' ' -f1)" = 100644
+          test "$(git hash-object scripts/qa_stove_googleapi_focus_observation.py)" = 664f0bb5cabd2278a17ca6fa684d484954fb82d2
+          test "$(git ls-tree HEAD -- scripts/qa_stove_googleapi_focus_observation.py | cut -d' ' -f1)" = 100644
+          test "$(git hash-object scripts/qa_stove_old_nav_oracle.py)" = 1fcc8233a240cb49be890e76125b60066ec2fb62
+          test "$(git ls-tree HEAD -- scripts/qa_stove_old_nav_oracle.py | cut -d' ' -f1)" = 100644
+          test "$(git hash-object scripts/qa_stove_old_nav_structure.py)" = 9600aadc17105f9837e78c67f46e250adf71cf1b
+          test "$(git ls-tree HEAD -- scripts/qa_stove_old_nav_structure.py | cut -d' ' -f1)" = 100644
+          test "$(git hash-object scripts/qa_stove_googleapi_old_nav_structure.sh)" = a3232691a90255131fbc9de756e2b9c306dd58b5
+          test "$(git ls-tree HEAD -- scripts/qa_stove_googleapi_old_nav_structure.sh | cut -d' ' -f1)" = 100644
+          bash -n scripts/qa_stove_googleapi_old_nav_structure.sh
+          python3 scripts/qa_stove_googleapi_root_response.py self-test
+          python3 scripts/qa_stove_googleapi_focus_observation.py self-test
+          python3 scripts/qa_stove_old_nav_structure.py self-test
+          test -z "$(git status --porcelain)"
+          echo STOVE_OLD_NAV_STRUCTURE_SOURCE=PASS
+      - name: Exact public old fetch, one ordinary-shell install and two diagnostic observations
+        timeout-minutes: 47
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${QA_READ_TOKEN+x}${GH_TOKEN+x}${GITHUB_TOKEN+x}"
+          bash scripts/qa_stove_googleapi_old_nav_structure.sh
