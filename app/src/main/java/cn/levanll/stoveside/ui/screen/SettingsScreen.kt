@@ -481,6 +481,15 @@ private fun UpdateSection(assembly:OriginalUpdateAssembly?,activity:MainActivity
             if(checkable)OutlinedButton(enabled=current,onClick={
                 if(present()) {navigationFailed=false;assembly.check(displayed)}
             }){Text(I18n.t("检查更新","Check"))}
+            if(assembly.manualReleaseAllowed(displayed)) {
+                Text(I18n.t(
+                    "也可手动打开官方发布页；这不会在应用内下载或安装。请使用原包名同签名安装包覆盖升级，不要先卸载或清除数据。",
+                    "You can also open the official releases page manually. Nothing is downloaded or installed inside the app. Update in place with the original same-signer APK; do not uninstall or clear data first."),
+                    style=MaterialTheme.typography.bodySmall)
+                OutlinedButton(enabled=current,onClick={
+                    if(present())navigationFailed=!assembly.openManualRelease(displayed,activity)
+                }){Text(I18n.t("打开官方发布页","Open official releases"))}
+            }
             when(val view=displayed) {
                 is OriginalUpdateAssembly.View.Idle -> Unit
                 is OriginalUpdateAssembly.View.Busy -> Text(when(view.action) {

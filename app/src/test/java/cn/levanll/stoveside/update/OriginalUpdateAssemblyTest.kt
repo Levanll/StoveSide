@@ -22,6 +22,18 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** Real controller/structured process owner with fake protocol and physical port only. */
 class OriginalUpdateAssemblyTest {
+    @Test fun manualReleaseViewAllowlistDoesNotAdmitOfferReadyBusyOrHeldStates() {
+        assertTrue(manualReleaseViewEligible(OriginalUpdateAssembly.View.Idle()))
+        for(message in OriginalUpdateAssembly.Message.entries) {
+            assertEquals(message in setOf(OriginalUpdateAssembly.Message.CheckFailed,OriginalUpdateAssembly.Message.Unavailable),
+                manualReleaseViewEligible(OriginalUpdateAssembly.View.Status(message)))
+        }
+        for(action in OriginalUpdateAssembly.Action.entries)
+            assertFalse(manualReleaseViewEligible(OriginalUpdateAssembly.View.Busy(action)))
+        assertFalse(manualReleaseViewEligible(OriginalUpdateAssembly.View.Ready("1.0.11",12L)))
+        assertFalse(manualReleaseViewEligible(OriginalUpdateAssembly.View.Reserved()))
+        assertFalse(manualReleaseViewEligible(OriginalUpdateAssembly.View.Retired()))
+    }
     private class FakeBackend:OriginalUpdateBackend {
         private val signers=checkNotNull(OriginalSignerSet.capture(listOf("a".repeat(64))))
         private val trustedPin=checkNotNull(OriginalSignerPin.fromTrustedEvidence(listOf("a".repeat(64))))
@@ -145,6 +157,7 @@ class OriginalUpdateAssemblyTest {
             assertEquals(0,h.backend.checks.get())
             h.foreground.set(true)
             val offer=h.offer()
+            assertFalse(manualReleaseViewEligible(offer))
             h.foreground.set(false)
             withContext(h.main){assertFalse(h.assembly.download(offer))}
             assertEquals(0,h.backend.downloads.get())

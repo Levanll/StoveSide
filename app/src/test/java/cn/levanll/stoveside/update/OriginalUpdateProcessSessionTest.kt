@@ -50,6 +50,44 @@ class OriginalUpdateProcessSessionTest {
         }
     }
 
+    @Test fun manualReleaseRequiresExactDrainedHolderAndNoDynamicDelivery() {
+        val h=Harness()
+        try {
+            assertTrue(h.session.cleanForManualReleaseNavigation(null))
+            val first=checkNotNull(h.session.acquire())
+            val other=OriginalUpdateProcessSession(requireMain={},postMain={false})
+            val foreign=checkNotNull(other.acquire())
+            assertFalse(h.session.cleanForManualReleaseNavigation(null))
+            assertFalse(h.session.cleanForManualReleaseNavigation(foreign))
+            assertTrue(h.session.cleanForManualReleaseNavigation(first))
+            val handle=checkNotNull(h.session.launch(first,OriginalUpdateProcessSession.Kind.Operation,h.scope,
+                {Unit},{report->
+                    assertFalse(h.session.cleanForManualReleaseNavigation(first))
+                    assertFalse(h.session.cleanForManualReleaseNavigation(null))
+                    h.reports.add(report)
+                }))
+            assertFalse(h.session.cleanForManualReleaseNavigation(first))
+            h.joined(handle)
+            assertFalse(h.session.cleanForManualReleaseNavigation(first))
+            h.drainOne()
+            assertTrue(h.session.cleanForManualReleaseNavigation(first))
+            h.session.retire(first)
+            assertFalse(h.session.cleanForManualReleaseNavigation(first))
+            assertTrue(h.session.cleanForManualReleaseNavigation(null))
+            val retained=checkNotNull(h.session.acquire())
+            val physical=h.launch(retained){worker->
+                worker.beforePossibleResource();worker.retained()
+            }
+            h.joined(physical);h.drainOne()
+            assertFalse(h.session.cleanForManualReleaseNavigation(retained))
+            h.session.retire(retained)
+            assertFalse(h.session.cleanForManualReleaseNavigation(retained))
+            assertFalse(h.session.cleanForManualReleaseNavigation(null))
+            h.session.quarantineUnbound()
+            assertFalse(h.session.cleanForManualReleaseNavigation(null))
+        }finally{h.scope.cancel()}
+    }
+
     @Test fun cancelledNoEffectRestartCallbackCanReleaseOnlyExactOldCrossOwnerWithoutReconciliation() {
         for(startupHeld in listOf(false,true)) {
             val h=Harness()

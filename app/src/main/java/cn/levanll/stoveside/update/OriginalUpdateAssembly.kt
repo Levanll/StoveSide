@@ -1,12 +1,15 @@
 package cn.levanll.stoveside.update
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Looper
 import androidx.lifecycle.Lifecycle
 import cn.levanll.stoveside.MainActivity
 import cn.levanll.stoveside.StoveApp
 import cn.levanll.stoveside.backup.BackupProcessFence
+import cn.levanll.stoveside.ui.screen.ORIGINAL_MANUAL_RELEASES_URL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -114,6 +117,7 @@ internal class OriginalUpdateAssembly(
     private var terminalAttempted=false
     private var continueAttempted=false
     private var permissionAttempt:View?=null
+    private var manualReleaseAttempt:View?=null
 
     /** Explicit check only. Ready file must be explicitly discarded first. */
     fun check(expected:View):Boolean {
@@ -249,6 +253,37 @@ internal class OriginalUpdateAssembly(
             activity.startActivity(current.intent())
             true
         } catch(_:Exception){false}
+    }
+
+    /** Explicit user-only browser navigation after the local restart fence
+     * has been verified and the exact update/backup/timer resources drained.
+     * This is not a transport fallback, retry, APK download or install. */
+    fun manualReleaseAllowed(expected:View):Boolean {
+        requireMain()
+        val context=app?:return false
+        val bridge=runtime?:return false
+        fun localClean()=manualReleaseViewEligible(expected)&&restartChecked&&manualReleaseAttempt==null&&
+            retained==null&&nativeActor==null&&restartActor==null&&callbackJob==null&&crossUpdate==null&&
+            !terminalAttempted&&!continueAttempted&&
+            !bridge.updateAdmissionHeld()&&nativeSupported(context)&&
+            process.cleanForManualReleaseNavigation(holder)
+        fun clean()=localClean()&&admit(expected)&&localClean()
+        return clean()&&installationAllowed()&&clean()
+    }
+
+    fun openManualRelease(expected:View,activity:MainActivity):Boolean {
+        requireMain()
+        val context=app?:return false
+        if(!manualReleaseAllowed(expected)||!resumed(activity,context))return false
+        val intent=Intent(Intent.ACTION_VIEW,Uri.parse(ORIGINAL_MANUAL_RELEASES_URL))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        if(!manualReleaseAllowed(expected)||!resumed(activity,context))return false
+        // One exact click/visit. Even a failed browser launch does not
+        // reauthorize a stale Check or another navigation from this view.
+        manualReleaseAttempt=expected
+        return try {activity.startActivity(intent);true}
+        catch(_:Exception){false}
+        finally{retire()}
     }
 
     fun installationAllowed():Boolean {
@@ -473,9 +508,9 @@ internal class OriginalUpdateAssembly(
         !retired&&(foregroundCurrent?.invoke()==true)&&!retired
 
     private fun admit(expected:View):Boolean =
-        !retired && active==null && _view.value===expected && !process.isQuarantined() &&
+        !retired && manualReleaseAttempt==null && active==null && _view.value===expected && !process.isQuarantined() &&
             !process.isCommitRiskHeld() && !process.isStatusCapabilityHeld() && foregroundAllowed() &&
-            !retired && active==null && _view.value===expected && !process.isQuarantined() &&
+            !retired && manualReleaseAttempt==null && active==null && _view.value===expected && !process.isQuarantined() &&
             !process.isCommitRiskHeld() && !process.isStatusCapabilityHeld()
 
     private fun nativeSupported(context:Context):Boolean =
@@ -699,3 +734,9 @@ internal class OriginalUpdateAssembly(
         }
     }
 }
+
+/** Narrow view allowlist; resource and lifecycle proof are separate. */
+internal fun manualReleaseViewEligible(view:OriginalUpdateAssembly.View):Boolean =
+    view is OriginalUpdateAssembly.View.Idle ||
+        view is OriginalUpdateAssembly.View.Status &&
+        (view.message==OriginalUpdateAssembly.Message.CheckFailed || view.message==OriginalUpdateAssembly.Message.Unavailable)

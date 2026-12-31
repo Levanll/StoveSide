@@ -249,6 +249,14 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
             historical,intermediate = reviewed_runtime.get(name,(PRESERVED[name],PRESERVED[name]))
             self.assertEqual(intermediate,previous,name)
             reviewed_runtime[name]=(historical,new)
+        # Future API 34 manual official Releases navigation, separately reviewed.
+        candidate_manual_release = {
+            "app/src/main/java/cn/levanll/stoveside/ui/screen/SettingsScreen.kt": ("1268c8e71fc8477dc472663667ef8cf3ae700462", "bf8f4f609f4e424763f682be2d80c98f5a7b58a4"),
+        }
+        for name,(previous,new) in candidate_manual_release.items():
+            historical,intermediate = reviewed_runtime.get(name,(PRESERVED[name],PRESERVED[name]))
+            self.assertEqual(intermediate,previous,name)
+            reviewed_runtime[name]=(historical,new)
         for name, expected in PRESERVED.items():
             if name in reviewed_runtime:
                 historical, reviewed = reviewed_runtime[name]

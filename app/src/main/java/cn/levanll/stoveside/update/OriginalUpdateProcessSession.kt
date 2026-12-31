@@ -333,6 +333,20 @@ internal class OriginalUpdateProcessSession(
         return h.ticket === ticket && !h.retired && !quarantined.get() && !commitRisk.get()
     }
 
+    /** A navigation read never acquires or releases process authority.
+     * A clean root can be absent or exactly the current drained holder. A
+     * foreign/retired holder, physical worker/resource, or dynamic delivery
+     * and reconciliation state must not authorize browser navigation. */
+    internal fun cleanForManualReleaseNavigation(ticket:Ticket?):Boolean {
+        requireMain()
+        if(quarantined.get()||commitRisk.get()||statusCapabilityRisk.get()!=null||
+            cleanDelivery!=null||cancelledNoEffectDelivery!=null||reservedDelivery!=null||
+            terminalDelivery!=null||terminalReleasing!=null||terminalCompletedRelease!=null)return false
+        val h=holder
+        return if(ticket==null) h==null
+        else h!=null&&h.ticket===ticket&&!h.retired&&h.worker==null&&!h.retained
+    }
+
     fun isQuarantined(): Boolean = quarantined.get()
     internal fun isCommitRiskHeld():Boolean = commitRisk.get()
     internal fun isStatusCapabilityHeld():Boolean=statusCapabilityRisk.get()!=null
