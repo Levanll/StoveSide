@@ -1,0 +1,360 @@
+name: StoveSide recipes responsive visual runtime V8 dependency admission
+
+on:
+  push:
+    branches: [qa/stove-recipes-responsive-visual-v8-dependency-runtime-20261231]
+
+permissions:
+  contents: read
+
+jobs:
+  runtime-checks:
+    if: >-
+      github.repository == 'Levanll/StoveSide' &&
+      github.event_name == 'push' &&
+      github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.forced == false &&
+      github.ref == 'refs/heads/qa/stove-recipes-responsive-visual-v8-dependency-runtime-20261231' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+
+      - name: Verify isolated source scope and original package
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Levanll/StoveSide
+          test "$GITHUB_ACTIONS" = true
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/qa/stove-recipes-responsive-visual-v8-dependency-runtime-20261231
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          observed="$(id -u)" || exit 2
+          test "$observed" != 0
+          test -z "${QA_READ_TOKEN+x}"
+          test -z "${GH_TOKEN+x}"
+          test -z "${GITHUB_TOKEN+x}"
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          head_sha="$(git rev-parse HEAD)" || exit 2
+          test "$head_sha" = "$GITHUB_SHA"
+          checkout_status="$(git status --porcelain)" || exit 2
+          test -z "$checkout_status"
+          parents="$(git rev-list --parents -n 1 HEAD)" || exit 2
+          test "$parents" = "$GITHUB_SHA c9e492b96f41aece091b3f6dbeafb8a639c0b150"
+          base_tree="$(git rev-parse "c9e492b96f41aece091b3f6dbeafb8a639c0b150^{tree}")" || exit 2
+          test "$base_tree" = 135b8e531e3d645cbf63ed9a571f2b4f757f82d1
+          changed="$(git diff --name-only --no-renames c9e492b96f41aece091b3f6dbeafb8a639c0b150 HEAD)" || exit 2
+          expected="$(printf '%s\n' \
+            .github/qa/recipes-responsive-visual-hosted.sh \
+            .github/workflows/qa-recipes-responsive-visual-runtime.yml \
+            app/build.gradle.kts \
+            app/src/androidTest/java/cn/levanll/stoveside/RecipesResponsiveActivityTest.kt \
+            app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt)" || exit 2
+          test "$changed" = "$expected"
+          file_sha="$(git hash-object app/build.gradle.kts)" || exit 2
+          test "$file_sha" = 675bd5e81a9fba08f7ecac74bd5addc0f9cdd306
+          file_sha="$(git hash-object build.gradle.kts)" || exit 2
+          test "$file_sha" = 38bac25b37d856269a894f5fdb2fdd0c31356d64
+          file_sha="$(git hash-object settings.gradle.kts)" || exit 2
+          test "$file_sha" = 7a8d00f9039a1f0a4b9b783e0fa439db4e39aadd
+          file_sha="$(git hash-object gradle.properties)" || exit 2
+          test "$file_sha" = 7813833a34a781e83089ff0e2b0b73ccbb4670ba
+          file_sha="$(git hash-object app/src/androidTest/java/cn/levanll/stoveside/RecipesResponsiveActivityTest.kt)" || exit 2
+          test "$file_sha" = 9a3e60a94932bb347ce43018d52189447afe202d
+          file_sha="$(git hash-object app/src/main/java/cn/levanll/stoveside/ui/screen/RecipesScreen.kt)" || exit 2
+          test "$file_sha" = fdd80864a44be54c6f59c84857f24df75567ff56
+          file_sha="$(git hash-object .github/qa/recipes-responsive-visual-hosted.sh)" || exit 2
+          test "$file_sha" = 6621acc91c7eb4a7bc08835e19859feb75750eff
+          observed="$(grep -Ec '^[[:space:]]*applicationId[[:space:]]*=' app/build.gradle.kts)" || exit 2
+          test "$observed" = 1
+          grep -Eq '^[[:space:]]*applicationId[[:space:]]*=[[:space:]]*"cn\.levanll\.stoveside"[[:space:]]*$' app/build.gradle.kts
+          grep -Eq '^[[:space:]]*applicationIdSuffix[[:space:]]*=[[:space:]]*"\.debug"[[:space:]]*$' app/build.gradle.kts
+          grep -Eq '^[[:space:]]*signingConfig[[:space:]]*=[[:space:]]*null[[:space:]]*$' app/build.gradle.kts
+          tree="$(git rev-parse HEAD^{tree})" || exit 2
+          printf 'STOVE_RECIPES_VISUAL_SOURCE_COMMIT=%s\nSTOVE_RECIPES_VISUAL_SOURCE_TREE=%s\n' "$head_sha" "$tree"
+          echo STOVE_RECIPES_VISUAL_SOURCE_SCOPE=verified
+
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+
+      - name: Check Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -d "$sdk_root/build-tools/34.0.0"
+
+      - name: Admit exact locked KSP dependency metadata over ordinary official HTTPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${QA_READ_TOKEN+x}"
+          test -z "${GH_TOKEN+x}"
+          test -z "${GITHUB_TOKEN+x}"
+          rc=0
+          timeout --kill-after=5s 60s python3 - <<'PY' || rc=$?
+          import hashlib
+          import io
+          import sys
+          import urllib.error
+          import urllib.request
+          
+          BASE = "https://repo.maven.apache.org/maven2/com/google/devtools/ksp/"
+          VERSION = "1.9.24-1.0.20"
+          PINS = (
+              ("MARKER", BASE + "com.google.devtools.ksp.gradle.plugin/" + VERSION +
+               "/com.google.devtools.ksp.gradle.plugin-" + VERSION + ".pom",
+               1336, "d4ef9e41b8f35a3d5398fb0be695f84b21c226a601af644a8df45583b0edeeec"),
+              ("IMPLEMENTATION", BASE + "symbol-processing-gradle-plugin/" + VERSION +
+               "/symbol-processing-gradle-plugin-" + VERSION + ".pom",
+               1884, "265af229d5a5191b48c8b78bf43381b0eea6b847d132997c93df57dc48d256da"),
+          )
+          LIMIT = 65536
+          
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          
+          def http_category(status):
+              if type(status) is not int:
+                  return "HTTP_OTHER"
+              if 300 <= status < 400:
+                  return "HTTP_REDIRECT"
+              if status in (401, 403, 404, 429):
+                  return "HTTP_" + str(status)
+              if 500 <= status < 600:
+                  return "HTTP_SERVER"
+              return "HTTP_OTHER"
+          
+          def probe(opener, url, expected_size, expected_sha):
+              request = urllib.request.Request(url, method="GET",
+                                               headers={"Accept": "application/xml,text/xml"})
+              try:
+                  response = opener.open(request, timeout=15)
+              except urllib.error.HTTPError as exc:
+                  result = http_category(exc.code)
+                  try:
+                      exc.close()
+                  except Exception:
+                      return "CLOSE_HOLD"
+                  return result
+              except Exception:
+                  return "TRANSPORT_HOLD"
+              result = "TRANSPORT_HOLD"
+              try:
+                  if response.status != 200:
+                      result = http_category(response.status)
+                  elif response.geturl() != url:
+                      result = "URL_HOLD"
+                  else:
+                      raw = response.read(LIMIT + 1)
+                      if type(raw) is not bytes or len(raw) != expected_size or len(raw) > LIMIT:
+                          result = "SIZE_HOLD"
+                      elif hashlib.sha256(raw).hexdigest() != expected_sha:
+                          result = "SHA_HOLD"
+                      else:
+                          result = "PASS"
+              except Exception:
+                  result = "TRANSPORT_HOLD"
+              finally:
+                  try:
+                      response.close()
+                  except Exception:
+                      result = "CLOSE_HOLD"
+              return result
+          
+          def admit(opener, pins, emit):
+              # No explicit retry, alternative host, dependency injection or Gradle
+              # cache use. A first refusal stops before the second GET or any build.
+              for label, url, size, sha in pins:
+                  result = probe(opener, url, size, sha)
+                  emit(label, result)
+                  if result != "PASS":
+                      return 2
+              return 0
+          
+          def self_test():
+              body = b"synthetic fixed pom"
+              sha = hashlib.sha256(body).hexdigest()
+              url = PINS[0][1]
+              pins = (("MARKER", url, len(body), sha), ("IMPLEMENTATION", PINS[1][1], len(body), sha))
+              class Response:
+                  def __init__(self, actual_url=url, status=200, raw=body, read_error=False, close_error=False):
+                      self.actual_url, self.status, self.raw = actual_url, status, raw
+                      self.read_error, self.close_error = read_error, close_error
+                      self.reads, self.closes = 0, 0
+                  def geturl(self):
+                      return self.actual_url
+                  def read(self, limit):
+                      assert limit == LIMIT + 1
+                      self.reads += 1
+                      if self.read_error:
+                          raise OSError()
+                      return self.raw
+                  def close(self):
+                      self.closes += 1
+                      if self.close_error:
+                          raise OSError()
+              class Opener:
+                  def __init__(self, answers):
+                      self.answers = list(answers)
+                      self.calls = []
+                  def open(self, request, timeout):
+                      assert request.get_method() == "GET" and timeout == 15
+                      assert request.get_header("Accept") == "application/xml,text/xml"
+                      assert not request.has_header("Authorization")
+                      self.calls.append(request.full_url)
+                      answer = self.answers.pop(0)
+                      if isinstance(answer, Exception):
+                          raise answer
+                      return answer
+              assert NoRedirect().redirect_request(None, None, 302, "", {}, PINS[1][1]) is None
+              a, b = Response(), Response(actual_url=PINS[1][1])
+              op = Opener((a, b)); messages = []
+              assert admit(op, pins, lambda *v: messages.append(v)) == 0
+              assert op.calls == [url, PINS[1][1]] and messages == [("MARKER","PASS"),("IMPLEMENTATION","PASS")]
+              assert (a.reads,a.closes,b.reads,b.closes) == (1,1,1,1)
+              for response, expected, reads in (
+                  (Response(status=302), "HTTP_REDIRECT", 0),
+                  (Response(status=404), "HTTP_404", 0),
+                  (Response(actual_url=PINS[1][1]), "URL_HOLD", 0),
+                  (Response(raw=b""), "SIZE_HOLD", 1),
+                  (Response(raw=b"x" * (LIMIT + 1)), "SIZE_HOLD", 1),
+                  (Response(raw=b"x" * len(body)), "SHA_HOLD", 1),
+                  (Response(read_error=True), "TRANSPORT_HOLD", 1),
+                  (Response(close_error=True), "CLOSE_HOLD", 1),
+              ):
+                  op = Opener((response,)); messages = []
+                  assert admit(op, pins, lambda *v: messages.append(v)) == 2
+                  assert op.calls == [url] and messages == [("MARKER", expected)]
+                  assert response.reads == reads and response.closes == 1
+              for status, expected in ((301,"HTTP_REDIRECT"), (403,"HTTP_403"),
+                                       (404,"HTTP_404"), (429,"HTTP_429"),
+                                       (503,"HTTP_SERVER"), (400,"HTTP_OTHER")):
+                  raw = io.BytesIO(b"synthetic unread error body")
+                  exc = urllib.error.HTTPError(url, status, "", {}, raw)
+                  op = Opener((exc,)); messages = []
+                  assert admit(op,pins,lambda *v: messages.append(v)) == 2
+                  assert op.calls == [url] and messages == [("MARKER",expected)] and raw.closed
+              op = Opener((urllib.error.URLError("synthetic failure"),))
+              assert probe(op, url, len(body), sha) == "TRANSPORT_HOLD" and op.calls == [url]
+              a, b = Response(), Response(actual_url=PINS[1][1], raw=b"x" * len(body))
+              op = Opener((a,b)); messages = []
+              assert admit(op,pins,lambda *v: messages.append(v)) == 2
+              assert op.calls == [url,PINS[1][1]] and messages == [("MARKER","PASS"),("IMPLEMENTATION","SHA_HOLD")]
+          
+          def main():
+              self_test()
+              print("QA_STOVE_KSP_PREFLIGHT_NATIVE=PASS", flush=True)
+              opener = urllib.request.build_opener(NoRedirect())
+              code = admit(opener, PINS, lambda label, result:
+                           print("QA_STOVE_KSP_PREFLIGHT_" + label + "=" + result, flush=True))
+              if code == 0:
+                  print("QA_STOVE_KSP_PREFLIGHT_GATE=PASS", flush=True)
+              return code
+          
+          if __name__ == "__main__":
+              try:
+                  code = main()
+              except Exception:
+                  print("QA_STOVE_KSP_PREFLIGHT_UNCLASSIFIED=HOLD", flush=True)
+                  code = 2
+              sys.exit(code)
+          PY
+          if test "$rc" != 0; then
+            case "$rc" in
+              2) echo QA_STOVE_KSP_PREFLIGHT_GATE=HOLD ;;
+              124|137) echo QA_STOVE_KSP_PREFLIGHT_GATE=TIMEOUT_HOLD ;;
+              *) echo QA_STOVE_KSP_PREFLIGHT_GATE=UNCONFIRMED_HOLD ;;
+            esac
+            exit 2
+          fi
+
+      - name: Assemble disposable debug app and instrumentation APKs only
+        run: gradle --no-daemon --stacktrace --no-build-cache :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - name: Verify local debug identity and execute one fresh owned emulator lane
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test -z "${QA_READ_TOKEN+x}"
+          test -z "${GH_TOKEN+x}"
+          test -z "${GITHUB_TOKEN+x}"
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          app=app/build/outputs/apk/debug/app-debug.apk
+          test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          for apk in "$app" "$test_apk"; do
+            test -f "$apk"
+            test -s "$apk"
+            test ! -L "$apk"
+          done
+          analyzer="$sdk_root/cmdline-tools/latest/bin/apkanalyzer"
+          signer="$sdk_root/build-tools/34.0.0/apksigner"
+          test -x "$analyzer"
+          test -x "$signer"
+          observed="$( "$analyzer" manifest application-id "$app" )" || exit 2
+          test "$observed" = cn.levanll.stoveside.debug
+          observed="$( "$analyzer" manifest application-id "$test_apk" )" || exit 2
+          test "$observed" = cn.levanll.stoveside.debug.test
+          observed="$( "$analyzer" manifest debuggable "$app" )" || exit 2
+          test "$observed" = true
+          observed="$( "$analyzer" manifest version-code "$app" )" || exit 2
+          test "$observed" = 11
+          observed="$( "$analyzer" manifest version-name "$app" )" || exit 2
+          test "$observed" = 1.0.10
+          observed="$( "$analyzer" manifest min-sdk "$app" )" || exit 2
+          test "$observed" = 24
+          observed="$( "$analyzer" manifest target-sdk "$app" )" || exit 2
+          test "$observed" = 34
+          signature_app="$("$signer" verify --min-sdk-version 24 --verbose --print-certs "$app")" || exit 2
+          signature_test="$("$signer" verify --min-sdk-version 24 --verbose --print-certs "$test_apk")" || exit 2
+          observed="$(printf '%s\n' "$signature_app" | grep -c '^Number of signers: 1$')" || exit 2
+          test "$observed" = 1
+          observed="$(printf '%s\n' "$signature_test" | grep -c '^Number of signers: 1$')" || exit 2
+          test "$observed" = 1
+          cert_app="$(printf '%s\n' "$signature_app" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')" || exit 2
+          cert_test="$(printf '%s\n' "$signature_test" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')" || exit 2
+          [[ "$cert_app" =~ ^[0-9a-f]{64}$ ]]
+          test "$cert_app" = "$cert_test"
+          test "$cert_app" != c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a
+          tmp_parent="$(realpath -e -- "$RUNNER_TEMP")" || exit 2
+          test "$tmp_parent" = "$RUNNER_TEMP"
+          root="$(mktemp -d "$tmp_parent/stove-recipes-visual-XXXXXXXX")" || exit 2
+          observed="$(realpath -e -- "$root")" || exit 2
+          test "$observed" = "$root"
+          test -d "$root"
+          test ! -L "$root"
+          STOVE_VISUAL_PARENT_PIN="$(stat -c '%d:%i:%u:%a' -- "$tmp_parent")" || exit 2
+          STOVE_VISUAL_ROOT_PIN="$(stat -c '%d:%i:%u:%a' -- "$root")" || exit 2
+          export STOVE_VISUAL_PARENT_PIN STOVE_VISUAL_ROOT_PIN
+          cp -- "$app" "$root/app.apk"
+          cp -- "$test_apk" "$root/test.apk"
+          cmp -s "$app" "$root/app.apk"
+          cmp -s "$test_apk" "$root/test.apk"
+          app_sha="$(sha256sum "$root/app.apk" | cut -d' ' -f1)" || exit 2
+          test_sha="$(sha256sum "$root/test.apk" | cut -d' ' -f1)" || exit 2
+          [[ "$app_sha" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$test_sha" =~ ^[0-9a-f]{64}$ ]]
+          printf 'QA_STOVE_VISUAL_DEBUG_APP_SHA256=%s\nQA_STOVE_VISUAL_DEBUG_TEST_SHA256=%s\n' "$app_sha" "$test_sha"
+          bash .github/qa/recipes-responsive-visual-hosted.sh "$root"
