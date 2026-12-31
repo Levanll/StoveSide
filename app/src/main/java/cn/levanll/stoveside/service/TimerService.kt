@@ -8,6 +8,9 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import cn.levanll.stoveside.R
 import cn.levanll.stoveside.StoveApp
+import cn.levanll.stoveside.backup.BackupProcessFence
+import cn.levanll.stoveside.backup.BackupRuntimeBridge
+import java.util.concurrent.CancellationException
 import cn.levanll.stoveside.data.entity.CookStep
 import cn.levanll.stoveside.domain.TimeText
 import cn.levanll.stoveside.i18n.I18n
@@ -26,44 +29,87 @@ import kotlinx.coroutines.launch
  */
 class TimerService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val ownership by lazy {
+        StoveApp.backupRuntimeOrNull()?.serviceInstance(BackupProcessFence.Service.TIMER)
+    }
+    private var workerToken: BackupRuntimeBridge.WorkerToken? = null
+    private var launchAttempted = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
     private val notified = mutableSetOf<Pair<Long, Long?>>()
     private var idleTicks = 0
 
+    override fun onCreate() {
+        super.onCreate()
+        ownership?.created()
+        workerToken = ownership?.workerStarted()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val requestNonce = try { intent?.getStringExtra(BackupRuntimeBridge.EXTRA_REQUEST_NONCE) }
+        catch (_: Exception) { null }
+        ownership?.started(requestNonce)
         if (intent?.action == ACTION_STOP) {
+            ownership?.stopRequested()
             stopSelf()
             return START_NOT_STICKY
         }
-        startForeground(NOTIFICATION_ID, buildForeground(null, null))
-        if (job == null) job = scope.launch { tickLoop() }
+        try {
+            startForeground(NOTIFICATION_ID, buildForeground(null, null))
+        } catch (t: Throwable) {
+            // The OS may have partly activated foreground resources before throwing.
+            ownership?.markResourcesUnconfirmed()
+            throw t
+        }
+        if (job == null) {
+            launchAttempted = true
+            val exactWorker = workerToken
+            job = scope.launch { tickLoop() }.also { launched ->
+                launched.invokeOnCompletion { cause ->
+                    exactWorker?.let { ownership?.workerCompleted(it,cause == null || cause is CancellationException) }
+                }
+            }
+        }
         return START_STICKY
     }
 
     private suspend fun tickLoop() {
         val repo = StoveApp.instance.repository
         while (true) {
+            // Main serializes observation/admission with ordinary VM writes.
+            // Room suspends; only the same no-writer epoch may publish the result.
+            val epoch=AlarmDismissAuthority.readEpoch()
+            if(epoch==null) { delay(500L);continue }
+            val running = try { repo.runningSteps() }
+            catch(e:CancellationException) { throw e }
+            catch(_:Exception) {
+                ownership?.markResourcesUnconfirmed()
+                delay(1000L);continue // unknown is not empty or authority to silence
+            }
+            val actual=running.mapNotNull { step ->
+                step.dueAt?.let { AlarmDismissLedger.Occurrence(step.cookId,step.id,it) }
+            }.toSet()
+            if(!AlarmDismissAuthority.reconcile(epoch,actual)) { delay(500L);continue }
+            notified.retainAll(running.map { it.id to it.dueAt }.toSet())
             val now = System.currentTimeMillis()
-            val running = runCatching { repo.runningSteps() }.getOrDefault(emptyList())
-            // 到点只提醒，不改状态：改回 pending 会让用户丢掉"这锅还在跑"的事实，
-            // 也让「+1 分钟」无处可点。去重键用 stepId+dueAt，同一轮到期只响一次。
-            val due = running.filter { it.dueAt != null && it.dueAt <= now }
-                .filter { (it.id to it.dueAt) !in notified }
+            val due = running.filter { it.dueAt != null && it.dueAt <= now && !AlarmAck.isAcked(it.id,it.dueAt) }
+                .sortedWith(compareBy<CookStep> { it.dueAt }.thenBy { it.id })
             for (step in due) {
-                notified += step.id to step.dueAt
+                if(!AlarmDismissAuthority.validRead(epoch)) break
+                val at=step.dueAt ?: continue
                 val title = I18n.t("到点了", "Timer done")
                 val text = step.title
                 if (AlarmPrefs.mode == AlarmPrefs.Mode.NOTIFICATION_ONLY) {
-                    Notifier.due(
-                        this, (Notifier.ID_DUE_BASE + step.id).toInt(), title, text,
-                        stepId = step.id, dueAt = step.dueAt ?: 0L,
-                    )
+                    if((step.id to at) !in notified &&
+                        Notifier.due(this,(Notifier.ID_DUE_BASE+step.id).toInt(),title,text,step.id,at,step.cookId,epoch)) {
+                        notified += step.id to at
+                    }
                 } else {
-                    // 响铃档交给 AlarmService 持有前台通知并持续发声/震动
-                    AlarmService.start(this, title, text, stepId = step.id, dueAt = step.dueAt ?: 0L)
+                    // No physical queue or premature notified mark. A blocked B
+                    // is eligible only on a later fresh running/overdue read.
+                    AlarmService.start(this,title,text,step.id,at,step.cookId,epoch)
                 }
             }
             // 没有进行中的计时就自行退出：冷启动不该常驻一个空转的前台服务。
@@ -71,6 +117,7 @@ class TimerService : Service() {
             if (running.isEmpty()) {
                 idleTicks++
                 if (idleTicks >= 3) {
+                    ownership?.stopRequested()
                     stopForeground(true)
                     stopSelf()
                     return
@@ -105,8 +152,13 @@ class TimerService : Service() {
     }
 
     override fun onDestroy() {
-        scope.cancel()
-        super.onDestroy()
+        var clean = false
+        try {
+            scope.cancel()
+            if (!launchAttempted) workerToken?.let { ownership?.workerCompleted(it,true) }
+            super.onDestroy()
+            clean = true
+        } finally { ownership?.destroyed(clean) }
     }
 
     companion object {
@@ -114,15 +166,23 @@ class TimerService : Service() {
         const val ACTION_STOP = "cn.levanll.stoveside.STOP_TIMERS"
 
         fun start(ctx: Context) {
-            val i = Intent(ctx, TimerService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ctx.startForegroundService(i)
-            } else {
-                ctx.startService(i)
+            val runtime = StoveApp.backupRuntimeOrNull()
+            val request = runtime?.prepareService(BackupProcessFence.Service.TIMER)
+            var dispatched = false
+            try {
+                val i = Intent(ctx, TimerService::class.java)
+                request?.let { i.putExtra(BackupRuntimeBridge.EXTRA_REQUEST_NONCE,it.nonce) }
+                dispatched = true
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i)
+                else ctx.startService(i)
+            } catch (t: Throwable) {
+                if (runtime != null) runtime.rethrowServiceFailure(request,!dispatched,t)
+                throw t
             }
         }
 
         fun stop(ctx: Context) {
+            StoveApp.backupRuntimeOrNull()?.stopRequested(BackupProcessFence.Service.TIMER)
             ctx.stopService(Intent(ctx, TimerService::class.java))
         }
     }

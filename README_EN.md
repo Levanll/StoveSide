@@ -10,6 +10,8 @@
 [![APK](https://img.shields.io/badge/APK-9.6%20MB-success?style=flat-square)](https://github.com/Levanll/StoveSide/releases/latest)
 [![i18n](https://img.shields.io/badge/i18n-%E4%B8%AD%E6%96%87%20%7C%20English-C96F4A?style=flat-square)](#)
 
+> **Original-package 1.0.10 candidate (versionCode 11), not published.** Releases remains the source for the currently available official APK. Keep the existing `cn.levanll.stoveside` application and data; update only after the new APK has been signed with the verified original certificate, passed in-place upgrade validation and been published. Do not uninstall or clear data. Historical Next uses a different package and does not migrate data automatically.
+
 [中文](README.md) ｜ **English** ｜ **[Website](https://levanll.github.io/StoveSide/en/)** ｜ [Releases](https://github.com/Levanll/StoveSide/releases)
 
 ![StoveSide](docs/images/hero-banner-en.png)
@@ -146,7 +148,7 @@ cooking-timer/
 | Serialization | Gson (backup format) |
 | Package | `cn.levanll.stoveside` |
 | minSdk / targetSdk | 24 / 34 |
-| Version | 1.0.7 (versionCode 8) |
+| Original-package source candidate | 1.0.10 (versionCode 11, not published) |
 
 ## Build from source
 
@@ -159,7 +161,7 @@ The repo ships `scripts/build.ps1` (defaults to `assembleRelease`):
 gradle assembleRelease
 ```
 
-Without a `keystore/` directory the build produces `app-release-unsigned.apk` instead of failing — you only need that directory for official signing (it is gitignored).
+The build always produces `app-release-unsigned.apk` and Gradle does not read signing material. An unsigned APK must not be installed or published. Official signing and publication require a separate controlled, reviewed process; the old automated publisher is disabled.
 
 ---
 
@@ -177,7 +179,7 @@ Without a `keystore/` directory the build produces `app-release-unsigned.apk` in
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md). Current version 1.0.7.
+See [CHANGELOG.md](CHANGELOG.md). The [1.0.10 candidate notes](notes/v1.0.10.md) describe changes still awaiting release validation.
 
 ## Docs
 
