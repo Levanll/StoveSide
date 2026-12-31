@@ -10,7 +10,7 @@
 [![APK](https://img.shields.io/badge/APK-10.1%20MiB-success?style=flat-square)](https://github.com/Levanll/StoveSide/releases/latest)
 [![i18n](https://img.shields.io/badge/i18n-%E4%B8%AD%E6%96%87%20%7C%20English-C96F4A?style=flat-square)](#)
 
-> **Original-package stable 1.0.10 (versionCode 11) is released.** The original `cn.levanll.stoveside` package and official signer are retained. An isolated Android 14 synthetic fixture passed same-UID in-place upgrade from 1.0.7 to 1.0.10, data retention, one cooking-note edit and restart. Install over the original app; do not uninstall or clear data. Separate Next installations are not migrated automatically. No guarantee for all devices, arbitrary recovery, actual alarm delivery, online update, download or installer success. The in-app update path with APK verification is limited to Android 14 (API 34). On other Android versions, manually update in place only after the local update state is settled; if a previous update is unconfirmed, do not install again, uninstall or clear data. Download from the [official Release](https://github.com/Levanll/StoveSide/releases/tag/v1.0.10) and verify against `SHA256SUMS`.
+> **Original-package stable 1.0.11 (versionCode 12) is released.** The original `cn.levanll.stoveside` package and official signer are retained. An isolated Android 14 synthetic fixture passed a same-UID in-place upgrade from 1.0.10 to 1.0.11, retaining two recipes, three recipe steps, two cooking sessions (including archived), three cooking steps, preferences, archive state, schema and sequences. One cooking-note edit persisted after restart. No real user data was used. Install over the original app; do not uninstall or clear data. Separate Next installations are not migrated automatically. No guarantee for all devices, arbitrary recovery, actual alarm delivery, online update, download or installer success. The in-app update path with APK verification is limited to Android 14 (API 34). On other Android versions, manually update in place only after the local update state is settled; if a previous update is unconfirmed, do not install again, uninstall or clear data. Download from the [official Release](https://github.com/Levanll/StoveSide/releases/tag/v1.0.11) and verify against `SHA256SUMS`.
 
 [中文](README.md) ｜ **English** ｜ **[Website](https://levanll.github.io/StoveSide/en/)** ｜ [Releases](https://github.com/Levanll/StoveSide/releases)
 
@@ -36,9 +36,10 @@ Recipes and cooking records are stored in a local Room database. **No account or
 | 📝 | Step notes | Every node takes a note; the session copy is editable | Heat level, substitutions, "two minutes less next time" — recorded on the spot |
 | 🍲 | Batch tracking | One recipe, many live sessions, fully isolated | Two pots or repeated trials never bleed progress into each other |
 | 📋 | Paste-to-steps | Paste recipe text, get editable steps with durations | No retyping line by line |
+| 🧾 | Responsive recipe cards | Full-width titles and notes; compact, wrapping actions on narrow screens or with larger text | Keep View steps, start cooking and delete accessible without squeezing the title; search, read-only step overview and existing action behavior remain |
 | 🌏 | Bilingual | UI and copy in Chinese and English, persisted | Switch on one device without reinstalling; restored on next launch |
 | 💾 | Export / import | Single-file JSON export; supported backups can be reviewed and explicitly replace data, not merge | Keep your own data records and understand the restore scope and risk |
-| 🔄 | In-app update | Android 14 (API 34) provides manual check, verified download and system installer entry, subject to permission and active-task state; other Android versions use the original same-signer APK for manual in-place update | The full live flow is not accepted for v1.0.10; manually download the official APK. Do not install again if update state is unconfirmed |
+| 🔄 | In-app update | Android 14 (API 34) provides manual check, verified download and system installer entry, subject to permission and active-task state; other Android versions use the original same-signer APK for manual in-place update | The full live flow is not accepted for v1.0.11; manually download the official APK. Do not install again if update state is unconfirmed |
 
 > Alerts may be delayed or missed if you force-stop the app, restart the phone, disable notifications, or have battery restrictions enabled. Reopening the app lets you check timer status but cannot deliver a missed alert on time. Do not rely on the timer alone to watch the stove.
 
@@ -48,11 +49,13 @@ Recipes and cooking records are stored in a local Room database. **No account or
 
 ### 1. Install
 
-From the [v1.0.10 stable release](https://github.com/Levanll/StoveSide/releases/tag/v1.0.10), download [`StoveSide-1.0.10.apk`](https://github.com/Levanll/StoveSide/releases/download/v1.0.10/StoveSide-1.0.10.apk) (10,562,561 bytes) and [`SHA256SUMS`](https://github.com/Levanll/StoveSide/releases/download/v1.0.10/SHA256SUMS). Verify SHA-256 and allow installation as required by Android. Install over the original app; do not uninstall or clear data. Separate Next installations are not automatically migrated.
+From the [v1.0.11 stable release](https://github.com/Levanll/StoveSide/releases/tag/v1.0.11), download [`StoveSide-1.0.11.apk`](https://github.com/Levanll/StoveSide/releases/download/v1.0.11/StoveSide-1.0.11.apk) (10,566,657 bytes) and [`SHA256SUMS`](https://github.com/Levanll/StoveSide/releases/download/v1.0.11/SHA256SUMS). Verify SHA-256 and allow installation as required by Android. Install over the original app; do not uninstall or clear data. Separate Next installations are not automatically migrated.
 
 ### 2. Create a recipe
 
 Open **Recipes** → `+ New recipe`. You can paste a whole recipe, tap **Preview** to see the parsed steps and durations, then tap **Use N steps**.
+
+In **Recipes**, read full-width titles and notes on existing cards. Use **View steps** for the read-only overview, or the existing start cooking and delete actions. The actions arrange compactly or wrap on narrow screens or with larger text. Isolated Android 14 debug builds completed 442 synthetic visual and interaction stages across five display profiles and both languages; this does not cover every phone or every screen of the signed build.
 
 ### 3. Light the stove
 
@@ -73,7 +76,7 @@ Go to **Cooking** and tap a recipe pill at the top (or ▶ on a card). Every tap
 
 ## Screenshots
 
-> Historical Android 14 emulator examples, not a new verification of every v1.0.10 screen.
+> Historical Android 14 emulator examples, not new v1.0.11 screenshots or a new verification of every screen.
 
 | Cooking · parallel timers | Recipes · template vs session |
 |---|---|
@@ -148,7 +151,7 @@ cooking-timer/
 | Serialization | Gson (backup format) |
 | Package | `cn.levanll.stoveside` |
 | minSdk / targetSdk | 24 / 34 |
-| Original-package stable release | 1.0.10 (versionCode 11, original official signer) |
+| Original-package stable release | 1.0.11 (versionCode 12, original official signer) |
 
 ## Build from source
 
@@ -179,7 +182,7 @@ gradle assembleRelease
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) and the [1.0.10 release notes](notes/v1.0.10.md).
+See [CHANGELOG.md](CHANGELOG.md) and the [1.0.11 release notes](notes/v1.0.11.md).
 
 ## Docs
 

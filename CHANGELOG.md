@@ -5,12 +5,16 @@
 
 ## [Unreleased]
 
+## [1.0.11] - 2026-12-31
+
 ### Changed · 变更
 
 - 优化食谱卡片排版：食谱标题与备注使用整行空间，窄屏／较大字体下查看步骤、开始烹饪与删除入口可紧凑换行。保留原搜索、只读步骤总览及操作逻辑。
   Recipe cards give titles and notes full-width space; View steps, start cooking and delete use a compact arrangement on narrow screens or with larger text. Existing search, read-only step overview and action behavior are preserved.
-- 隔离 Android 14 调试包以五种显示配置、中英文两种语言通过 442 阶段合成视觉与交互验收；未验证本次正式签名覆盖升级或所有真实设备。
-  Isolated Android 14 debug builds passed 442 synthetic visual and interaction stages across five display profiles and both languages; this does not establish this version's signed upgrade or every real device.
+- 隔离 Android 14 调试包以五种显示配置、中英文两种语言通过 442 阶段合成视觉与交互验收，不代表所有真实设备或正式包所有页面。
+  Isolated Android 14 debug builds passed 442 synthetic visual and interaction stages across five display profiles and both languages; this does not establish coverage of every real device or every signed-build screen.
+- 原包名 `cn.levanll.stoveside` 与原正式签名保留。Android 14 隔离合成环境实测 1.0.10 → 1.0.11 同 UID 覆盖升级，保留两份食谱、三个食谱步骤、两次烹饪记录（含归档）、三个烹饪步骤及偏好、归档状态、数据库结构与序列；升级后仅编辑一条烹饪备注并验证重启后持久化。未使用真实用户数据。 直接覆盖原包，不卸载或清除数据；独立 Next 不自动迁移。不保证所有设备、任意恢复、真实计时提醒交付或完整线上更新成功。
+  The original `cn.levanll.stoveside` package and official signer are retained. An isolated Android 14 synthetic fixture passed a same-UID in-place upgrade from 1.0.10 to 1.0.11, retaining two recipes, three recipe steps, two cooking sessions (including archived), three cooking steps, preferences, archive state, schema and sequences. One cooking-note edit persisted after restart. No real user data was used. Install over the original app; do not uninstall or clear data. Separate Next installations are not migrated automatically. No guarantee for every device, arbitrary restoration, actual alarm delivery or a successful full live update.
 
 ## [1.0.10] - 2026-12-31
 
@@ -143,7 +147,8 @@ README / About / Release 排版对齐 `Levanll/InventoryLedger` 的既有约定�
 - 应用内更新依赖 GitHub Releases 的发布产物。
   In-app updates rely on the assets published in GitHub Releases.
 
-[Unreleased]: https://github.com/Levanll/StoveSide/compare/v1.0.10...HEAD
+[Unreleased]: https://github.com/Levanll/StoveSide/compare/v1.0.11...HEAD
+[1.0.11]: https://github.com/Levanll/StoveSide/releases/tag/v1.0.11
 [1.0.10]: https://github.com/Levanll/StoveSide/releases/tag/v1.0.10
 [1.0.7]: https://github.com/Levanll/StoveSide/releases/tag/v1.0.7
 [1.0.6]: https://github.com/Levanll/StoveSide/releases/tag/v1.0.6
