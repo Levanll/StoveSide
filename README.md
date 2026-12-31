@@ -10,7 +10,7 @@
 [![APK](https://img.shields.io/badge/APK-10.1%20MiB-success?style=flat-square)](https://github.com/Levanll/StoveSide/releases/latest)
 [![i18n](https://img.shields.io/badge/i18n-%E4%B8%AD%E6%96%87%20%7C%20English-C96F4A?style=flat-square)](#)
 
-> **原包名 1.0.10 正式版（versionCode 11）已发布。** 原包名 `cn.levanll.stoveside` 与原正式签名保留。Android 14 隔离合成环境实测 1.0.7 → 1.0.10 同 UID 覆盖升级、数据保留、一次烹饪备注编辑及重启通过；直接覆盖安装原包，不卸载或清除数据，独立 Next 不自动迁移。不保证所有设备、任意恢复、真实计时提醒交付、在线更新、下载或系统安装。 带安装包核验的应用内更新入口限 Android 14（API 34），其他 Android 版本请在本机更新状态已核实后手动覆盖升级；若上次更新状态未确认，不要再次安装、卸载或清除数据。 从 [正式 Release](https://github.com/Levanll/StoveSide/releases/tag/v1.0.10) 下载并核对 `SHA256SUMS`。
+> **原包名 1.0.11 正式版（versionCode 12）已发布。** 原包名 `cn.levanll.stoveside` 与原正式签名保留。Android 14 隔离合成环境实测 1.0.10 → 1.0.11 同 UID 覆盖升级，保留两份食谱、三个食谱步骤、两次烹饪记录（含归档）、三个烹饪步骤及偏好、归档状态、数据库结构与序列；升级后仅编辑一条烹饪备注并验证重启后持久化。未使用真实用户数据。 直接覆盖安装原包，不卸载或清除数据，独立 Next 不自动迁移。不保证所有设备、任意恢复、真实计时提醒交付、在线更新、下载或系统安装。带安装包核验的应用内更新入口限 Android 14（API 34），其他 Android 版本请在本机更新状态已核实后手动覆盖升级；若上次更新状态未确认，不要再次安装、卸载或清除数据。从 [正式 Release](https://github.com/Levanll/StoveSide/releases/tag/v1.0.11) 下载并核对 `SHA256SUMS`。
 
 **中文** ｜ [English](README_EN.md) ｜ **[官方网站](https://levanll.github.io/StoveSide/)** ｜ [Releases](https://github.com/Levanll/StoveSide/releases)
 
@@ -36,9 +36,10 @@
 | 📝 | 步骤备注 | 每个节点可写备注，实例内可再改 | 火候、临时替换的配料、「下次少两分钟」都记在当场 |
 | 🍲 | 同菜多份追踪 | 同一食谱开多个实例，互不影响 | 一次做两锅、反复试做，进度和备注不会串到一起 |
 | 📋 | 粘贴文本拆分 | 粘贴菜谱原文，自动切步骤并识别时长 | 省掉逐条手打，解析结果可继续编辑 |
+| 🧾 | 食谱卡片适配 | 食谱标题与备注使用整行空间，窄屏或较大字号下操作紧凑排列／换行 | 查看步骤、开始烹饪与删除入口不再挤占标题空间；原搜索、只读步骤总览和操作逻辑保留 |
 | 🌏 | 中英双语 | 界面与文案双语言，选择持久化 | 同一台手机换语言不用重装，下次启动沿用 |
 | 💾 | 导出 / 导入 | 单文件 JSON 导出；受支持的备份可预览并确认替换，不合并 | 留存自己的数据记录，恢复前明确范围与风险 |
-| 🔄 | 应用内更新 | Android 14（API 34）提供手动检查、核验下载及系统安装入口，受授权和活动任务状态限制；其他 Android 版本使用原同签名 APK 手动覆盖升级 | v1.0.10 未验收完整线上流程，建议手动下载正式 APK；更新状态未确认时不要再次安装 |
+| 🔄 | 应用内更新 | Android 14（API 34）提供手动检查、核验下载及系统安装入口，受授权和活动任务状态限制；其他 Android 版本使用原同签名 APK 手动覆盖升级 | v1.0.11 未验收完整线上流程，建议手动下载正式 APK；更新状态未确认时不要再次安装 |
 
 > 强行停止应用、重启手机、省电限制或未开启通知时，提醒可能延迟或缺失。重新打开应用可查看计时状态，但无法补回错过的准点提醒。请勿仅靠计时器看管灶火。
 
@@ -48,11 +49,13 @@
 
 ### 1. 下载安装
 
-从 [v1.0.10 正式 Release](https://github.com/Levanll/StoveSide/releases/tag/v1.0.10) 下载 [`StoveSide-1.0.10.apk`](https://github.com/Levanll/StoveSide/releases/download/v1.0.10/StoveSide-1.0.10.apk)（10,562,561 字节）和 [`SHA256SUMS`](https://github.com/Levanll/StoveSide/releases/download/v1.0.10/SHA256SUMS)，核对 SHA-256 后按系统要求授权安装。直接覆盖原包，不要卸载或清除数据；独立 Next 不自动迁移。
+从 [v1.0.11 正式 Release](https://github.com/Levanll/StoveSide/releases/tag/v1.0.11) 下载 [`StoveSide-1.0.11.apk`](https://github.com/Levanll/StoveSide/releases/download/v1.0.11/StoveSide-1.0.11.apk)（10,566,657 字节）和 [`SHA256SUMS`](https://github.com/Levanll/StoveSide/releases/download/v1.0.11/SHA256SUMS)，核对 SHA-256 后按系统要求授权安装。直接覆盖原包，不要卸载或清除数据；独立 Next 不自动迁移。
 
 ### 2. 建一份食谱
 
 「食谱」页点右下角 `＋ 新建食谱`。可以直接粘贴一段菜谱原文，点「解析预览」看它识别出的步骤与时长，确认无误后「采用 N 步」。
+
+已有食谱时，在「食谱」页的卡片直接阅读整行标题和备注，点「查看步骤」打开只读总览，或使用原开始烹饪／删除入口。较窄屏幕或较大字号会自动将操作紧凑排列或换行。隔离 Android 14 调试包以五种显示配置、中英文两种语言完成 442 个合成视觉与交互验收阶段；不代表所有手机或正式包所有页面已验收。
 
 ### 3. 开火
 
@@ -73,7 +76,7 @@
 
 ## 界面预览
 
-> 历史 Android 14 模拟器界面示例，并非 v1.0.10 所有页面的重新验收。
+> 历史 Android 14 模拟器界面示例，并非 v1.0.11 新截图或所有页面的重新验收。
 
 | 在煮 · 多流程并行 | 食谱 · 模板与实例 |
 |---|---|
@@ -148,7 +151,7 @@ cooking-timer/
 | 序列化 | Gson（导出格式） |
 | 包名 | `cn.levanll.stoveside` |
 | minSdk / targetSdk | 24 / 34 |
-| 原包名正式版本 | 1.0.10（versionCode 11，原正式签名） |
+| 原包名正式版本 | 1.0.11（versionCode 12，原正式签名） |
 
 ## 从源码构建
 
@@ -179,7 +182,7 @@ gradle assembleRelease
 
 ## 版本记录
 
-见 [CHANGELOG.md](CHANGELOG.md) 和 [1.0.10 正式说明](notes/v1.0.10.md)。
+见 [CHANGELOG.md](CHANGELOG.md) 和 [1.0.11 正式说明](notes/v1.0.11.md)。
 
 ## 文档
 
