@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <a class="skip-link" href="#top">跳转到主要内容</a>
 
   <header class="site-header">
     <div class="wrap">
@@ -21,7 +22,7 @@
         </svg>
         灶暖 StoveSide
       </a>
-      <nav class="nav">
+      <nav class="nav" aria-label="主要导航">
         <a href="#features">功能</a>
         <a href="#model">数据模型</a>
         <a href="#screenshots">截图</a>
@@ -31,7 +32,7 @@
     </div>
   </header>
 
-  <main id="top">
+  <main id="top" tabindex="-1">
 
     <section class="hero">
       <div class="wrap">
@@ -45,16 +46,12 @@
           </div>
           <p class="hero-meta">版本 1.0.7 · 支持 Android 7.0 及以上 · 中英双语 · 数据本地存储</p>
         </div>
-        <div class="hero-mark">
-          <div class="plate">
-            <svg width="140" height="140" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-          <path d="M9 26h30a15 15 0 0 1-15 15A15 15 0 0 1 9 26Z" fill="#C96F4A"/>
-          <path d="M6 26h36" stroke="#9C4F2F" stroke-width="2.4" stroke-linecap="round"/>
-          <path d="M17 17c0-3 3-3.6 3-6.6" stroke="#7E9B80" stroke-width="2.4" stroke-linecap="round"/>
-          <path d="M28 17c0-3 3-3.6 3-6.6" stroke="#7E9B80" stroke-width="2.4" stroke-linecap="round"/>
-        </svg>
+        <figure class="hero-preview">
+          <div class="preview-frame">
+            <img src="images/zh/cooks.png" alt="灶暖烹饪页面：多个流程并行显示">
           </div>
-        </div>
+          <figcaption>实际界面 · 多流程并行计时</figcaption>
+        </figure>
       </div>
     </section>
 
@@ -198,7 +195,7 @@
       <div class="wrap">
         <div class="download">
           <h2>现在就把灶台理清楚</h2>
-          <p>从 GitHub Releases 下载最新 APK，直接安装；已装旧版可直接覆盖，数据保留。</p>
+          <p>从 GitHub Releases 下载当前公开版 APK。覆盖升级前，请使用应用内导出备份，并确认新版与现有安装的包名和签名兼容。</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="https://github.com/Levanll/StoveSide/releases/latest">下载最新版本</a>
             <a class="btn btn-ghost" href="https://github.com/Levanll/StoveSide#readme">阅读文档</a>
