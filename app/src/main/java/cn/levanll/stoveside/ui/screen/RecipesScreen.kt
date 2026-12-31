@@ -2,6 +2,7 @@ package cn.levanll.stoveside.ui.screen
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -49,9 +50,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -290,47 +294,87 @@ fun RecipesScreen(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                AnnotatedString(recipeDisplayTitle(r.name, position, I18n::t)),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.semantics { heading() }.testTag("recipe.title.${r.id}"),
+                            )
+                            if (r.note.isNotBlank()) {
                                 Text(
-                                    recipeDisplayTitle(r.name, position, I18n::t),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.semantics { heading() },
+                                    AnnotatedString(r.note),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("recipe.note.${r.id}"),
                                 )
+                            }
+                            // Keep text and action labels readable even when the card
+                            // has little horizontal space. All callbacks are shared by
+                            // the compact and regular arrangements.
+                            val viewAction: @Composable (Modifier) -> Unit = { actionModifier ->
                                 TextButton(
                                     onClick = {
                                         if (deletionTarget == null && selectedRecipeId == null && recipes.any { it.id == r.id }) {
                                             selectedRecipeId = r.id
                                         }
                                     },
-                                    modifier = Modifier.semantics { contentDescription = viewStepsLabel },
-                                ) { Text(I18n.t("查看步骤", "View steps")) }
-                                if (r.note.isNotBlank()) {
+                                    modifier = actionModifier.semantics { contentDescription = viewStepsLabel },
+                                ) {
                                     Text(
-                                        r.note,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = AnnotatedString(I18n.t("查看步骤", "View steps")),
+                                        modifier = Modifier.testTag("recipe.steps.label.${r.id}"),
                                     )
                                 }
                             }
-                            IconButton(
-                                onClick = { if (deletionTarget == null) actRecipe { vm.startCook(r, it) } },
-                                enabled = !catalogActionPending && deletionTarget == null,
-                                modifier = Modifier.align(Alignment.Top),
-                            ) {
-                                Icon(Icons.Outlined.PlayArrow, actionLabels.cook)
+                            val cookAction: @Composable () -> Unit = {
+                                IconButton(
+                                    onClick = { if (deletionTarget == null) actRecipe { vm.startCook(r, it) } },
+                                    enabled = !catalogActionPending && deletionTarget == null,
+                                ) {
+                                    Icon(Icons.Outlined.PlayArrow, actionLabels.cook)
+                                }
                             }
-                            IconButton(
-                                onClick = {
-                                    if (deletionTarget == null && selectedRecipeId == null && !catalogActionPending && !editing) {
-                                        deletionTarget = RecipeDeletionTarget(r, position)
+                            val deleteAction: @Composable () -> Unit = {
+                                IconButton(
+                                    onClick = {
+                                        if (deletionTarget == null && selectedRecipeId == null && !catalogActionPending && !editing) {
+                                            deletionTarget = RecipeDeletionTarget(r, position)
+                                        }
+                                    },
+                                    enabled = !catalogActionPending && deletionTarget == null,
+                                ) {
+                                    Icon(Icons.Outlined.Delete, actionLabels.delete, Modifier.size(18.dp))
+                                }
+                            }
+                            BoxWithConstraints(Modifier.fillMaxWidth().testTag("recipe.actions.${r.id}")) {
+                                val fontScale = LocalDensity.current.fontScale
+                                val compact = maxWidth < 220.dp || (fontScale >= 1.5f && maxWidth < 240.dp)
+                                if (compact) {
+                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        viewAction(Modifier.fillMaxWidth())
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            cookAction()
+                                            deleteAction()
+                                        }
                                     }
-                                },
-                                enabled = !catalogActionPending && deletionTarget == null,
-                                modifier = Modifier.align(Alignment.Top),
-                            ) {
-                                Icon(Icons.Outlined.Delete, actionLabels.delete, Modifier.size(18.dp))
+                                } else {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        viewAction(Modifier.weight(1f))
+                                        cookAction()
+                                        deleteAction()
+                                    }
+                                }
                             }
                         }
                     }
