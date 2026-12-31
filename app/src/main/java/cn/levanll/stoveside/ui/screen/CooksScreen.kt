@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -41,6 +43,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -65,6 +68,7 @@ import cn.levanll.stoveside.data.entity.CookStep
 import cn.levanll.stoveside.domain.TimeText
 import cn.levanll.stoveside.domain.extensionTarget
 import cn.levanll.stoveside.i18n.I18n
+import cn.levanll.stoveside.ui.CookDeletionResult
 import cn.levanll.stoveside.ui.CookView
 import cn.levanll.stoveside.ui.NoteSaveResult
 import cn.levanll.stoveside.ui.StepPauseResult
@@ -91,6 +95,72 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, onCookActionMes
     val quickStartScope = rememberCoroutineScope()
     var quickStartPending by remember { mutableStateOf(false) }
     var quickStartError by remember { mutableStateOf<String?>(null) }
+    val deleteOwner = remember(vm) { CookDeletionConfirmationOwner() }
+    val deleteScope = rememberCoroutineScope()
+
+    fun reportDeletion(target: CookDeletionTarget, result: CookDeletionResult) {
+        val message = result.deletionFailureMessage()
+        if (message != null) onCookActionMessage("${target.displayTitle}: $message")
+    }
+
+    deleteOwner.target?.let { target ->
+        val stillCurrent = deleteOwner.isCurrent(target, cooks)
+        LaunchedEffect(target, stillCurrent) {
+            if (deleteOwner.retireIfStale(target, vm.cooks.value)) {
+                reportDeletion(target, CookDeletionResult.ChangedOrMissing)
+            }
+        }
+        key(target) {
+            val confirmationScope = rememberCoroutineScope()
+            fun dismissSameTarget() {
+                if (confirmationScope.isActive) deleteOwner.dismiss(target)
+            }
+            AlertDialog(
+                onDismissRequest = ::dismissSameTarget,
+                title = { Text(I18n.t("删除本次烹饪？", "Delete this cooking session?")) },
+                text = {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(target.displayTitle, style = MaterialTheme.typography.titleMedium)
+                        Text(I18n.t(
+                            "将永久删除本次烹饪及其步骤和备注，保留原食谱。删除成功后会请求停止本次提醒，但不能保证提醒已经停止；请自行检查。",
+                            "This permanently deletes this session and its steps and notes, but keeps the recipe. After deletion succeeds, the app requests that this session’s reminders stop; check them yourself, as stopping is not guaranteed.",
+                        ))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = ::dismissSameTarget) { Text(I18n.t("取消", "Cancel")) }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = stillCurrent && deleteOwner.pending == null,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        onClick = {
+                            if (confirmationScope.isActive && deleteScope.isActive && deleteOwner.target === target) {
+                                val current = vm.cooks.value
+                                if (deleteOwner.retireIfStale(target, current)) {
+                                    reportDeletion(target, CookDeletionResult.ChangedOrMissing)
+                                } else {
+                                    deleteOwner.confirm(target, current)?.let { admitted ->
+                                        // Same original exact parent CAS and alarm-stop outcome.
+                                        // No retry or new writer/notification behavior.
+                                        vm.deleteCook(admitted.cook) { result ->
+                                            if (deleteScope.isActive) deleteOwner.finish(admitted)
+                                            // Preserve the original root-scoped failure reporting
+                                            // even when the card disappears or the tab is left.
+                                            reportDeletion(admitted, result)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    ) { Text(I18n.t("删除本次烹饪", "Delete session")) }
+                },
+            )
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -203,7 +273,13 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, onCookActionMes
             }
         }
 
-        items(cooks, key = { it.cook.id }) { cook -> CookCard(vm, cook, onCookActionMessage) }
+        items(cooks, key = { it.cook.id }) { cook ->
+            val title = cookCardTitle(cook, cooks, I18n::t)
+            CookCard(
+                vm, cook, onCookActionMessage, title, deleteOwner.idle,
+                onRequestDeletion = { deleteOwner.offer(cook, vm.cooks.value, I18n::t) },
+            )
+        }
     }
 }
 
@@ -232,9 +308,14 @@ internal fun CookingSessionTally(shownCount: Int) {
 }
 
 @Composable
-private fun CookCard(vm: StoveViewModel, cook: CookView, onCookActionMessage: (String) -> Unit) {
-    val cardScope = rememberCoroutineScope()
-    var deletionPending by remember(cook.cook.id, cook.cook.recipeId, cook.cook.createdAt) { mutableStateOf(false) }
+private fun CookCard(
+    vm: StoveViewModel,
+    cook: CookView,
+    onCookActionMessage: (String) -> Unit,
+    title: String,
+    deletionEnabled: Boolean,
+    onRequestDeletion: () -> Unit,
+) {
     // Read-only transient UI state; independent of all step actions and timers.
     var readerSelection by remember(cook.cook.id, cook.cook.recipeId, cook.cook.createdAt) {
         mutableStateOf<StepReaderKey?>(null)
@@ -248,7 +329,7 @@ private fun CookCard(vm: StoveViewModel, cook: CookView, onCookActionMessage: (S
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "${cook.recipeName} ${cook.cook.label}",
+                        title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -262,26 +343,12 @@ private fun CookCard(vm: StoveViewModel, cook: CookView, onCookActionMessage: (S
                     )
                 }
                 IconButton(
-                    enabled = !deletionPending,
-                    onClick = {
-                        if (!deletionPending) {
-                            deletionPending = true
-                            val clicked = cook.cook
-                            vm.deleteCook(clicked) { result ->
-                                if (cardScope.isActive) deletionPending = false
-                                // The clicked card may disappear. Only failure/uncertain outcomes
-                                // are shown by the active root, naming the original cooking session.
-                                val message = result.deletionFailureMessage()
-                                if (message != null) onCookActionMessage(
-                                    "${cook.recipeName} ${clicked.label}: $message",
-                                )
-                            }
-                        }
-                    },
+                    enabled = deletionEnabled,
+                    onClick = onRequestDeletion,
                 ) {
                     Icon(
                         Icons.Outlined.Delete,
-                        I18n.t("删除", "Delete"),
+                        I18n.t("删除本次烹饪：$title", "Delete cooking session: $title"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
