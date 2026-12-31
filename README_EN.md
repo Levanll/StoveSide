@@ -10,7 +10,7 @@
 [![APK](https://img.shields.io/badge/APK-10.1%20MiB-success?style=flat-square)](https://github.com/Levanll/StoveSide/releases/latest)
 [![i18n](https://img.shields.io/badge/i18n-%E4%B8%AD%E6%96%87%20%7C%20English-C96F4A?style=flat-square)](#)
 
-> **Original-package stable 1.0.10 (versionCode 11) is released.** The original `cn.levanll.stoveside` package and official signer are retained. An isolated Android 14 synthetic fixture passed same-UID in-place upgrade from 1.0.7 to 1.0.10, data retention, one cooking-note edit and restart. Install over the original app; do not uninstall or clear data. Separate Next installations are not migrated automatically. No guarantee for all devices, arbitrary recovery, actual alarm delivery, online update, download or installer success. Download from the [official Release](https://github.com/Levanll/StoveSide/releases/tag/v1.0.10) and verify against `SHA256SUMS`.
+> **Original-package stable 1.0.10 (versionCode 11) is released.** The original `cn.levanll.stoveside` package and official signer are retained. An isolated Android 14 synthetic fixture passed same-UID in-place upgrade from 1.0.7 to 1.0.10, data retention, one cooking-note edit and restart. Install over the original app; do not uninstall or clear data. Separate Next installations are not migrated automatically. No guarantee for all devices, arbitrary recovery, actual alarm delivery, online update, download or installer success. The in-app update path with APK verification is limited to Android 14 (API 34). On other Android versions, manually update in place only after the local update state is settled; if a previous update is unconfirmed, do not install again, uninstall or clear data. Download from the [official Release](https://github.com/Levanll/StoveSide/releases/tag/v1.0.10) and verify against `SHA256SUMS`.
 
 [中文](README.md) ｜ **English** ｜ **[Website](https://levanll.github.io/StoveSide/en/)** ｜ [Releases](https://github.com/Levanll/StoveSide/releases)
 
@@ -24,7 +24,7 @@ A **kitchen timer for Android** — but it does not remember recipes. It remembe
 
 Split a dish into timed steps, then start a **cooking session** for each time you actually cook. **With several pots going, every step runs its own clock** and alerts you when it is done. The note you scribble — "heat was too high this time" — stays with *this* run and never pollutes the recipe. Cooking the same dish three times tonight? Start three sessions: **each advances and records independently**.
 
-Recipes and cooking records are stored in a local Room database. **No account or app-provided cloud sync.** Android may back up or transfer app data depending on your device and settings. For a move to a new phone, export a JSON backup and import it on the new device.
+Recipes and cooking records are stored in a local Room database. **No account or app-provided cloud sync.** Android may back up or transfer app data depending on your device and settings. Before moving devices, finish active cooking and reminders, manually export JSON and retain the old data. Review a supported backup before confirming restoration on the new device; not every version, device or data shape is guaranteed to restore.
 
 ---
 
@@ -37,8 +37,10 @@ Recipes and cooking records are stored in a local Room database. **No account or
 | 🍲 | Batch tracking | One recipe, many live sessions, fully isolated | Two pots or repeated trials never bleed progress into each other |
 | 📋 | Paste-to-steps | Paste recipe text, get editable steps with durations | No retyping line by line |
 | 🌏 | Bilingual | UI and copy in Chinese and English, persisted | Switch on one device without reinstalling; restored on next launch |
-| 💾 | Export / import | One-file full backup, schema-versioned | Moving devices, reinstalling, rolling back |
-| 🔄 | In-app update | Check, download, confirm to install | Upgrade without the Play Store |
+| 💾 | Export / import | Single-file JSON export; supported backups can be reviewed and explicitly replace data, not merge | Keep your own data records and understand the restore scope and risk |
+| 🔄 | In-app update | Android 14 (API 34) provides manual check, verified download and system installer entry, subject to permission and active-task state; other Android versions use the original same-signer APK for manual in-place update | The full live flow is not accepted for v1.0.10; manually download the official APK. Do not install again if update state is unconfirmed |
+
+> Alerts may be delayed or missed if you force-stop the app, restart the phone, disable notifications, or have battery restrictions enabled. Reopening the app lets you check timer status but cannot deliver a missed alert on time. Do not rely on the timer alone to watch the stove.
 
 ---
 
@@ -46,7 +48,7 @@ Recipes and cooking records are stored in a local Room database. **No account or
 
 ### 1. Install
 
-Download the latest APK from [Releases](https://github.com/Levanll/StoveSide/releases/latest) and allow "install from unknown sources".
+From the [v1.0.10 stable release](https://github.com/Levanll/StoveSide/releases/tag/v1.0.10), download [`StoveSide-1.0.10.apk`](https://github.com/Levanll/StoveSide/releases/download/v1.0.10/StoveSide-1.0.10.apk) (10,562,561 bytes) and [`SHA256SUMS`](https://github.com/Levanll/StoveSide/releases/download/v1.0.10/SHA256SUMS). Verify SHA-256 and allow installation as required by Android. Install over the original app; do not uninstall or clear data. Separate Next installations are not automatically migrated.
 
 ### 2. Create a recipe
 
@@ -60,18 +62,18 @@ Go to **Cooking** and tap a recipe pill at the top (or ▶ on a card). Every tap
 
 - ▶ starts the step timer, ⏸ pauses, `+1'` adds a minute, ✓ marks it done and lights up the next step
 - Tap the note line under any step to record what happened this run
-- While timers run, the notification shows the time left; when a step is due you get sound and vibration
+- While timers run, the notification can display remaining time; due alerts depend on notification permission, system limits and the selected alert mode
 
 ### Requirements
 
 - Android 7.0 (API 24) or newer
-- About 10.1 MiB; works fully offline (only "Check for updates" needs the network)
+- About 10.1 MiB; everyday cooking works offline. Manual update checks/downloads on Android 14 (API 34) need a network. Other Android versions can open official releases and update manually when the local update state is settled.
 
 ---
 
 ## Screenshots
 
-> Captured on a real Android 14 emulator build, no mockups.
+> Historical Android 14 emulator examples, not a new verification of every v1.0.10 screen.
 
 | Cooking · parallel timers | Recipes · template vs session |
 |---|---|
@@ -81,7 +83,7 @@ Go to **Cooking** and tap a recipe pill at the top (or ▶ on a card). Every tap
 | Step notes · how this run went | Settings · language / data / updates |
 |---|---|
 | ![Note](docs/images/en/note.png) | ![Settings](docs/images/en/settings.png) |
-| *Tap under any step to note this run; the note stays with this session only* | *Language, export/import and update checks all live here* |
+| *Tap under any step to note this run; the note stays with this session only* | *Language, export/import and update entry live here; see the supported scope below* |
 
 ---
 
@@ -89,16 +91,14 @@ Go to **Cooking** and tap a recipe pill at the top (or ▶ on a card). Every tap
 
 | Capability | Detail |
 |---|---|
-| Parallel flows | 5+ concurrent flows, one scheduler loop, never blocking |
+| Parallel flows | Multiple independent timed flows, one scheduler loop |
 | Wall-clock timing | Deadlines are saved in the database. When you reopen the app, it recalculates the remaining time from the saved deadline |
 | Due alerts | When alerts are available, choose ringing with vibration, vibration only, or notifications only |
 | Two-level notes | Template default plus session override; session edits never write back |
 | Text parsing | Chinese numerals, `1.5 hours`, `一个半小时`, `90 seconds`, `1h` all recognized |
 | Bilingual switch | Takes effect immediately, persists to disk, restored on cold start |
-| Backup | Single JSON file; a snapshot is taken before import and restored on failure |
-| In-app update | Reads GitHub Releases, downloads into app-private storage, installs only after confirmation |
-
-> Alerts may be delayed or missed if you force-stop the app, restart the phone, disable notifications, or have battery restrictions enabled. Reopening the app lets you check timer status but cannot deliver a missed alert on time. Do not rely on the timer alone to watch the stove.
+| Backup | Single JSON file; supported backups require confirmed replacement (an explicitly empty backup can clear data), not merge. Restore is held during active cooking or reminders. A pre-restore archive is created; if failure or outcome is unconfirmed, retain it, restart and verify rather than blindly retry |
+| In-app update | The check/download/install path with APK verification is limited to Android 14 (API 34). Manually checks GitHub Releases, verifies the downloaded original package ID, signer, version and file, then requires explicit user authorization to install via Android. Active timers, reminders, data operations or unsettled state may block it; other Android versions use a manual original same-signer APK in-place update (do not install again, uninstall or clear data if the update is unconfirmed). This release has not passed the actual live update flow |
 
 ---
 
@@ -128,7 +128,7 @@ cooking-timer/
 │  ├─ domain/     time formatting, recipe text parser
 │  ├─ service/    foreground timer service, notifications
 │  ├─ backup/     export/import, snapshot rollback
-│  ├─ update/     in-app update and installer
+│  ├─ update/     Android 14 (API 34) in-app update and installer entry
 │  ├─ i18n/       Chinese and English strings
 │  └─ ui/         Compose screens and theme
 ├─ docs/          GitHub Pages site and screenshots
@@ -161,7 +161,7 @@ The repo ships `scripts/build.ps1` (defaults to `assembleRelease`):
 gradle assembleRelease
 ```
 
-The build always produces `app-release-unsigned.apk` and Gradle does not read signing material. An unsigned APK must not be installed or published. Official signing and publication require a separate controlled, reviewed process; the old automated publisher is disabled.
+`assembleRelease` produces `app-release-unsigned.apk`; Gradle does not read official signing material. An unsigned release APK must not be installed or published. `assembleDebug` is for development testing only. Official signing and publication require a separate controlled, reviewed process; the old automated publisher is disabled.
 
 ---
 
@@ -171,7 +171,7 @@ The build always produces `app-release-unsigned.apk` and Gradle does not read si
 |---|---|
 | Account | None |
 | Where data lives | Local Room database on the device |
-| Network | Only "Check for updates", which calls the GitHub Releases API |
+| Network | Manual update checks and downloads on Android 14 (API 34) may contact GitHub and allowed asset hosts; the official releases page opens in the browser at the user's request. Everyday cooking needs no network; recipes and cooking history are not sent |
 | Uploads | The app does not upload recipes or cooking records; system backup or device-to-device transfer depends on the device and Android settings ([official documentation](https://developer.android.com/identity/data/autobackup)) |
 | Permissions | Notifications, vibration, network, install unknown apps |
 
