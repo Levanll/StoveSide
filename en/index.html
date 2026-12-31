@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="../style.css">
 </head>
 <body>
+  <a class="skip-link" href="#top">Skip to main content</a>
 
   <header class="site-header">
     <div class="wrap">
@@ -21,7 +22,7 @@
         </svg>
         StoveSide
       </a>
-      <nav class="nav">
+      <nav class="nav" aria-label="Primary navigation">
         <a href="#features">Features</a>
         <a href="#model">Data model</a>
         <a href="#screenshots">Screenshots</a>
@@ -31,7 +32,7 @@
     </div>
   </header>
 
-  <main id="top">
+  <main id="top" tabindex="-1">
 
     <section class="hero">
       <div class="wrap">
@@ -45,16 +46,12 @@
           </div>
           <p class="hero-meta">Version 1.0.7 · Android 7.0 and newer · Chinese and English · Data stays on device</p>
         </div>
-        <div class="hero-mark">
-          <div class="plate">
-            <svg width="140" height="140" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-          <path d="M9 26h30a15 15 0 0 1-15 15A15 15 0 0 1 9 26Z" fill="#C96F4A"/>
-          <path d="M6 26h36" stroke="#9C4F2F" stroke-width="2.4" stroke-linecap="round"/>
-          <path d="M17 17c0-3 3-3.6 3-6.6" stroke="#7E9B80" stroke-width="2.4" stroke-linecap="round"/>
-          <path d="M28 17c0-3 3-3.6 3-6.6" stroke="#7E9B80" stroke-width="2.4" stroke-linecap="round"/>
-        </svg>
+        <figure class="hero-preview">
+          <div class="preview-frame">
+            <img src="../images/en/cooks.png" alt="StoveSide cooking screen with parallel cooking flows" width="1080" height="2340">
           </div>
-        </div>
+          <figcaption>App screenshot · parallel cooking timers</figcaption>
+        </figure>
       </div>
     </section>
 
@@ -131,19 +128,19 @@
         <div class="shots">
           <figure class="shot">
             <div class="frame">
-              <img src="../images/en/cooks.png" alt="Cooks in progress with parallel timers" loading="lazy">
+              <img src="../images/en/cooks.png" alt="Cooks in progress with parallel timers" loading="lazy" width="1080" height="2340">
             </div>
             <figcaption>Parallel timers</figcaption>
           </figure>
           <figure class="shot">
             <div class="frame">
-              <img src="../images/en/recipes.png" alt="Recipes and their steps" loading="lazy">
+              <img src="../images/en/recipes.png" alt="Recipes and their steps" loading="lazy" width="1080" height="2340">
             </div>
             <figcaption>Recipes and steps</figcaption>
           </figure>
           <figure class="shot">
             <div class="frame">
-              <img src="../images/en/settings.png" alt="Settings: language, export and import, in-app updates" loading="lazy">
+              <img src="../images/en/settings.png" alt="Settings: language, export and import, in-app updates" loading="lazy" width="1080" height="2340">
             </div>
             <figcaption>Settings, backup and updates</figcaption>
           </figure>
@@ -198,7 +195,7 @@
       <div class="wrap">
         <div class="download">
           <h2>Get the stove under control</h2>
-          <p>Download the latest APK from GitHub Releases and install it directly. Installing over an existing version keeps your data.</p>
+          <p>Download the current public APK from GitHub Releases. Before updating in place, export a backup and confirm the new APK has a compatible package name and signature.</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="https://github.com/Levanll/StoveSide/releases/latest">Download latest</a>
             <a class="btn btn-ghost" href="https://github.com/Levanll/StoveSide#readme">Read the docs</a>
