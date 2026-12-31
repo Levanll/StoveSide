@@ -1,0 +1,153 @@
+name: StoveSide cooking awake compile V1b wrapper V4
+
+on:
+  push:
+    branches: [qa/stove-cooking-awake-v1b-compile-v4-20261231]
+
+permissions:
+  contents: read
+
+jobs:
+  compile-checks:
+    if: >-
+      github.repository == 'Levanll/StoveSide' &&
+      github.event_name == 'push' &&
+      github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.forced == false &&
+      github.ref == 'refs/heads/qa/stove-cooking-awake-v1b-compile-v4-20261231' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+
+      - name: Verify isolated source scope and original package
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Levanll/StoveSide
+          test "$GITHUB_ACTIONS" = true
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/qa/stove-cooking-awake-v1b-compile-v4-20261231
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          runner_uid="$(id -u)"
+          [[ "$runner_uid" =~ ^[1-9][0-9]*$ ]]
+          test -z "${QA_READ_TOKEN+x}${GH_TOKEN+x}${GITHUB_TOKEN+x}"
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          head_sha="$(git rev-parse HEAD)"
+          test "$head_sha" = "$GITHUB_SHA"
+          checkout_status="$(git status --porcelain)"
+          test -z "$checkout_status"
+          parents="$(git rev-list --parents -n 1 HEAD)"
+          test "$parents" = "$GITHUB_SHA 40ba6cf6412f9d566b8c1bcd9138be5450d461df"
+          base_tree="$(git rev-parse "40ba6cf6412f9d566b8c1bcd9138be5450d461df^{tree}")"
+          test "$base_tree" = 4c217ab1d0bf5d180da149f9735db40ee0549efe
+          changed="$(git diff --name-only --no-renames 40ba6cf6412f9d566b8c1bcd9138be5450d461df HEAD)"
+          expected="$(printf '%s\n' \
+            '.github/workflows/qa-cooking-awake-v1b-compile-v4.yml' \
+            'app/build.gradle.kts' \
+            'app/src/androidTest/java/cn/levanll/stoveside/CookingAwakeActivityTest.kt' \
+            'app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt' \
+            'app/src/main/java/cn/levanll/stoveside/ui/screen/CookingAwakeSession.kt' \
+            'app/src/main/java/cn/levanll/stoveside/ui/screen/CooksScreen.kt' \
+            'app/src/test/java/cn/levanll/stoveside/ui/screen/CookingAwakeSessionTest.kt')"
+          test "$changed" = "$expected"
+          file_sha="$(git hash-object 'app/build.gradle.kts')"
+          test "$file_sha" = 675bd5e81a9fba08f7ecac74bd5addc0f9cdd306
+          file_sha="$(git hash-object 'app/src/androidTest/java/cn/levanll/stoveside/CookingAwakeActivityTest.kt')"
+          test "$file_sha" = b301c39aec27058b7471aa4a443644ec5d261235
+          file_sha="$(git hash-object 'app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt')"
+          test "$file_sha" = 7c31daeeae81faa965479e4d048d40f204871622
+          file_sha="$(git hash-object 'app/src/main/java/cn/levanll/stoveside/ui/screen/CookingAwakeSession.kt')"
+          test "$file_sha" = f85e373c51d6f51d92efec834740a9742284b663
+          file_sha="$(git hash-object 'app/src/main/java/cn/levanll/stoveside/ui/screen/CooksScreen.kt')"
+          test "$file_sha" = 9d3363a5deaf43c261283c08d1c0d16599f62468
+          file_sha="$(git hash-object 'app/src/test/java/cn/levanll/stoveside/ui/screen/CookingAwakeSessionTest.kt')"
+          test "$file_sha" = 47087276a2ff8fd9bf6fe241ab1b76533c67c145
+          application_id_count="$(grep -Ec '^[[:space:]]*applicationId[[:space:]]*=' app/build.gradle.kts)"
+          test "$application_id_count" = 1
+          grep -Eq '^[[:space:]]*applicationId[[:space:]]*=[[:space:]]*"cn\.levanll\.stoveside"[[:space:]]*$' app/build.gradle.kts
+          grep -Eq '^[[:space:]]*applicationIdSuffix[[:space:]]*=[[:space:]]*"\.debug"[[:space:]]*$' app/build.gradle.kts
+          grep -Eq '^[[:space:]]*signingConfig[[:space:]]*=[[:space:]]*null[[:space:]]*$' app/build.gradle.kts
+          grep -Eq '^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*11[[:space:]]*$' app/build.gradle.kts
+          grep -Eq '^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"1\.0\.10"[[:space:]]*$' app/build.gradle.kts
+          tree="$(git rev-parse HEAD^{tree})"
+          printf 'STOVE_COOKING_AWAKE_SOURCE_COMMIT=%s\nSTOVE_COOKING_AWAKE_SOURCE_TREE=%s\n' "$head_sha" "$tree"
+          echo STOVE_COOKING_AWAKE_SOURCE_SCOPE=verified
+
+      - name: Set up Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+
+      - name: Check Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          test -f "$sdk_root/platforms/android-34/android.jar"
+          test -d "$sdk_root/build-tools/34.0.0"
+
+      - name: Compile original-package debug Kotlin, instrumentation and full JVM suite
+        run: gradle --no-daemon --stacktrace --no-build-cache --rerun-tasks :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest
+
+      - name: Verify exact eight new JVM methods and no failures
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import pathlib,re,xml.etree.ElementTree as ET
+          root=pathlib.Path("app/build/test-results/testDebugUnitTest")
+          assert root.is_dir() and not root.is_symlink()
+          files=sorted(root.glob("TEST-*.xml"))
+          assert files and len(files)<=1000
+          cls="cn.levanll.stoveside.ui.screen.CookingAwakeSessionTest"
+          expected={"attachmentAndResumeNeverActivate","explicitOnAndOffOnlyTouchOwnVote",
+                    "pauseResumeDoesNotReacquireAndFreshTapCan","lastOriginalCookGoneEvenIfNewCookAppearsRevokes",
+                    "noWindowNoCookOrStaleRouteCannotActivate","oldVoteReleaseAndRetiredVisitCannotAffectNewCarrier",
+                    "reentrantRevocationDuringAdmissionCannotActivate","actualWindowLossAndPriorityRevocationNeverRetry"}
+          seen=set(); total=0
+          for file in files:
+              assert file.is_file() and not file.is_symlink()
+              raw=file.read_bytes()
+              assert 0<len(raw)<=8*1024*1024 and not raw.startswith(b"\xef\xbb\xbf")
+              text=raw.decode("utf-8","strict")
+              assert "\x00" not in text and not re.search(r"<!\s*(?:DOCTYPE|ENTITY)",text,re.I)
+              if text.startswith("<?xml"):
+                  assert re.match(r"<\?xml\s+version=['\"]1\.0['\"](?:\s+encoding=['\"]UTF-8['\"])?\s*\?>",text,re.I)
+              suite=ET.fromstring(text)
+              assert suite.tag=="testsuite"
+              cases=suite.findall("testcase")
+              assert all(suite.get(k)=="0" for k in ("failures","errors","skipped"))
+              assert suite.get("tests")==str(len(cases))
+              for case in cases:
+                  assert not any(case.find(k) is not None for k in ("failure","error","skipped"))
+                  if case.get("classname")==cls:
+                      name=case.get("name")
+                      assert name in expected and name not in seen
+                      seen.add(name)
+              total+=len(cases)
+          assert seen==expected and total>=8
+          print("STOVE_COOKING_AWAKE_8_METHODS=PASS")
+          PY
+          final_head="$(git rev-parse HEAD)"
+          test "$final_head" = "$GITHUB_SHA"
+          status="$(git status --porcelain)"
+          test -z "$status"
+          echo QA_STOVE_COOKING_AWAKE_COMPILE_ONLY=PASS
