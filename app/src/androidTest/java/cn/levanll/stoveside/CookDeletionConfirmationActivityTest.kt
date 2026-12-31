@@ -197,12 +197,32 @@ class CookDeletionConfirmationActivityTest {
         dialog().assertIsDisplayed()
         dialogText(dialogTitle()).assertIsDisplayed()
     }
-    private fun identity(c:Cook,peer:Cook?=null) {
+    private fun identity(c:Cook,peer:Cook?=null,diagnostic:Boolean=false) {
+        fun detail(name:String){if(diagnostic)mark("D_P4_ZH_ID_"+name)}
+        detail("ROOT_FETCH")
         val root=dialog().fetchSemanticsNode().boundsInRoot
-        dialogText(idTitle(c)).performScrollTo().assertIsDisplayed()
+        detail("MERGED_SCROLL")
+        val revealed=dialogText(idTitle(c)).performScrollTo()
+        detail("MERGED_DISPLAY")
+        revealed.assertIsDisplayed()
+        detail("RAW_FETCH")
         val n=dialogText(idTitle(c),true).fetchSemanticsNode()
-        check(same(n.boundsInRoot,full(n))&&fit(n.boundsInRoot,root))
-        if(peer!=null)dialogText(idTitle(peer)).assertDoesNotExist()
+        detail("VISUAL_FULL")
+        check(same(n.boundsInRoot,full(n)))
+        val bounds=n.boundsInRoot
+        // Same original fit predicate and short-circuit order; split only its
+        // already-measured rectangles in the known failing profile.
+        if(diagnostic){
+            detail("FIT_FINITE")
+            check(finite(bounds)&&finite(root))
+            detail("FIT_CONTAINMENT")
+            check(bounds.left>=root.left-1f&&bounds.top>=root.top-1f&&
+                bounds.right<=root.right+1f&&bounds.bottom<=root.bottom+1f)
+        }else check(fit(bounds,root))
+        if(peer!=null){
+            detail("PEER_ABSENT")
+            dialogText(idTitle(peer)).assertDoesNotExist()
+        }
     }
     private fun body(){
         val text=tr(
@@ -337,7 +357,7 @@ class CookDeletionConfirmationActivityTest {
                         val k=pr+"_"+lang.name
                         mark(k+"_PROFILE");language(lang);compose.waitForIdle();scenario.onActivity{profile(it,p)}
                         mark(k+"_OPEN");open(a.cook,true);preserved(lang)
-                        mark(k+"_IDENTITY");identity(a.cook,peer.cook)
+                        mark(k+"_IDENTITY");identity(a.cook,peer.cook,diagnostic=index==3&&lang==I18n.Lang.ZH)
                         mark(k+"_BODY");body()
                         mark(k+"_ACTIONS");actions()
                         mark(k+"_CANCEL");actions().first.performClick();closed()
