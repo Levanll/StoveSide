@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### Changed · 变更
+
+- 优化食谱卡片排版：食谱标题与备注使用整行空间，窄屏／较大字体下查看步骤、开始烹饪与删除入口可紧凑换行。保留原搜索、只读步骤总览及操作逻辑。
+  Recipe cards give titles and notes full-width space; View steps, start cooking and delete use a compact arrangement on narrow screens or with larger text. Existing search, read-only step overview and action behavior are preserved.
+- 隔离 Android 14 调试包以五种显示配置、中英文两种语言通过 442 阶段合成视觉与交互验收；未验证本次正式签名覆盖升级或所有真实设备。
+  Isolated Android 14 debug builds passed 442 synthetic visual and interaction stages across five display profiles and both languages; this does not establish this version's signed upgrade or every real device.
+
 ## [1.0.10] - 2026-12-31
 
 ### Changed · 变更
