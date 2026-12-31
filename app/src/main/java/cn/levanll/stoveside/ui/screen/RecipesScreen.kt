@@ -290,47 +290,53 @@ fun RecipesScreen(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                recipeDisplayTitle(r.name, position, I18n::t),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            if (r.note.isNotBlank()) {
                                 Text(
-                                    recipeDisplayTitle(r.name, position, I18n::t),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.semantics { heading() },
+                                    r.note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            }
+                            // Give long names and notes the full card width; keep actions
+                            // in a separate row instead of squeezing the text column.
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 TextButton(
                                     onClick = {
                                         if (deletionTarget == null && selectedRecipeId == null && recipes.any { it.id == r.id }) {
                                             selectedRecipeId = r.id
                                         }
                                     },
-                                    modifier = Modifier.semantics { contentDescription = viewStepsLabel },
+                                    modifier = Modifier.weight(1f).semantics { contentDescription = viewStepsLabel },
                                 ) { Text(I18n.t("查看步骤", "View steps")) }
-                                if (r.note.isNotBlank()) {
-                                    Text(
-                                        r.note,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                IconButton(
+                                    onClick = { if (deletionTarget == null) actRecipe { vm.startCook(r, it) } },
+                                    enabled = !catalogActionPending && deletionTarget == null,
+                                ) {
+                                    Icon(Icons.Outlined.PlayArrow, actionLabels.cook)
                                 }
-                            }
-                            IconButton(
-                                onClick = { if (deletionTarget == null) actRecipe { vm.startCook(r, it) } },
-                                enabled = !catalogActionPending && deletionTarget == null,
-                                modifier = Modifier.align(Alignment.Top),
-                            ) {
-                                Icon(Icons.Outlined.PlayArrow, actionLabels.cook)
-                            }
-                            IconButton(
-                                onClick = {
-                                    if (deletionTarget == null && selectedRecipeId == null && !catalogActionPending && !editing) {
-                                        deletionTarget = RecipeDeletionTarget(r, position)
-                                    }
-                                },
-                                enabled = !catalogActionPending && deletionTarget == null,
-                                modifier = Modifier.align(Alignment.Top),
-                            ) {
-                                Icon(Icons.Outlined.Delete, actionLabels.delete, Modifier.size(18.dp))
+                                IconButton(
+                                    onClick = {
+                                        if (deletionTarget == null && selectedRecipeId == null && !catalogActionPending && !editing) {
+                                            deletionTarget = RecipeDeletionTarget(r, position)
+                                        }
+                                    },
+                                    enabled = !catalogActionPending && deletionTarget == null,
+                                ) {
+                                    Icon(Icons.Outlined.Delete, actionLabels.delete, Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
