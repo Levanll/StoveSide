@@ -16,6 +16,10 @@ import cn.levanll.stoveside.data.entity.CookStep
 import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.data.entity.Step
 import cn.levanll.stoveside.domain.RecipeParser
+import cn.levanll.stoveside.domain.RecipeDraftFrame
+import cn.levanll.stoveside.domain.RecipeDraftGeneration
+import cn.levanll.stoveside.domain.RecipeDraftOrder
+import cn.levanll.stoveside.domain.RecipeDraftTarget
 import cn.levanll.stoveside.domain.planStepExtension
 import cn.levanll.stoveside.domain.extensionTarget
 import cn.levanll.stoveside.i18n.I18n
@@ -95,8 +99,8 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
     private val _cooks = MutableStateFlow<List<CookView>>(emptyList())
     val cooks: StateFlow<List<CookView>> = _cooks.asStateFlow()
 
-    private val _draft = MutableStateFlow<List<Step>>(emptyList())
-    val draft: StateFlow<List<Step>> = _draft.asStateFlow()
+    private val _draft = MutableStateFlow(RecipeDraftFrame.empty())
+    internal val draft: StateFlow<RecipeDraftFrame> = _draft.asStateFlow()
 
 
     private var lastSnapshot: List<CookView> = emptyList()
@@ -301,46 +305,56 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- 模板 ----------
 
-    fun addDraftStep(step: Step) { _draft.value = _draft.value + step }
-
-    fun removeDraftStep(index: Int) {
-        _draft.value = _draft.value.toMutableList().also { if (index in it.indices) it.removeAt(index) }
-    }
-
-    fun moveDraftStep(from: Int, to: Int) {
-        val list = _draft.value.toMutableList()
-        if (from !in list.indices || to !in list.indices) return
-        list.add(to, list.removeAt(from))
-        _draft.value = list
-    }
-
-    fun replaceDraft(list: List<Step>) { _draft.value = list }
-
-    internal fun updateDraftStep(index: Int, transform: (Step) -> Step) {
-        _draft.update { current ->
-            if (index !in current.indices) current
-            else current.toMutableList().apply { this[index] = transform(this[index]) }
+    internal fun addManualDraftStep(expected: RecipeDraftGeneration): RecipeDraftTarget? {
+        while (true) {
+            val before = _draft.value
+            val after = before.addManual(expected)
+            if (after === before) return null
+            if (_draft.compareAndSet(before, after)) return after.target(after.steps.last().orderNo)
         }
     }
 
-    fun clearDraft() {
-        _draft.value = emptyList()
+    internal fun removeDraftStep(target: RecipeDraftTarget) {
+        _draft.update { it.remove(target) }
     }
 
-    fun applyPreview(preview: RecipeParser.ParsedRecipe) {
-        _draft.value = preview.steps.mapIndexed { i, p ->
+    internal fun moveDraftStep(expectedOrder: RecipeDraftOrder, target: RecipeDraftTarget, neighbor: RecipeDraftTarget, direction: Int) {
+        _draft.update { it.move(expectedOrder, target, neighbor, direction) }
+    }
+
+    internal fun updateDraftStep(target: RecipeDraftTarget, transform: (Step) -> Step) {
+        _draft.update { it.edit(target, transform) }
+    }
+
+    fun replaceDraft(list: List<Step>) { _draft.update { it.replacing(list) } }
+
+    fun clearDraft() { _draft.update { it.replacing(emptyList()) } }
+
+    internal fun applyPreview(expected: RecipeDraftGeneration, preview: RecipeParser.ParsedRecipe): Boolean {
+        val steps = preview.steps.mapIndexed { i, p ->
             Step(recipeId = 0, orderNo = i, title = p.title, durationSec = p.durationSec, note = p.note)
         }
+        while (true) {
+            val before = _draft.value
+            if (before.generation !== expected) return false
+            if (_draft.compareAndSet(before, before.replacing(steps))) return true
+        }
     }
 
-    fun saveRecipe(
+    internal fun saveRecipe(
+        expected: RecipeDraftGeneration,
         recipe: Recipe,
         canApplyEditorResult: () -> Boolean = { true },
         onNewRecipeConstraintRejected: (() -> Unit)? = null,
         onStorageBusy: (() -> Unit)? = null,
         onDone: () -> Unit = {},
     ) {
-        val steps = _draft.value
+        val frame = _draft.value
+        if (frame.generation !== expected || !frame.valid) {
+            if (canApplyEditorResult()) onNewRecipeConstraintRejected?.invoke()
+            return
+        }
+        val steps = frame.steps
         backupRuntime.launchCookWriter(viewModelScope,{ if (canApplyEditorResult()) onStorageBusy?.invoke() }) { ticket ->
             try {
                 repo.saveRecipe(recipe, steps, ticket)
@@ -350,8 +364,11 @@ class StoveViewModel(app: Application) : AndroidViewModel(app) {
                 return@launchCookWriter
             }
             if (canApplyEditorResult()) {
-                _draft.value = emptyList()
-                onDone()
+                // Exact generation must still own the UI result; a later
+                // whole-draft replacement must not be cleared or closed.
+                val current = _draft.value
+                if (current.generation === frame.generation &&
+                    _draft.compareAndSet(current, current.replacing(emptyList()))) onDone()
             }
             refresh()
         }

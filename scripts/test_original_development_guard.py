@@ -234,7 +234,7 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         candidate_arbitration = {
             "app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt": ("8679def066be284c5dadff0dd5b45ccf3caeb3a8", "f92847a6f759170cd08c6cca28a723baf82985bb"),
             "app/src/main/java/cn/levanll/stoveside/ui/screen/SettingsScreen.kt": ("124e95de0586c1d9079dfaf50b443553359a7d3d", "597be05389664954aeb1938b89e3e24c147b8498"),
-            "app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt": ("e74738551ec12c1b25a4f45d391f77494d13338c", "14ad4c26f62c4fdaf0f64b508d3669bec010e3b3"),
+            "app/src/main/java/cn/levanll/stoveside/ui/StoveViewModel.kt": ("e74738551ec12c1b25a4f45d391f77494d13338c", "639ce8b26f0386d67ff2a472c4c69764ed294702"),
         }
         for name,(previous,new) in candidate_arbitration.items():
             historical,intermediate = reviewed_runtime.get(name,(PRESERVED[name],PRESERVED[name]))

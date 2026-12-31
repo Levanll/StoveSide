@@ -448,3 +448,14 @@ D:/python/python.exe scripts/preview_md.py README.md _pv-zh.html
 - `chore:` 杂项
 
 历史提交示例见 `git log --oneline`。
+
+
+## 2026-12-30 UTC independent future candidate: reorder new recipe draft steps
+
+Current stable original v1.0.7/code8; frozen signed original v1.0.10/code11 source 0b78f93637decdaea8a752a14543fa6a9c0daa61 / tree 2a8038fb91b07e95ce7c868686ee720877c4ac53. Existing signed acceptance and notification visibility source candidate are separate and unchanged; this is not a public version, signed artifact or release claim.
+
+新建食谱草稿增加「第 N 步上移／下移」明确按钮，首尾边界禁用，两个独立 48dp 点击目标，不需要拖动。粘贴自动拆分后或手动录入后可调整顺序，不删除／重新输入标题、备注、精确时长（含解析得到的非整分钟秒数）。仅内存草稿，现有手动保存事务仍按最终列表顺序写入模板，已保存食谱、活动烹饪实例、计时／提醒服务、备份、数据库 schema、签名、包名、网络与权限均不增加或修改。不是已保存食谱编辑器或计时／火灾安全保证。
+
+原 VM 的位置索引操作不直接暴露为移动按钮；单一不可变 draft frame 将整草稿代际与列表绑定。每次替换／清空／粘贴／成功保存撤销旧代际；列表移动、编辑、删除保留代际、原临时 orderNo 和字段内容。新手动条目严格使用不复用的负临时 ID，整个代际保持下一个分配位，删除／屏幕重建不重用，Int.MIN 之后拒绝。列表结构变化另换精确顺序令牌（字段编辑不更换），移动只允许当前代际、当前顺序令牌、唯一源、唯一相邻目标和原方向，旧顺序（包括 A→B→A）／旧序号／不再相邻／重复／缺失／无效身份均不产生动作；编辑／删除也绑定目标身份且不能改写身份。Compose LazyColumn 外层 Bundle 兼容键为代际序号加临时身份，不以显示序号或 id=0 作为身份，非法身份列表采用唯一安全后备键并阻止修改／保存。关闭／退出旧 editor lifetime 不再接受回调，粘贴保留原精确预览快照及其目标代际。待手动新增的滚动请求改为同代际身份并在移动／删除／替换时撤销，保存入口再次检查当前代际和草稿；迟来的成功显示不清除不同代际。正常保存路径仍通过原 writer admission，不添加自动保存或真实用户数据。
+
+V1 独立源码审核发现 Kotlin List 接口的 toList 背后可能仍是可强制转换修改的集合；V2 通过独立 ArrayList 副本加 Collections.unmodifiableList 限制直接／强制转换／迭代器／子列表的变更，不允许绕过顺序令牌。原保存仍是明确用户操作，旧 VM writer 可能跨屏幕重建完成；原 UI saving 是非保存态，重复明确保存的既有风险并未由本功能新增或解决，不主张写入排他、全局去重或事务新保证。另一个 V1 审核发现旧放弃确认回调未校验 lifetime／确认实例／草稿代际，可能关闭后来打开的编辑器；V2 用精确一次确认对象及其 editor lifetime、当前代际进行确认与关闭双重校验，替换时只撤销旧确认而不关闭当前页，同代际新确认也不允许旧回调。新增 9 项 JVM 源码测试覆盖输入别名和公布列表不可修改、过期放弃确认／新 editor／代际、相邻移动／精确字段／键、边界与过期邻居、移动后按身份编辑删除、整草稿替换和不同 VM、手动身份不复用及溢出、非法身份及后备键、editor lifetime。正式 Kotlin 编译、JVM 执行、实际 Compose 窄屏 240/320dp、2x 字体、中文／英文、IME／焦点及真实隔离 Room 事务／烹饪快照验收仍待进行；源码测试存在不等于已运行。未修改远端或签名草稿。研究证据： [Tandoor workflow discussion](https://github.com/TandoorRecipes/recipes/discussions/1763)、 [Mealie client editor](https://github.com/Walfrosch92/Mealie-Recipes-APP)、 [Android Compose lazy-list keys](https://developer.android.com/develop/ui/compose/lists) 和 [Android accessibility](https://developer.android.com/develop/ui/compose/accessibility/api-defaults)。

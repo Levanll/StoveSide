@@ -25,6 +25,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,10 +45,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,6 +72,10 @@ import kotlinx.coroutines.launch
 import cn.levanll.stoveside.data.entity.Recipe
 import cn.levanll.stoveside.domain.RecipeParser
 import cn.levanll.stoveside.domain.RecipePasteSession
+import cn.levanll.stoveside.domain.RecipeDraftEditorLifetime
+import cn.levanll.stoveside.domain.RecipeDraftDiscardConfirmation
+import cn.levanll.stoveside.domain.RecipeDraftGeneration
+import cn.levanll.stoveside.domain.RecipeDraftTarget
 import cn.levanll.stoveside.data.entity.Step
 import cn.levanll.stoveside.i18n.I18n
 import cn.levanll.stoveside.ui.StoveViewModel
@@ -87,63 +93,93 @@ fun RecipeEditorScreen(
     onClose: () -> Unit,
     onSaved: (Recipe) -> Unit,
 ) {
-    val draft by vm.draft.collectAsState()
-    val canSaveDraft = hasMeaningfulRecipeStep(draft)
+    // Freeze one frame per composition; old lazy key providers must never
+    // index a newly published frame while holding the old list.
+    val draftFrame = vm.draft.collectAsState().value
+    val draft = draftFrame.steps
+    val canSaveDraft = draftFrame.valid && hasMeaningfulRecipeStep(draft)
+    val lifetime = remember(vm) { RecipeDraftEditorLifetime() }
+    DisposableEffect(lifetime) { onDispose { lifetime.retire() } }
     var name by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var pasteSession by remember { mutableStateOf<RecipePasteSession?>(null) }
-    var appliedPasteGeneration by remember { mutableStateOf(0L) }
-    var confirmingDiscard by remember { mutableStateOf(false) }
+    var pasteOwner by remember { mutableStateOf<RecipeDraftGeneration?>(null) }
+    var discardConfirmation by remember { mutableStateOf<RecipeDraftDiscardConfirmation?>(null) }
     val saveScope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     var showSaveRejected by remember { mutableStateOf(false) }
     var acceptingSaveResult by remember { mutableStateOf(true) }
     val stepListState = rememberLazyListState()
-    var pendingManualStepIndex by remember { mutableStateOf<Int?>(null) }
-    var nextManualOrderNo by remember { mutableStateOf(-1L) }
+    var pendingManualStep by remember { mutableStateOf<RecipeDraftTarget?>(null) }
 
-    LaunchedEffect(pendingManualStepIndex, draft.size) {
-        val stepIndex = pendingManualStepIndex ?: return@LaunchedEffect
-        if (stepIndex >= draft.size) return@LaunchedEffect
+    LaunchedEffect(pendingManualStep, draftFrame) {
+        val target = pendingManualStep ?: return@LaunchedEffect
+        val stepIndex = draftFrame.indexOf(target)
+        if (stepIndex < 0) {
+            if (pendingManualStep == target) pendingManualStep = null
+            return@LaunchedEffect
+        }
         val listIndex = RECIPE_EDITOR_HEADER_ITEMS + stepIndex
         snapshotFlow { stepListState.layoutInfo.totalItemsCount }.first { it > listIndex }
-        if (pendingManualStepIndex != stepIndex) return@LaunchedEffect
+        if (!lifetime.active || pendingManualStep != target || vm.draft.value.indexOf(target) != stepIndex) return@LaunchedEffect
         stepListState.scrollToItem(listIndex)
-        if (pendingManualStepIndex == stepIndex) pendingManualStepIndex = null
+        if (pendingManualStep == target) pendingManualStep = null
     }
 
-    fun canEditNow() = !saving && acceptingSaveResult
+    fun canEditNow() = lifetime.active && !saving && acceptingSaveResult
+    fun canEditStep(target: RecipeDraftTarget) = canEditNow() && pasteSession == null &&
+        discardConfirmation == null && vm.draft.value.indexOf(target) >= 0
 
-    fun closeEditor() {
+    fun closeEditor(expected: RecipeDraftGeneration) {
+        if (!canEditNow() || vm.draft.value.generation !== expected || discardConfirmation != null) return
+        lifetime.retire()
         acceptingSaveResult = false
         onClose()
     }
 
     fun requestClose() {
-        if (saving || !acceptingSaveResult) return
-        if (name.isNotEmpty() || note.isNotEmpty() || vm.draft.value.isNotEmpty()) {
-            confirmingDiscard = true
+        if (!canEditNow() || discardConfirmation != null || pasteSession != null) return
+        val current = vm.draft.value
+        if (current.generation !== draftFrame.generation) return
+        if (name.isNotEmpty() || note.isNotEmpty() || current.steps.isNotEmpty()) {
+            discardConfirmation = RecipeDraftDiscardConfirmation(lifetime, current.generation)
         } else {
-            closeEditor()
+            closeEditor(current.generation)
         }
     }
 
-    BackHandler(enabled = pasteSession == null && !confirmingDiscard, onBack = ::requestClose)
+    // A whole-draft replacement retires an obsolete confirmation without
+    // closing the editor. The retained old closure must never close a new
+    // editor or a new confirmation, even if an ordinal/token looks equal.
+    LaunchedEffect(draftFrame.generation, discardConfirmation) {
+        val current = discardConfirmation ?: return@LaunchedEffect
+        if (!current.isCurrent(discardConfirmation, lifetime, vm.draft.value.generation)) {
+            if (discardConfirmation === current) discardConfirmation = null
+        }
+    }
+    BackHandler(enabled = pasteSession == null && discardConfirmation == null, onBack = ::requestClose)
 
-    if (confirmingDiscard) {
+    discardConfirmation?.let { opening ->
+        fun isCurrentOpening(): Boolean = canEditNow() &&
+            opening.isCurrent(discardConfirmation, lifetime, vm.draft.value.generation)
+        fun dismissSameOpening() {
+            if (isCurrentOpening()) discardConfirmation = null
+        }
         AlertDialog(
-            onDismissRequest = { confirmingDiscard = false },
+            onDismissRequest = ::dismissSameOpening,
             title = { Text(I18n.t("放弃未保存的食谱？", "Discard unsaved recipe?")) },
             text = { Text(I18n.t("如果离开，未保存的草稿不会保留。", "If you leave, the unsaved draft won’t be kept.")) },
             dismissButton = {
-                TextButton(onClick = { confirmingDiscard = false }) {
+                TextButton(onClick = ::dismissSameOpening) {
                     Text(I18n.t("继续编辑", "Keep editing"))
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    confirmingDiscard = false
-                    closeEditor()
+                    if (isCurrentOpening()) {
+                        discardConfirmation = null
+                        closeEditor(opening.generation)
+                    }
                 }) {
                     Text(I18n.t("放弃草稿", "Discard draft"))
                 }
@@ -164,15 +200,19 @@ fun RecipeEditorScreen(
                     actions = {
                         TextButton(
                             onClick = {
-                                if (saving || !acceptingSaveResult || pasteSession != null ||
-                                    confirmingDiscard || !hasMeaningfulRecipeStep(vm.draft.value)
+                                val current = vm.draft.value
+                                if (!canEditNow() || pasteSession != null || discardConfirmation != null ||
+                                    current.generation !== draftFrame.generation || !current.valid ||
+                                    !hasMeaningfulRecipeStep(current.steps)
                                 ) return@TextButton
                                 saving = true
                                 showSaveRejected = false
                                 val recipe = Recipe(name = name.ifBlank { I18n.t("未命名食谱", "Untitled") }, note = note)
                                 vm.saveRecipe(
+                                    current.generation,
                                     recipe,
-                                    canApplyEditorResult = { acceptingSaveResult && saveScope.isActive },
+                                    canApplyEditorResult = { lifetime.active && acceptingSaveResult && saveScope.isActive &&
+                                        vm.draft.value.generation === current.generation },
                                     onNewRecipeConstraintRejected = {
                                         saving = false
                                         showSaveRejected = true
@@ -182,6 +222,7 @@ fun RecipeEditorScreen(
                                         showSaveRejected = true
                                     },
                                 ) {
+                                    lifetime.retire()
                                     acceptingSaveResult = false
                                     onSaved(recipe)
                                 }
@@ -194,7 +235,10 @@ fun RecipeEditorScreen(
                 )
                 if (draft.isNotEmpty() && !canSaveDraft && !saving) {
                     Text(
-                        I18n.t(
+                        if (!draftFrame.valid) I18n.t(
+                            "草稿步骤标识未确认，暂不允许修改或保存。可重新粘贴或放弃草稿。",
+                            "Draft step identities are unconfirmed. Editing and saving are held. Paste again or discard the draft.",
+                        ) else I18n.t(
                             "请为至少一个步骤填写内容、备注或大于零的时长。",
                             "Add a title, note, or positive duration to at least one step.",
                         ),
@@ -240,20 +284,18 @@ fun RecipeEditorScreen(
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(enabled = !saving, onClick = { if (canEditNow()) pasteSession = RecipePasteSession() }) {
+                    OutlinedButton(enabled = !saving, onClick = {
+                        if (canEditNow() && pasteSession == null && discardConfirmation == null &&
+                            vm.draft.value.generation === draftFrame.generation) {
+                            pasteOwner = draftFrame.generation
+                            pasteSession = RecipePasteSession()
+                        }
+                    }) {
                         Text(I18n.t("粘贴菜谱自动拆分", "Paste & auto-split"))
                     }
-                    OutlinedButton(enabled = !saving, onClick = {
-                        if (!canEditNow()) return@OutlinedButton
-                        val currentSteps = vm.draft.value
-                        val smallestOrderNo = currentSteps.minOfOrNull { it.orderNo }?.toLong() ?: 0L
-                        // Keep temporary manual identities below every current step, even after recreation.
-                        val manualOrderNo = minOf(nextManualOrderNo, smallestOrderNo - 1L)
-                        if (manualOrderNo < Int.MIN_VALUE.toLong()) return@OutlinedButton
-                        val newIndex = currentSteps.size
-                        vm.addDraftStep(Step(recipeId = 0, orderNo = manualOrderNo.toInt(), title = "", durationSec = 0))
-                        nextManualOrderNo = manualOrderNo - 1L
-                        pendingManualStepIndex = newIndex
+                    OutlinedButton(enabled = !saving && draftFrame.canAddManual, onClick = {
+                        if (!canEditNow() || pasteSession != null || discardConfirmation != null) return@OutlinedButton
+                        vm.addManualDraftStep(draftFrame.generation)?.let { pendingManualStep = it }
                     }) {
                         Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -262,25 +304,33 @@ fun RecipeEditorScreen(
                 }
             }
 
-            itemsIndexed(draft) { index, step ->
-                val generation = appliedPasteGeneration
-                key(generation) {
-                    StepEditorCard(
-                        step = step,
-                        displayOrdinal = index + 1,
-                        enabled = !saving,
-                        canEditNow = ::canEditNow,
-                        onChange = { transform ->
-                            if (canEditNow() && generation == appliedPasteGeneration) vm.updateDraftStep(index, transform)
-                        },
-                        onDelete = {
-                            if (canEditNow() && generation == appliedPasteGeneration) {
-                                pendingManualStepIndex = null
-                                vm.removeDraftStep(index)
-                            }
-                        },
-                    )
+            itemsIndexed(draft, key = { index, _ -> draftFrame.itemKey(index) }) { index, step ->
+                val target = draftFrame.target(step.orderNo)
+                val previous = draft.getOrNull(index - 1)?.let { draftFrame.target(it.orderNo) }
+                val next = draft.getOrNull(index + 1)?.let { draftFrame.target(it.orderNo) }
+                fun move(neighbor: RecipeDraftTarget?, direction: Int) {
+                    if (neighbor != null && canEditStep(target)) {
+                        pendingManualStep = null
+                        vm.moveDraftStep(draftFrame.order, target, neighbor, direction)
+                    }
                 }
+                StepEditorCard(
+                    step = step,
+                    displayOrdinal = index + 1,
+                    enabled = !saving && draftFrame.valid,
+                    canEditNow = { canEditStep(target) },
+                    onChange = { transform ->
+                        if (canEditStep(target)) vm.updateDraftStep(target, transform)
+                    },
+                    onDelete = {
+                        if (canEditStep(target)) {
+                            pendingManualStep = null
+                            vm.removeDraftStep(target)
+                        }
+                    },
+                    onMoveUp = previous?.let { neighbor -> { move(neighbor, -1) } },
+                    onMoveDown = next?.let { neighbor -> { move(neighbor, 1) } },
+                )
             }
 
             if (draft.isEmpty()) {
@@ -298,7 +348,10 @@ fun RecipeEditorScreen(
             val displayedPreview = opening.preview
             ModalBottomSheet(
                 onDismissRequest = {
-                    if (pasteSession?.isSameOpening(opening) == true) pasteSession = null
+                    if (pasteSession?.isSameOpening(opening) == true) {
+                        pasteSession = null
+                        pasteOwner = null
+                    }
                 },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 // 弹层自带 IME 处理，粘贴框独占一屏，最下方文字不会再被键盘盖住
@@ -320,13 +373,15 @@ fun RecipeEditorScreen(
                         }
                     },
                     onUse = {
-                        pasteSession.takeIf { canEditNow() }?.takeIf { it.isSameOpening(opening) }
+                        val owner = pasteOwner
+                        pasteSession.takeIf { canEditNow() && discardConfirmation == null }?.takeIf { it.isSameOpening(opening) }
                             ?.recipeFor(displayedPreview)?.let { recipe ->
-                                if (name.isBlank()) name = recipe.name
-                                appliedPasteGeneration += 1
-                                pendingManualStepIndex = null
-                                vm.applyPreview(recipe)
-                                pasteSession = null
+                                if (owner != null && vm.applyPreview(owner, recipe)) {
+                                    if (name.isBlank()) name = recipe.name
+                                    pendingManualStep = null
+                                    pasteSession = null
+                                    pasteOwner = null
+                                }
                             }
                     },
                 )
@@ -429,6 +484,8 @@ private fun StepEditorCard(
     canEditNow: () -> Boolean,
     onChange: ((Step) -> Step) -> Unit,
     onDelete: () -> Unit,
+    onMoveUp: (() -> Unit)?,
+    onMoveDown: (() -> Unit)?,
 ) {
     var title by remember(step.id, step.orderNo) { mutableStateOf(step.title) }
     var minutes by remember(step.id, step.orderNo) { mutableStateOf(if (step.durationSec > 0) (step.durationSec / 60).toString() else "") }
@@ -453,6 +510,20 @@ private fun StepEditorCard(
                         I18n.t("删除第${displayOrdinal}步", "Delete step $displayOrdinal"),
                         Modifier.size(16.dp),
                     )
+                }
+            }
+            // Separate compact movement row keeps the existing heading/delete
+            // and editable fields reachable even at narrow width/large font.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconButton(onClick = { onMoveUp?.invoke() }, enabled = enabled && onMoveUp != null,
+                    modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.KeyboardArrowUp,
+                        I18n.t("第${displayOrdinal}步上移", "Move step $displayOrdinal up"))
+                }
+                IconButton(onClick = { onMoveDown?.invoke() }, enabled = enabled && onMoveDown != null,
+                    modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.KeyboardArrowDown,
+                        I18n.t("第${displayOrdinal}步下移", "Move step $displayOrdinal down"))
                 }
             }
             OutlinedTextField(
