@@ -1,0 +1,203 @@
+name: QA StoveSide original v1.0.10 minimal owned typed upgrade V8 exact note owner once
+on:
+  push:
+    branches:
+      - qa/stove-original-v110-minimal-owned-typed-upgrade-v8-note-owner-once-20261231
+permissions: {}
+concurrency:
+  group: stove-original-v110-minimal-owned-typed-upgrade-v8-note-owner-once
+  cancel-in-progress: false
+jobs:
+  upgrade:
+    if: github.repository == 'Levanll/StoveSide' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      contents: write
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_SYSTEM: /dev/null
+    steps:
+      - name: Anonymous exact source checkout and preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(date -u +%s)" -ge 1798692660
+          test "$GITHUB_REPOSITORY" = Levanll/StoveSide
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/qa/stove-original-v110-minimal-owned-typed-upgrade-v8-note-owner-once-20261231
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(id -u)" != 0
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          base=0b78f93637decdaea8a752a14543fa6a9c0daa61
+          test -z "$(ls -A)"
+          git init --quiet
+          git remote add origin https://github.com/Levanll/StoveSide.git
+          git -c credential.helper= fetch --quiet --no-tags --depth=2 origin "$GITHUB_SHA"
+          git checkout --quiet --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git rev-parse "$base^{tree}")" = 2a8038fb91b07e95ce7c868686ee720877c4ac53
+          status="$(git status --porcelain)"
+          test -z "$status"
+          changed="$(git diff --name-status "$base" HEAD)"
+          test "$changed" = "$(printf 'A\t.github/workflows/qa-stove-minimal-owned-original-upgrade-once.yml\nA\tscripts/qa_stove_direct_fetch.py\nA\tscripts/qa_stove_direct_guest.py\nA\tscripts/qa_stove_direct_typed.py\nA\tscripts/qa_stove_googleapi_focus_observation.py\nA\tscripts/qa_stove_googleapi_root_response.py\nA\tscripts/qa_stove_minimal_owned_fixture.json\nA\tscripts/qa_stove_minimal_owned_host.sh\nA\tscripts/qa_stove_minimal_owned_upgrade.py\nA\tscripts/qa_stove_signed_draft_admission_diagnostic.py\nA\tscripts/qa_stove_signed_rate_limit_preflight.py')"
+          test "$(git hash-object scripts/qa_stove_direct_fetch.py)" = 27ab62a2ff5d4986698ec4408c9e67b18ed2f7f3
+          test "$(git hash-object scripts/qa_stove_direct_guest.py)" = 21db662ba32d21951e8d3cf7ea7f8bf07eedc5cc
+          test "$(git hash-object scripts/qa_stove_direct_typed.py)" = 1342c9b3c44978ae0fb914d4f532e8f74021c894
+          test "$(git hash-object scripts/qa_stove_googleapi_focus_observation.py)" = 664f0bb5cabd2278a17ca6fa684d484954fb82d2
+          test "$(git hash-object scripts/qa_stove_googleapi_root_response.py)" = 423bf7ca78a9e5488059b95d93d658f579d800ed
+          test "$(git hash-object scripts/qa_stove_signed_draft_admission_diagnostic.py)" = 59f46797544d4d14a4b51f7a89653d91e2281dd6
+          test "$(git hash-object scripts/qa_stove_signed_rate_limit_preflight.py)" = 73219b24297ac8189ac26ef0b0e3b7a10ec4d192
+          test "$(git hash-object scripts/qa_stove_minimal_owned_upgrade.py)" = 9f81db4b2ac29156d16d706b4693f1fb8e37902c
+          test "$(git hash-object scripts/qa_stove_minimal_owned_host.sh)" = ff512cd07ffe11a9dc22c41be2ed198a82224672
+          test "$(git hash-object scripts/qa_stove_minimal_owned_fixture.json)" = 83482d1e41bcbbdf068ac3b948ed12ab744736d5
+          test ! -e keystore/keystore.properties && test ! -L keystore/keystore.properties
+          test ! -e keystore/release.jks && test ! -L keystore/release.jks
+          bash -n scripts/qa_stove_minimal_owned_host.sh
+          python3 - <<'PY'
+          import ast,json,sys
+          from pathlib import Path
+          for f in Path("scripts").glob("qa_stove*.py"):
+              ast.parse(f.read_bytes())
+          sys.path.insert(0,"scripts")
+          import qa_stove_minimal_owned_upgrade as q
+          q.fixture_pins(json.loads(Path("scripts/qa_stove_minimal_owned_fixture.json").read_text(encoding="utf-8")))
+          q.warning_self_test()
+          q.g.back_query_scope_source_self_test()
+          q.no_choice_self_test()
+          q.note_owner_self_test()
+          PY
+          python3 scripts/qa_stove_direct_fetch.py self-test
+          python3 scripts/qa_stove_signed_rate_limit_preflight.py self-test
+          status="$(git status --porcelain)"
+          test -z "$status"
+          echo STOVE_MINIMAL_SOURCE=PASS
+      - name: Check documented anonymous core allowance after recovery window
+        id: rate
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/qa_stove_signed_rate_limit_preflight.py check
+      - name: Exact GET-only private signed draft staging
+        id: stage
+        timeout-minutes: 9
+        shell: bash
+        env:
+          QA_READ_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/qa_stove_direct_fetch.py fetch
+      - name: Install pinned stock AOSP API34 r4 image
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is unavailable}}"
+          sdkmanager=""
+          for d in "$sdk_root/cmdline-tools/latest/bin" "$sdk_root/cmdline-tools/12.0/bin" "$sdk_root/tools/bin"; do
+            if [[ -x "$d/sdkmanager" && -x "$d/avdmanager" ]]; then sdkmanager="$d/sdkmanager"; break; fi
+          done
+          if [[ -z "$sdkmanager" ]]; then echo ANDROID_CMDLINE_TOOLS_MISSING; exit 1; fi
+          dirname -- "$sdkmanager" >> "$GITHUB_PATH"
+          # Public official repository metadata, pinned known stable image.
+          if timeout 30s curl --max-filesize 4194304 --proto '=https' --proto-redir '=https' -fsSL https://dl.google.com/android/repository/sys-img/android/sys-img2-1.xml | python3 -c 'import sys,xml.etree.ElementTree as E;r=E.fromstring(sys.stdin.buffer.read());p=[n for n in r.iter("remotePackage") if n.attrib.get("path")=="system-images;android-34;default;x86_64"];assert len(p)==1;p=p[0];assert p.findtext("revision/major")=="4";assert p.find("channelRef").attrib["ref"]=="channel-0";assert p.findtext("archives/archive/complete/url")=="x86_64-34_r04.zip" and p.findtext("archives/archive/complete/size")=="720747116" and p.findtext("archives/archive/complete/checksum")=="5f6a249f9bc3b1b4c459b13ce2eb646c9680bed1"' ; then
+            echo STOVE_OLD_DISCOVERY_REPOSITORY_REV4=PASS
+          else
+            echo STOVE_OLD_DISCOVERY_REPOSITORY_REV4=HOLD
+            exit 2
+          fi
+          if timeout 8m "$sdkmanager" --sdk_root="$sdk_root" --install emulator platform-tools 'system-images;android-34;default;x86_64' </dev/null; then
+            echo STOVE_OLD_DISCOVERY_SDKMANAGER_EXIT=0
+          else
+            rc=$?
+            printf 'STOVE_OLD_DISCOVERY_SDKMANAGER_EXIT=%s\n' "$rc"
+            exit "$rc"
+          fi
+          image="$sdk_root/system-images/android-34/default/x86_64"
+          # Official r04 archive embedded source.properties is literally revision2;
+          # installed SDK package-manager generated package.xml must be rev4.
+          # Require both independent identities, not an either-revision fallback.
+          python3 - "$image" <<'PY'
+          import hashlib, pathlib, stat, sys, xml.etree.ElementTree as E
+          stage="IMAGE_DIRECTORY"
+          def receipt(name): print("STOVE_OLD_DISCOVERY_"+name+"=PASS",flush=True)
+          def need(ok):
+              if not ok: raise ValueError("image gate")
+          def file(name,cap=None):
+              p=image/name
+              st=p.lstat()
+              need(stat.S_ISREG(st.st_mode) and st.st_size>0 and p.resolve().parent==image.resolve())
+              if cap is None:return None
+              need(st.st_size<=cap)
+              with p.open("rb") as f:b=f.read(cap+1)
+              need(len(b)==st.st_size and len(b)<=cap)
+              return b
+          def local(tag):return tag.rsplit("}",1)[-1]
+          def direct(e,name):
+              found=[x for x in e if local(x.tag)==name]
+              need(len(found)==1)
+              return found[0]
+          try:
+              image=pathlib.Path(sys.argv[1])
+              need(stat.S_ISDIR(image.lstat().st_mode) and image.name=="x86_64" and image.parent.name=="default")
+              receipt(stage)
+              stage="SOURCE_PROPERTIES_FILE"
+              props=file("source.properties",4096)
+              receipt(stage)
+              stage="PACKAGE_XML_FILE"
+              package=file("package.xml",65536)
+              receipt(stage)
+              stage="SYSTEM_IMG_FILE"
+              file("system.img")
+              receipt(stage)
+              stage="EMBEDDED_PROPERTIES"
+              # Independently observed official zip central entry, exact SHA256.
+              need(len(props)==319 and hashlib.sha256(props).hexdigest()=="6190262d3fc559151f9bb28977c4e69166e60ad6f10935b03d7296fc36af5d65")
+              values={}
+              for line in props.decode("ascii").splitlines():
+                  k,sep,v=line.partition("=")
+                  need(sep=="=" and k not in values)
+                  values[k]=v
+              need(values=={"Pkg.Desc":"Android SDK System Image","Pkg.UserSrc":"false","Pkg.Revision":"2",
+                   "Pkg.Dependencies":"emulator#29.1.11","AndroidVersion.ApiLevel":"34",
+                   "AndroidVersion.ExtensionLevel":"7","AndroidVersion.IsBaseSdk":"true",
+                   "SystemImage.Abi":"x86_64","SystemImage.GpuSupport":"true",
+                   "SystemImage.TagId":"default","SystemImage.TagDisplay":"Default Android System Image"})
+              receipt(stage)
+              stage="SDK_PACKAGE_XML"
+              root=E.fromstring(package)
+              p=direct(root,"localPackage")
+              need(p.attrib.get("path")=="system-images;android-34;default;x86_64")
+              revision=direct(p,"revision")
+              need(direct(revision,"major").text=="4")
+              rest=[(local(x.tag),x.text) for x in revision if local(x.tag)!="major"]
+              need(len({k for k,v in rest})==len(rest) and all(k in ("minor","micro") and v=="0" for k,v in rest))
+              receipt(stage)
+          except Exception:
+              print("STOVE_OLD_DISCOVERY_"+stage+"=HOLD",flush=True)
+              sys.exit(2)
+          PY
+          echo STOVE_OLD_DISCOVERY_OFFICIAL_IMAGE_PIN=PASS
+      - name: Fresh owned synthetic original signed continuity
+        id: guest
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/qa_stove_direct_fetch.py verify
+          root="$RUNNER_TEMP/stove-direct-signed-transport"
+          bash scripts/qa_stove_minimal_owned_host.sh "$root/old.apk" "$root/signed.apk" scripts/qa_stove_minimal_owned_fixture.json
+      - name: Exact private transport cleanup
+        if: ${{ always() && steps.stage.outcome != 'skipped' }}
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/qa_stove_direct_fetch.py cleanup
