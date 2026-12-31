@@ -7,10 +7,10 @@
 [![Compose](https://img.shields.io/badge/Compose-BOM%202024.06-4285F4?style=flat-square&logo=jetpackcompose)](https://developer.android.com/jetpack/compose)
 [![Room](https://img.shields.io/badge/Room-2.6.1-3DDC84?style=flat-square)](https://developer.android.com/training/data-storage/room)
 [![minSdk](https://img.shields.io/badge/minSdk-24-3DDC84?style=flat-square&logo=android)](https://developer.android.com/about/versions/nougat)
-[![APK](https://img.shields.io/badge/APK-9.6%20MB-success?style=flat-square)](https://github.com/Levanll/StoveSide/releases/latest)
+[![APK](https://img.shields.io/badge/APK-10.1%20MiB-success?style=flat-square)](https://github.com/Levanll/StoveSide/releases/latest)
 [![i18n](https://img.shields.io/badge/i18n-%E4%B8%AD%E6%96%87%20%7C%20English-C96F4A?style=flat-square)](#)
 
-> **Original-package 1.0.10 candidate (versionCode 11), not published.** Releases remains the source for the currently available official APK. Keep the existing `cn.levanll.stoveside` application and data; update only after the new APK has been signed with the verified original certificate, passed in-place upgrade validation and been published. Do not uninstall or clear data. Historical Next uses a different package and does not migrate data automatically.
+> **Original-package stable 1.0.10 (versionCode 11) is released.** The original `cn.levanll.stoveside` package and official signer are retained. An isolated Android 14 synthetic fixture passed same-UID in-place upgrade from 1.0.7 to 1.0.10, data retention, one cooking-note edit and restart. Install over the original app; do not uninstall or clear data. Separate Next installations are not migrated automatically. No guarantee for all devices, arbitrary recovery, actual alarm delivery, online update, download or installer success. Download from the [official Release](https://github.com/Levanll/StoveSide/releases/tag/v1.0.10) and verify against `SHA256SUMS`.
 
 [中文](README.md) ｜ **English** ｜ **[Website](https://levanll.github.io/StoveSide/en/)** ｜ [Releases](https://github.com/Levanll/StoveSide/releases)
 
@@ -65,7 +65,7 @@ Go to **Cooking** and tap a recipe pill at the top (or ▶ on a card). Every tap
 ### Requirements
 
 - Android 7.0 (API 24) or newer
-- About 9.6 MB; works fully offline (only "Check for updates" needs the network)
+- About 10.1 MiB; works fully offline (only "Check for updates" needs the network)
 
 ---
 
@@ -148,7 +148,7 @@ cooking-timer/
 | Serialization | Gson (backup format) |
 | Package | `cn.levanll.stoveside` |
 | minSdk / targetSdk | 24 / 34 |
-| Original-package source candidate | 1.0.10 (versionCode 11, not published) |
+| Original-package stable release | 1.0.10 (versionCode 11, original official signer) |
 
 ## Build from source
 
@@ -179,7 +179,7 @@ The build always produces `app-release-unsigned.apk` and Gradle does not read si
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md). The [1.0.10 candidate notes](notes/v1.0.10.md) describe changes still awaiting release validation.
+See [CHANGELOG.md](CHANGELOG.md) and the [1.0.10 release notes](notes/v1.0.10.md).
 
 ## Docs
 

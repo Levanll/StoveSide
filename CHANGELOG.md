@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+## [1.0.10] - 2026-12-31
+
+### Changed · 变更
+
+- 食谱新建入口、只读步骤总览和烹饪备注展示改进；精确处理倒计时小数秒与有歧义的粘贴时长。
+  Recipe creation, read-only step overview and cooking-note display improvements; correct fractional-second countdown display and preserve ambiguous pasted durations.
+- 原包名 `cn.levanll.stoveside` 与原正式签名保留。Android 14 隔离合成环境实测 1.0.7 → 1.0.10 同 UID 覆盖升级、数据保留、一次烹饪备注编辑及重启通过；直接覆盖安装原包，不卸载或清除数据，独立 Next 不自动迁移。不保证所有设备、任意恢复、真实计时提醒交付、在线更新、下载或系统安装。
+  The original `cn.levanll.stoveside` package and official signer are retained. An isolated Android 14 synthetic fixture passed same-UID in-place upgrade from 1.0.7 to 1.0.10, data retention, one cooking-note edit and restart. Install over the original app; do not uninstall or clear data. Separate Next installations are not migrated automatically. No guarantee for all devices, arbitrary recovery, actual alarm delivery, online update, download or installer success.
+
 ## [1.0.7] - 2026-11-22
 
 ### Fixed · 修复
@@ -127,7 +136,8 @@ README / About / Release 排版对齐 `Levanll/InventoryLedger` 的既有约定�
 - 应用内更新依赖 GitHub Releases 的发布产物。
   In-app updates rely on the assets published in GitHub Releases.
 
-[Unreleased]: https://github.com/Levanll/StoveSide/compare/v1.0.7...HEAD
+[Unreleased]: https://github.com/Levanll/StoveSide/compare/v1.0.10...HEAD
+[1.0.10]: https://github.com/Levanll/StoveSide/releases/tag/v1.0.10
 [1.0.7]: https://github.com/Levanll/StoveSide/releases/tag/v1.0.7
 [1.0.6]: https://github.com/Levanll/StoveSide/releases/tag/v1.0.6
 [1.0.5]: https://github.com/Levanll/StoveSide/releases/tag/v1.0.5
