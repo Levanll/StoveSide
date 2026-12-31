@@ -7,10 +7,10 @@
 [![Compose](https://img.shields.io/badge/Compose-BOM%202024.06-4285F4?style=flat-square&logo=jetpackcompose)](https://developer.android.com/jetpack/compose)
 [![Room](https://img.shields.io/badge/Room-2.6.1-3DDC84?style=flat-square)](https://developer.android.com/training/data-storage/room)
 [![minSdk](https://img.shields.io/badge/minSdk-24-3DDC84?style=flat-square&logo=android)](https://developer.android.com/about/versions/nougat)
-[![APK](https://img.shields.io/badge/APK-9.6%20MB-success?style=flat-square)](https://github.com/Levanll/StoveSide/releases/latest)
+[![APK](https://img.shields.io/badge/APK-10.1%20MiB-success?style=flat-square)](https://github.com/Levanll/StoveSide/releases/latest)
 [![i18n](https://img.shields.io/badge/i18n-%E4%B8%AD%E6%96%87%20%7C%20English-C96F4A?style=flat-square)](#)
 
-> **原包名 1.0.10 候选（versionCode 11），尚未发布。** 当前官方可下载版本仍以 Releases 为准。保留原 `cn.levanll.stoveside` 与其数据；只有新 APK 经原正式证书签名和覆盖安装验收并正式发布后才更新，不卸载、不清除应用数据。历史 Next 是不同包名，不会自动迁移数据。
+> **原包名 1.0.10 正式版（versionCode 11）已发布。** 原包名 `cn.levanll.stoveside` 与原正式签名保留。Android 14 隔离合成环境实测 1.0.7 → 1.0.10 同 UID 覆盖升级、数据保留、一次烹饪备注编辑及重启通过；直接覆盖安装原包，不卸载或清除数据，独立 Next 不自动迁移。不保证所有设备、任意恢复、真实计时提醒交付、在线更新、下载或系统安装。 从 [正式 Release](https://github.com/Levanll/StoveSide/releases/tag/v1.0.10) 下载并核对 `SHA256SUMS`。
 
 **中文** ｜ [English](README_EN.md) ｜ **[官方网站](https://levanll.github.io/StoveSide/)** ｜ [Releases](https://github.com/Levanll/StoveSide/releases)
 
@@ -67,7 +67,7 @@
 ### 系统要求
 
 - Android 7.0（API 24）及以上
-- 约 9.6 MB，无需联网即可使用（仅「检查更新」需要网络）
+- 约 10.1 MiB，无需联网即可使用（仅「检查更新」需要网络）
 
 ---
 
@@ -148,7 +148,7 @@ cooking-timer/
 | 序列化 | Gson（导出格式） |
 | 包名 | `cn.levanll.stoveside` |
 | minSdk / targetSdk | 24 / 34 |
-| 原包名源码候选 | 1.0.10（versionCode 11，未发布） |
+| 原包名正式版本 | 1.0.10（versionCode 11，原正式签名） |
 
 ## 从源码构建
 
@@ -179,7 +179,7 @@ gradle assembleRelease
 
 ## 版本记录
 
-见 [CHANGELOG.md](CHANGELOG.md)。候选变更见 [1.0.10 候选说明](notes/v1.0.10.md)，正式发布前仍需验收。
+见 [CHANGELOG.md](CHANGELOG.md) 和 [1.0.10 正式说明](notes/v1.0.10.md)。
 
 ## 文档
 
