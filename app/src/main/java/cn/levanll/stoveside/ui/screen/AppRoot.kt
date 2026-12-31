@@ -53,6 +53,7 @@ import cn.levanll.stoveside.ui.StepExtensionFeedback
 import cn.levanll.stoveside.ui.StepExtensionResult
 import cn.levanll.stoveside.ui.failureMessage
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 @Composable
@@ -146,7 +147,51 @@ fun AppRoot(vm: StoveViewModel) {
             owner?.lifecycle?.removeObserver(observer)
         }
     }
+    // A new non-saveable owner for every actual Cooking visit. A rapid
+    // 0 -> 1 -> 0 before recomposition cannot resurrect the previous vote.
+    var cookingAwakeVisit by remember(vm,activity,importUiEpoch) { mutableStateOf(Any()) }
+    val cookingAwake = remember(vm,activity,importUiEpoch,cookingAwakeVisit) { CookingAwakeSession() }
+    val awakeEpoch = importUiEpoch
+    fun cookingAwakeCurrent(): Boolean = activity != null && tab == 0 &&
+        vm.importUiEpoch.value === awakeEpoch && !activity.isFinishing && !activity.isDestroyed &&
+        activity.lifecycle.currentState == Lifecycle.State.RESUMED &&
+        !OriginalImportActor.busy.value && !StoveApp.instance.backupRuntime.updateHeld.value
+    DisposableEffect(cookingAwake,activity) {
+        val lifecycle = activity?.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> cookingAwake.setResumed(true)
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY ->
+                    cookingAwake.setResumed(false)
+                else -> Unit
+            }
+        }
+        lifecycle?.addObserver(observer)
+        cookingAwake.setResumed(lifecycle?.currentState == Lifecycle.State.RESUMED)
+        onDispose {
+            cookingAwake.retire()
+            lifecycle?.removeObserver(observer)
+        }
+    }
+    LaunchedEffect(vm,cookingAwake) {
+        vm.cooks.collect { current ->
+            cookingAwake.reconcile(current.filter { it.cook.status == "running" }.map { it.cook.id }.toSet(), ::cookingAwakeCurrent)
+        }
+    }
+    LaunchedEffect(vm,cookingAwake) {
+        vm.importUiEpoch.collect { if (it !== awakeEpoch) cookingAwake.retire() }
+    }
+    LaunchedEffect(cookingAwake) {
+        OriginalImportActor.busy.collect { if (it) cookingAwake.revoke() }
+    }
+    LaunchedEffect(cookingAwake) {
+        StoveApp.instance.backupRuntime.updateHeld.collect { if (it) cookingAwake.revoke() }
+    }
     fun selectTab(next:Int) {
+        if (tab == 0 && next != 0) {
+            cookingAwake.retire()
+            cookingAwakeVisit = Any()
+        }
         if(tab==2 && next!=2) retireUpdateVisit()
         if(tab==2 && next!=2) backupRoot?.let(OriginalImportActor::leaveSettingsBeforeNavigation)
         if(tab!=2 && next==2) backupVisit=Any()
@@ -238,14 +283,17 @@ fun AppRoot(vm: StoveViewModel) {
         },
     ) { pad ->
         key(importUiEpoch) { when (tab) {
-            0 -> CooksScreen(
+            0 -> key(cookingAwakeVisit) { CooksScreen(
                 vm = vm,
+                awake = cookingAwake,
+                awakeActivity = activity,
+                awakeCurrent = ::cookingAwakeCurrent,
                 onBrowseRecipes = { selectTab(1) },
                 onCookActionMessage = { message ->
                     if (rootScope.isActive) rootScope.launch { snackbars.showSnackbar(message) }
                 },
                 modifier = Modifier.padding(pad),
-            )
+            ) }
             1 -> RecipesScreen(
                 vm = vm,
                 search = recipeSearch,
