@@ -110,7 +110,7 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
         for key, value in (
             ("namespace", '"cn.levanll.stoveside"'),
             ("applicationId", '"cn.levanll.stoveside"'),
-            ("versionName", '"1.0.12"'), ("versionCode", "13"),
+            ("versionName", '"1.0.13"'), ("versionCode", "14"),
             ("compileSdk", "34"), ("minSdk", "24"), ("targetSdk", "34"),
             ("applicationIdSuffix", '".debug"'),
         ):
