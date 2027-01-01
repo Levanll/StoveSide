@@ -249,6 +249,15 @@ class OriginalDevelopmentGuardTest(unittest.TestCase):
             historical,intermediate = reviewed_runtime.get(name,(PRESERVED[name],PRESERVED[name]))
             self.assertEqual(intermediate,previous,name)
             reviewed_runtime[name]=(historical,new)
+        # Opt-in Cooking visit screen-on vote: AppRoot owns the exact visit/lifecycle
+        # binding only. Retain the complete reviewed export/updater lineage.
+        candidate_cooking_awake = {
+            "app/src/main/java/cn/levanll/stoveside/ui/screen/AppRoot.kt": ("cd7ef427b43dfab932b4ea0d752a19c5cd193453", "7c31daeeae81faa965479e4d048d40f204871622"),
+        }
+        for name,(previous,new) in candidate_cooking_awake.items():
+            historical,intermediate = reviewed_runtime.get(name,(PRESERVED[name],PRESERVED[name]))
+            self.assertEqual(intermediate,previous,name)
+            reviewed_runtime[name]=(historical,new)
         for name, expected in PRESERVED.items():
             if name in reviewed_runtime:
                 historical, reviewed = reviewed_runtime[name]

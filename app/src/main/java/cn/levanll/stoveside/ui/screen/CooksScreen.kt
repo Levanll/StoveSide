@@ -3,11 +3,14 @@ package cn.levanll.stoveside.ui.screen
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -42,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -67,6 +71,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
@@ -95,7 +102,15 @@ import kotlinx.coroutines.isActive
 private const val RECENT_RECIPE_LIMIT = 3
 
 @Composable
-fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, onCookActionMessage: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun CooksScreen(
+    vm: StoveViewModel,
+    onBrowseRecipes: () -> Unit,
+    onCookActionMessage: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    awake: CookingAwakeSession? = null,
+    awakeActivity: ComponentActivity? = null,
+    awakeCurrent: () -> Boolean = { false },
+) {
     val cooks by vm.cooks.collectAsState()
     val recipes by vm.recipes.collectAsState()
     val hasMoreRecipes = recipes.size > RECENT_RECIPE_LIMIT
@@ -174,8 +189,11 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, onCookActionMes
         }
     }
 
+    // The vote carrier lives outside the lazy list so recycling or scrolling
+    // its visible switch off screen does not silently release or reacquire it.
+    Column(modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.weight(1f).fillMaxWidth().testTag("cooking.awake.list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -188,6 +206,30 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, onCookActionMes
                         fontWeight = FontWeight.SemiBold,
                     )
                     CookingSessionTally(cooks.size)
+                }
+            }
+            if (awake != null && cooks.any { it.cook.status == "running" }) {
+                val ready = awake.ready && awakeCurrent()
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .testTag("cooking.awake.toggle")
+                            .toggleable(value = awake.active, enabled = ready || awake.active,
+                                role = Role.Switch, onValueChange = { requested ->
+                                    awake.request(requested, { vm.cooks.value.filter { it.cook.status == "running" }.map { it.cook.id }.toSet() }, awakeCurrent)
+                                }).padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(AnnotatedString(I18n.t("烹饪时保持屏幕亮起", "Keep screen on while cooking")),
+                            modifier = Modifier.testTag("cooking.awake.label"),
+                            style = MaterialTheme.typography.bodyLarge)
+                        Switch(checked = awake.active, onCheckedChange = null,
+                            enabled = ready || awake.active, modifier = Modifier.align(Alignment.End))
+                    }
+                    Text(AnnotatedString(I18n.t("仅本次烹饪页面，离开或切到后台后关闭。可能增加耗电；请勿当作安全监控。",
+                        "Only on this cooking visit. Turns off when you leave or background the app. Uses more battery; not a safety monitor.")),
+                        modifier = Modifier.testTag("cooking.awake.help"),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -292,6 +334,16 @@ fun CooksScreen(vm: StoveViewModel, onBrowseRecipes: () -> Unit, onCookActionMes
                 onRequestDeletion = { deleteOwner.offer(cook, vm.cooks.value, I18n::t) },
             )
         }
+    }
+    if (awake != null && awakeActivity != null) {
+        AndroidView(
+            factory = { context -> CookingAwakeVoteView(context, awakeActivity, awake) },
+            modifier = Modifier.size(1.dp),
+            onReset = null,
+            onRelease = { it.release() },
+            update = {},
+        )
+    }
     }
 }
 
@@ -465,10 +517,26 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView, onCookActi
     val step = sv.step
     val running = step.status == "running"
     val done = step.status == "done" || step.status == "skipped"
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val stepActionScope = rememberCoroutineScope()
+    var startPending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
+    var startResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepStartResult?>(null) }
+    var pausePending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
+    var pauseResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepPauseResult?>(null) }
+    var completionPending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
+    var completionResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepCompletionResult?>(null) }
+    var extensionPending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
+    var extensionFeedback by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepExtensionFeedback?>(null) }
+    var noteTarget by remember(step.id, step.cookId, step.stepId) { mutableStateOf<CookStep?>(null) }
+    noteTarget?.let { expected ->
+        NoteDialog(
+            initial = expected.note,
+            onDismiss = { noteTarget = null },
+            onSave = { text, onResult -> vm.updateNote(expected, text, onResult) },
+        )
+    }
+    // Hoist per-step state and request scope above the responsive arrangement so
+    // a width/font change cannot dismiss a note or lose an in-flight owner.
+    val marker: @Composable () -> Unit = {
         Box(
             Modifier
                 .size(22.dp)
@@ -492,29 +560,14 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView, onCookActi
                 )
             }
         }
-        Spacer(Modifier.width(10.dp))
-        val stepActionScope = rememberCoroutineScope()
-        var startPending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
-        var startResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepStartResult?>(null) }
-        var pausePending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
-        var pauseResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepPauseResult?>(null) }
-        var completionPending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
-        var completionResult by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepCompletionResult?>(null) }
-        var extensionPending by remember(step.id, step.cookId, step.stepId) { mutableStateOf(false) }
-        var extensionFeedback by remember(step.id, step.cookId, step.stepId) { mutableStateOf<StepExtensionFeedback?>(null) }
-        var noteTarget by remember(step.id, step.cookId, step.stepId) { mutableStateOf<CookStep?>(null) }
-        noteTarget?.let { expected ->
-            NoteDialog(
-                initial = expected.note,
-                onDismiss = { noteTarget = null },
-                onSave = { text, onResult -> vm.updateNote(expected, text, onResult) },
-            )
-        }
-        Column(Modifier.weight(1f)) {
+    }
+    val noteBody: @Composable (Modifier, Boolean) -> Unit = { modifier, compact ->
+        Column(modifier) {
             // 备注整块可点：有备注显示内容，没备注显示占位提示——两处都能进入编辑
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .then(if (compact) Modifier.heightIn(min = 48.dp) else Modifier)
                     .clickable(
                         role = Role.Button,
                         onClickLabel = I18n.t("编辑这一步本次烹饪的备注", "Edit this step’s note for this run"),
@@ -577,118 +630,161 @@ private fun StepRow(vm: StoveViewModel, cook: CookView, sv: StepView, onCookActi
                 )
             }
         }
-        if (step.durationSec > 0) {
-            Column(horizontalAlignment = Alignment.End) {
+    }
+    val duration: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier, horizontalAlignment = Alignment.End) {
+            Text(
+                if (running) TimeText.clock(sv.remainingMs) else TimeText.duration(step.durationSec),
+                // 英文标题更长，时间需要留出独立的间距，否则会贴上去像被吃掉
+                modifier = Modifier.padding(start = 8.dp),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (running) FontWeight.Bold else FontWeight.Normal,
+                color = if (running && sv.remainingMs < 60_000) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            // 归零后单独标出「已到点」，和刚跳到 00:00 的瞬间区分开
+            if (running && sv.isOverdue) {
                 Text(
-                    if (running) TimeText.clock(sv.remainingMs) else TimeText.duration(step.durationSec),
-                    // 英文标题更长，时间需要留出独立的间距，否则会贴上去像被吃掉
+                    I18n.t("已到点", "Overdue"),
                     modifier = Modifier.padding(start = 8.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (running) FontWeight.Bold else FontWeight.Normal,
-                    color = if (running && sv.remainingMs < 60_000) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
                 )
-                // 归零后单独标出「已到点」，和刚跳到 00:00 的瞬间区分开
-                if (running && sv.isOverdue) {
-                    Text(
-                        I18n.t("已到点", "Overdue"),
-                        modifier = Modifier.padding(start = 8.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
             }
         }
-        if (!done) {
-            if (running) {
-                OutlinedButton(
-                    enabled = !extensionPending,
-                    onClick = {
-                        if (!extensionPending) {
-                            extensionPending = true
-                            extensionFeedback = null
-                            val expected = step.extensionTarget()
-                            vm.addOneMinute(step) { outcome ->
-                                if (stepActionScope.isActive) {
-                                    extensionPending = false
-                                    extensionFeedback = StepExtensionFeedback(expected, outcome)
+    }
+    val extension: @Composable (Modifier, Int) -> Unit = { modifier, maxLines ->
+        OutlinedButton(
+            enabled = !extensionPending,
+            onClick = {
+                if (!extensionPending) {
+                    extensionPending = true
+                    extensionFeedback = null
+                    val expected = step.extensionTarget()
+                    vm.addOneMinute(step) { outcome ->
+                        if (stepActionScope.isActive) {
+                            extensionPending = false
+                            extensionFeedback = StepExtensionFeedback(expected, outcome)
+                        }
+                    }
+                }
+            },
+            modifier = modifier,
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+        ) {
+            Text(
+                I18n.t("+1 分钟", "+1 min"),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = maxLines,
+            )
+        }
+    }
+    val actions: @Composable () -> Unit = {
+        IconButton(
+            enabled = !startPending && !pausePending,
+            onClick = {
+                if (!startPending && !pausePending) {
+                    if (running) {
+                        pausePending = true
+                        pauseResult = null
+                        vm.pauseStep(step) { result ->
+                            if (stepActionScope.isActive) {
+                                pausePending = false
+                                pauseResult = result
+                                if (result == StepPauseResult.Paused || result == StepPauseResult.StopRequestFailed) {
+                                    startResult = null
                                 }
                             }
                         }
-                    },
-                    modifier = Modifier.height(32.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                ) {
-                    Text(
-                        I18n.t("+1 分钟", "+1 min"),
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                    )
+                    } else {
+                        startPending = true
+                        startResult = null
+                        vm.startStep(step) { result ->
+                            if (stepActionScope.isActive) {
+                                startPending = false
+                                startResult = result
+                                if (result == StepStartResult.Started || result == StepStartResult.ServiceRequestFailed) {
+                                    pauseResult = null
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        ) {
+            Icon(
+                if (running) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                if (running) I18n.t("暂停", "Pause") else I18n.t("开始", "Start"),
+                Modifier.size(18.dp),
+            )
+        }
+        IconButton(
+            enabled = !completionPending,
+            onClick = {
+                if (!completionPending) {
+                    completionPending = true
+                    completionResult = null
+                    vm.completeStep(cook.cook, step) { result ->
+                        if (stepActionScope.isActive) {
+                            completionPending = false
+                            completionResult = result
+                        }
+                        // A committed final cook may no longer be displayed. Keep a request
+                        // failure tied to the clicked cook/step, not a replacement prompt.
+                        if (result.committedRequestFailure) {
+                            val message = result.completionFailureMessage()
+                            if (message != null) onCookActionMessage(
+                                "${cook.recipeName} ${cook.cook.label} · ${step.title}: $message",
+                            )
+                        }
+                    }
+                }
+            },
+        ) {
+            Icon(Icons.Outlined.Check, I18n.t("完成", "Done"), Modifier.size(18.dp))
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        // The actual card content width, not screenConfiguration, is the budget.
+        // Leave room for readable notes even when all timer actions are present.
+        val compact = maxWidth < 320.dp ||
+            (LocalDensity.current.fontScale >= 1.5f && maxWidth < 480.dp)
+        if (compact) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    marker()
+                    if (step.durationSec > 0) {
+                        Spacer(Modifier.width(10.dp))
+                        duration(Modifier.weight(1f))
+                    }
+                }
+                // The note is no longer a weighted horizontal remainder.
+                noteBody(Modifier.fillMaxWidth(), true)
+                if (!done) {
+                    if (running) {
+                        extension(Modifier.fillMaxWidth().heightIn(min = 48.dp), Int.MAX_VALUE)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        actions()
+                    }
                 }
             }
-            IconButton(
-                enabled = !startPending && !pausePending,
-                onClick = {
-                    if (!startPending && !pausePending) {
-                        if (running) {
-                            pausePending = true
-                            pauseResult = null
-                            vm.pauseStep(step) { result ->
-                                if (stepActionScope.isActive) {
-                                    pausePending = false
-                                    pauseResult = result
-                                    if (result == StepPauseResult.Paused || result == StepPauseResult.StopRequestFailed) {
-                                        startResult = null
-                                    }
-                                }
-                            }
-                        } else {
-                            startPending = true
-                            startResult = null
-                            vm.startStep(step) { result ->
-                                if (stepActionScope.isActive) {
-                                    startPending = false
-                                    startResult = result
-                                    if (result == StepStartResult.Started || result == StepStartResult.ServiceRequestFailed) {
-                                        pauseResult = null
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-            ) {
-                Icon(
-                    if (running) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                    if (running) I18n.t("暂停", "Pause") else I18n.t("开始", "Start"),
-                    Modifier.size(18.dp),
-                )
-            }
-            IconButton(
-                enabled = !completionPending,
-                onClick = {
-                    if (!completionPending) {
-                        completionPending = true
-                        completionResult = null
-                        vm.completeStep(cook.cook, step) { result ->
-                            if (stepActionScope.isActive) {
-                                completionPending = false
-                                completionResult = result
-                            }
-                            // A committed final cook may no longer be displayed. Keep a request
-                            // failure tied to the clicked cook/step, not a replacement prompt.
-                            if (result.committedRequestFailure) {
-                                val message = result.completionFailureMessage()
-                                if (message != null) onCookActionMessage(
-                                    "${cook.recipeName} ${cook.cook.label} · ${step.title}: $message",
-                                )
-                            }
-                        }
-                    }
-                },
-            ) {
-                Icon(Icons.Outlined.Check, I18n.t("完成", "Done"), Modifier.size(18.dp))
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                marker()
+                Spacer(Modifier.width(10.dp))
+                noteBody(Modifier.weight(1f), false)
+                if (step.durationSec > 0) duration(Modifier)
+                if (!done) {
+                    if (running) extension(Modifier.height(32.dp), 1)
+                    actions()
+                }
             }
         }
     }
