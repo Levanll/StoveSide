@@ -5,12 +5,17 @@
 
 ## [Unreleased]
 
+## [1.0.12] - 2027-01-01
+
 ### Changed · 变更
 
 - 删除烹饪记录前新增独立确认：明确显示所选流程 ID，提醒将永久删除该次烹饪及其步骤、备注，保留原食谱。取消或返回不提交删除；切换页面、活动重建或所选记录变化会使过期确认失效。窄屏，或较大字体且显示空间有限时，对话框可整页滚动，保留自然字号和独立操作按钮。成功删除后仍仅请求停止该次提醒，不能保证提醒已停止，请自行检查。
   Before deleting a cooking session, an explicit confirmation shows the selected Run ID and explains permanent deletion of the session, its steps and notes while keeping the recipe. Cancel or Back does not submit a deletion; page changes, activity recreation or a stale selected record retire the confirmation. On narrow screens, or compact screens with larger text, the dialog scrolls as a whole, retaining natural text size and distinct actions. Successful deletion still only requests stopping that session's reminders; stopping is not guaranteed, so check them yourself.
 - [普通布局独立合成验收](https://github.com/Levanll/StoveSide/actions/runs/53122975254) 在隔离 Android 14 debug 环境通过全部 58 阶段（取消、返回、重建、过期确认及一次明确删除，所选记录与其步骤删除，食谱、同名其他记录、归档记录和偏好等保留）。较宽范围的中英文五种显示配置 [整页滚动路线](https://github.com/Levanll/StoveSide/actions/runs/53119140794) 已到达 FINAL_SETUP 前的各配置与数据检查，整条路线仍为 HOLD，未完成其最终删除阶段。两条独立合成证据并非一次完整矩阵通过，也不是正式签名覆盖升级或实际提醒停止验证。
   An [isolated Android 14 debug normal-layout route](https://github.com/Levanll/StoveSide/actions/runs/53122975254) passed all 58 stages (Cancel, Back, recreation, stale selection and one explicit deletion with the selected run and its steps removed; recipe, same-title peer, archived run and preferences retained). The broader [whole-scroll route](https://github.com/Levanll/StoveSide/actions/runs/53119140794) across five display profiles and both languages reached checks before FINAL_SETUP, but the overall route remains HOLD with its final deletion phase incomplete. These are separate synthetic proofs, not one completed matrix or signed upgrade or actual reminder-stop acceptance.
+
+- 原包名 `cn.levanll.stoveside`、versionCode 13、原正式证书 API24–34 验证通过。Android 14 隔离合成环境实测 1.0.11 → 1.0.12 同 UID 覆盖升级，保留两份食谱、三个食谱步骤、两次烹饪记录（含归档）、三个烹饪步骤及偏好、归档文件、数据库结构与序列；升级后仅编辑一条烹饪备注并验证重启后持久化。未使用真实用户数据。 [原签名覆盖验收](https://github.com/Levanll/StoveSide/actions/runs/53130142705)。 正式 APK 与 SHA256SUMS 已匿名完整下载，大小及摘要精确核验；手动覆盖安装，不卸载或清除数据，独立 Next 不自动迁移。无任何设备／数据形态、真实提醒停止或恢复、完整应用内更新保证。
+  Original package and signer retained (versionCode 13, certificate verified across API 24–34). An isolated Android 14 synthetic fixture passed a same-UID in-place upgrade from 1.0.11 to 1.0.12, retaining two recipes, three recipe steps, two cooking sessions (including archived), three cooking steps, preferences, archive file, schema and sequences. One cooking-note edit persisted after restart. No real user data was used. [Original-signed upgrade acceptance](https://github.com/Levanll/StoveSide/actions/runs/53130142705). Public APK and checksum downloaded anonymously in full and verified exactly. Manual in-place installation; no automatic Next migration or guarantee for every device, reminder stopping, recovery or the full in-app online update flow.
 
 ## [1.0.11] - 2026-12-31
 
@@ -154,7 +159,8 @@ README / About / Release 排版对齐 `Levanll/InventoryLedger` 的既有约定�
 - 应用内更新依赖 GitHub Releases 的发布产物。
   In-app updates rely on the assets published in GitHub Releases.
 
-[Unreleased]: https://github.com/Levanll/StoveSide/compare/v1.0.11...HEAD
+[Unreleased]: https://github.com/Levanll/StoveSide/compare/v1.0.12...HEAD
+[1.0.12]: https://github.com/Levanll/StoveSide/releases/tag/v1.0.12
 [1.0.11]: https://github.com/Levanll/StoveSide/releases/tag/v1.0.11
 [1.0.10]: https://github.com/Levanll/StoveSide/releases/tag/v1.0.10
 [1.0.7]: https://github.com/Levanll/StoveSide/releases/tag/v1.0.7
