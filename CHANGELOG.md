@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+### Added · 新增
+
+- 烹饪页面新增手动开启的“保持屏幕亮起”，默认关闭，仅在当前烹饪页面且原绑定烹饪仍在进行时生效。离开页面、进入后台、活动重建或最后一个原绑定烹饪结束后自动关闭；返回页面或开始新烹饪不会自动重新开启。不改变设备全局屏幕设置；可能增加耗电，不可用作安全监控。
+  A manually enabled Keep screen on option in the cooking screen is off by default and applies only during the current visit while an originally bound cooking session remains active. It turns off on leaving, backgrounding, activity recreation or the last originally bound session ending; returning or starting a new session does not turn it back on automatically. Global display settings are unchanged; it may increase battery use and is not a safety monitor.
+
+### Changed · 变更
+
+- 优化窄屏及显示空间有限的大字体烹饪步骤布局：标题和备注使用独立整行空间，计时信息与操作分开，保留原有备注、计时操作及删除确认行为。
+  Responsive cooking-step layouts use full-width titles and notes on narrow cards or limited card widths with larger text, separating timer information and actions. Existing note, timer-action and deletion-confirmation behavior is retained.
+- [隔离 Android 14 debug 合成验收](https://github.com/Levanll/StoveSide/actions/runs/53144270572) 通过中英文及五种显示配置全部 201 阶段，覆盖功能自身的常亮请求及解除、与其他请求共存、滚动、生命周期及合成数据保留；不是正式签名覆盖升级，也不保证真实设备屏幕熄屏时限、提醒交付或停止。
+  [Isolated Android 14 debug synthetic acceptance](https://github.com/Levanll/StoveSide/actions/runs/53144270572) passed all 201 stages across both languages and five display profiles, covering feature-owned display votes and revocation, coexistence with other votes, scrolling, lifecycle and synthetic data preservation. This is not signed upgrade acceptance or a guarantee of actual device screen timeout, reminder delivery or stopping.
+
 ## [1.0.12] - 2027-01-01
 
 ### Changed · 变更

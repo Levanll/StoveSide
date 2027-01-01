@@ -15,8 +15,8 @@ android {
         applicationId = "cn.levanll.stoveside"
         minSdk = 24
         targetSdk = 34
-        versionCode = 13
-        versionName = "1.0.12"
+        versionCode = 14
+        versionName = "1.0.13"
         resourceConfigurations += listOf("zh", "en")
     }
 
