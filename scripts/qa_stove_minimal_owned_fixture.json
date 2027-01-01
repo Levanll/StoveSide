@@ -1,0 +1,281 @@
+{
+  "classification": "Exact original signed v1.0.12 candidate, fresh disposable synthetic API34 AOSP only; private draft and independently verified original local signing, no real user data or publication.",
+  "base": {
+    "candidateCommit": "f656b9c79460de4e68a9e944c45854141ca56a46",
+    "candidateTree": "2adefa4a1f8ebfb952154537f548cc7f0bdc1bf3",
+    "package": "cn.levanll.stoveside",
+    "candidateVersionName": "1.0.12",
+    "candidateVersionCode": 13,
+    "candidateSignedSha256": "55b1090d2fa25ab872b12c33ff81473f20942f6d5bd0bd223b98dd2c23f59e7f",
+    "candidateSignedBytes": 10574849,
+    "candidateFullSignerReceipt": [
+      "c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a"
+    ],
+    "candidateUnsignedWitness": {
+      "run": 53126924846,
+      "job": 164514530521,
+      "head": "5c8b43dceedc6ebc59be87dacf4da55c91454066",
+      "tree": "f2bb41ed7e1ce54b0f6a6bc6ba3f8dbe3d97fc17",
+      "attempt": 1,
+      "artifactCount": 0,
+      "apkSha256": "de31a3a31d0a8b6d7c23c561b7e85960e75697972f481990989dbe0de2ba19eb",
+      "apkBytes": 10569465,
+      "sourceCommit": "f656b9c79460de4e68a9e944c45854141ca56a46",
+      "sourceTree": "2adefa4a1f8ebfb952154537f548cc7f0bdc1bf3"
+    },
+    "candidateBuildProvenance": {
+      "sourceCommit": "f656b9c79460de4e68a9e944c45854141ca56a46",
+      "sourceTree": "2adefa4a1f8ebfb952154537f548cc7f0bdc1bf3",
+      "unsignedSha256": "de31a3a31d0a8b6d7c23c561b7e85960e75697972f481990989dbe0de2ba19eb",
+      "unsignedBytes": 10569465,
+      "unsignedWitnessRun": 53126924846,
+      "unsignedWitnessJob": 164514530521,
+      "unsignedWitnessHead": "5c8b43dceedc6ebc59be87dacf4da55c91454066",
+      "unsignedWitnessArtifactCount": 0,
+      "signedSha256": "55b1090d2fa25ab872b12c33ff81473f20942f6d5bd0bd223b98dd2c23f59e7f",
+      "signedBytes": 10574849,
+      "originalFullSignerSet": [
+        "c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a"
+      ],
+      "entryCount": 156,
+      "entryMapSha256": "4e8dfe0b60fb3d043bd658a38f97538b5b8e0338e1a7f06683d1e4787edeb9ba",
+      "independentlyVerified": true
+    }
+  },
+  "old": {
+    "tag": "v1.0.11",
+    "releaseId": 505163049,
+    "assetId": 977158936,
+    "bytes": 10566657,
+    "sha256": "e0663f101a9ed66e6ee0784976dcc0fbf22bc348563b308caa79dffdf446406b",
+    "versionCode": 12,
+    "fullSignerSet": [
+      "c09306235b252a4176b68fe0a42094710a271bcf5140cfb2feac96c97a4b5e1a"
+    ],
+    "lightweightTagCommit": "a853fcd670596ef040411a398c1791cc75cae03e",
+    "checksum": {
+      "assetId": 977303791,
+      "bytes": 88,
+      "sha256": "c3c5a74f604ff2534eacec410ba596fb56647f5783144c361b7043af403dd9ae"
+    },
+    "acceptedAsCandidate": {
+      "run": 52943185026,
+      "job": 163914217729,
+      "head": "cb291b50352eab39839f10074a075dfaa261d1b9",
+      "sameUidTypedNoteRestart": true
+    }
+  },
+  "seed": {
+    "recipes": {
+      "columns": [
+        "id",
+        "name",
+        "note",
+        "is_builtin",
+        "created_at",
+        "updated_at"
+      ],
+      "sql": "INSERT INTO recipes(id,name,note,is_builtin,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+      "rows": [
+        [
+          101,
+          "DOTQA_菜谱_A",
+          "DOTQA 模板备注 A",
+          0,
+          1700000000000,
+          1700000001000
+        ],
+        [
+          102,
+          "DOTQA_Recipe_B",
+          "DOTQA template note B",
+          0,
+          1700000002000,
+          1700000003000
+        ]
+      ]
+    },
+    "steps": {
+      "columns": [
+        "id",
+        "recipe_id",
+        "order_no",
+        "title",
+        "duration_sec",
+        "note"
+      ],
+      "sql": "INSERT INTO steps(id,recipe_id,order_no,title,duration_sec,note) VALUES(?,?,?,?,?,?)",
+      "rows": [
+        [
+          201,
+          101,
+          0,
+          "DOTQA 定时步骤",
+          120,
+          "DOTQA template step A1"
+        ],
+        [
+          202,
+          101,
+          1,
+          "DOTQA untimed step",
+          0,
+          "DOTQA template step A2"
+        ],
+        [
+          203,
+          102,
+          0,
+          "DOTQA timed step B",
+          180,
+          "DOTQA template step B1"
+        ]
+      ]
+    },
+    "cooks": {
+      "columns": [
+        "id",
+        "recipe_id",
+        "label",
+        "status",
+        "created_at",
+        "finished_at"
+      ],
+      "sql": "INSERT INTO cooks(id,recipe_id,label,status,created_at,finished_at) VALUES(?,?,?,?,?,?)",
+      "rows": [
+        [
+          301,
+          101,
+          "#1",
+          "archived",
+          1700000100000,
+          1700000223000
+        ],
+        [
+          302,
+          102,
+          "#1",
+          "running",
+          1700000300000,
+          null
+        ]
+      ]
+    },
+    "cook_steps": {
+      "columns": [
+        "id",
+        "cook_id",
+        "step_id",
+        "order_no",
+        "title",
+        "duration_sec",
+        "note",
+        "status",
+        "started_at",
+        "due_at",
+        "finished_at"
+      ],
+      "sql": "INSERT INTO cook_steps(id,cook_id,step_id,order_no,title,duration_sec,note,status,started_at,due_at,finished_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+      "rows": [
+        [
+          401,
+          301,
+          201,
+          0,
+          "DOTQA 定时步骤",
+          120,
+          "DOTQA instance edited A1",
+          "done",
+          1700000101000,
+          1700000221000,
+          1700000222000
+        ],
+        [
+          402,
+          301,
+          202,
+          1,
+          "DOTQA untimed step",
+          0,
+          "DOTQA instance A2",
+          "done",
+          1700000222000,
+          null,
+          1700000223000
+        ],
+        [
+          403,
+          302,
+          203,
+          0,
+          "DOTQA timed step B",
+          90,
+          "DOTQA instance paused B1",
+          "pending",
+          null,
+          null,
+          null
+        ]
+      ]
+    }
+  },
+  "expected": {
+    "typedCounts": [
+      2,
+      3,
+      2,
+      3
+    ],
+    "sqliteSequence": [
+      [
+        "cook_steps",
+        403
+      ],
+      [
+        "cooks",
+        302
+      ],
+      [
+        "recipes",
+        102
+      ],
+      [
+        "steps",
+        203
+      ]
+    ],
+    "runningStepCount": 0,
+    "userVersion": 1,
+    "foreignKeyErrors": [],
+    "prefs": {
+      "lang": "en",
+      "alarm_mode": "notification"
+    },
+    "postwritePreferred": {
+      "table": "cook_steps",
+      "id": 403,
+      "column": "note",
+      "before": "DOTQA instance paused B1",
+      "after": "DOTQA post upgrade note",
+      "otherRowsUnchanged": true,
+      "sqliteSequenceUnchanged": true
+    }
+  },
+  "prefsFixture": {
+    "path": "shared_prefs/stoveside_prefs.xml",
+    "raw": "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\" ?>\n<map>\n    <string name=\"lang\">en</string>\n    <string name=\"alarm_mode\">notification</string>\n</map>\n",
+    "classification": "Controlled synthetic file, not old UI-generated. Must preserve exact app private metadata and prove old app open/readback, no .bak.",
+    "bytes": 158,
+    "sha256": "955460067ff087c2eb5b7907ca32a37e21a8d22d5b6e822a68d79d63a3da054f"
+  },
+  "archiveFixture": {
+    "path": "files/backups/auto-20231201-120000.json",
+    "classification": "Mandatory synthetic existing legacy-v1 backup file, tests exact bytes and pathname retention only; not an app-generated archive and not proof of restorability. The archived cook is additionally a real typed row in the old-generated database clone.",
+    "raw": "{\n  \"schemaVersion\": 1,\n  \"app\": \"stoveside\",\n  \"exportedAt\": 1700000400000,\n  \"recipes\": [\n    {\n      \"id\": 101,\n      \"name\": \"DOTQA_菜谱_A\",\n      \"note\": \"DOTQA 模板备注 A\",\n      \"createdAt\": 1700000000000,\n      \"steps\": [\n        {\n          \"id\": 201,\n          \"orderNo\": 0,\n          \"title\": \"DOTQA 定时步骤\",\n          \"durationSec\": 120,\n          \"note\": \"DOTQA template step A1\"\n        },\n        {\n          \"id\": 202,\n          \"orderNo\": 1,\n          \"title\": \"DOTQA untimed step\",\n          \"durationSec\": 0,\n          \"note\": \"DOTQA template step A2\"\n        }\n      ]\n    },\n    {\n      \"id\": 102,\n      \"name\": \"DOTQA_Recipe_B\",\n      \"note\": \"DOTQA template note B\",\n      \"createdAt\": 1700000002000,\n      \"steps\": [\n        {\n          \"id\": 203,\n          \"orderNo\": 0,\n          \"title\": \"DOTQA timed step B\",\n          \"durationSec\": 180,\n          \"note\": \"DOTQA template step B1\"\n        }\n      ]\n    }\n  ],\n  \"cooks\": [\n    {\n      \"id\": 301,\n      \"recipeId\": 101,\n      \"label\": \"#1\",\n      \"status\": \"archived\",\n      \"createdAt\": 1700000100000,\n      \"finishedAt\": 1700000223000,\n      \"steps\": [\n        {\n          \"stepId\": 201,\n          \"orderNo\": 0,\n          \"title\": \"DOTQA 定时步骤\",\n          \"durationSec\": 120,\n          \"note\": \"DOTQA instance edited A1\",\n          \"status\": \"done\",\n          \"startedAt\": 1700000101000,\n          \"dueAt\": 1700000221000,\n          \"finishedAt\": 1700000222000\n        },\n        {\n          \"stepId\": 202,\n          \"orderNo\": 1,\n          \"title\": \"DOTQA untimed step\",\n          \"durationSec\": 0,\n          \"note\": \"DOTQA instance A2\",\n          \"status\": \"done\",\n          \"startedAt\": 1700000222000,\n          \"finishedAt\": 1700000223000\n        }\n      ]\n    },\n    {\n      \"id\": 302,\n      \"recipeId\": 102,\n      \"label\": \"#1\",\n      \"status\": \"running\",\n      \"createdAt\": 1700000300000,\n      \"steps\": [\n        {\n          \"stepId\": 203,\n          \"orderNo\": 0,\n          \"title\": \"DOTQA timed step B\",\n          \"durationSec\": 90,\n          \"note\": \"DOTQA instance paused B1\",\n          \"status\": \"pending\"\n        }\n      ]\n    }\n  ],\n  \"settings\": {\n    \"lang\": \"en\"\n  }\n}\n",
+    "bytes": 2184,
+    "sha256": "6e08d428636d9a377d38155c111e3aad0d2a8714b08fa01569050ad699bfc7b4"
+  },
+  "planNote": "/agent_notes/stove-original-v112-signed-essential-upgrade-NONRUNNABLE-adaptation-20270101.json",
+  "localSyntheticSanity": "No old/Android execution. Native source validation only.",
+  "provenance": "Exact prior actual synthetic fixture seed/expected/preferences/archive bytes retained. Actual old v1.0.11 app must generate database before synthetic seed; no constructed schema or old navigation required."
+}
