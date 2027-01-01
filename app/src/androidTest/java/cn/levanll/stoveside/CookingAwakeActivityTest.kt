@@ -69,6 +69,7 @@ class CookingAwakeActivityTest {
     @Test fun explicitCookingVisitVoteAndLifecycle() {
         val inst = InstrumentationRegistry.getInstrumentation()
         var phase = "BEFORE_FIRST_STAGE"
+        var layoutFailure: String? = null
         fun mark(value: String) {
             phase = value
             inst.sendStatus(2, Bundle().apply { putString("qa_stove_stage", value) })
@@ -249,14 +250,29 @@ class CookingAwakeActivityTest {
                             check(compose.onAllNodesWithTag(listTag, useUnmergedTree = true)
                                 .fetchSemanticsNodes().single().id == list.id)
                             detail("LAYOUT_CHAIN")
-                            for (node in listOf(list, owner, target)) {
-                                check(node.layoutInfo.isAttached && node.layoutInfo.isPlaced && !node.layoutInfo.isDeactivated)
+                            for ((index, node) in listOf(list, owner, target).withIndex()) {
+                                val key = listOf("LIST", "OWNER", "TARGET")[index]
+                                detail("LAYOUT_${key}_ATTACHED")
+                                check(node.layoutInfo.isAttached)
+                                detail("LAYOUT_${key}_PLACED")
+                                check(node.layoutInfo.isPlaced)
+                                detail("LAYOUT_${key}_ACTIVE")
+                                check(!node.layoutInfo.isDeactivated)
+                                detail("LAYOUT_${key}_SIZE")
                                 check(node.size.width > 0 && node.size.height > 0)
+                                detail("LAYOUT_${key}_ANCESTORS")
+                                fun ancestorCheck(ok: Boolean, category: String) {
+                                    if (!ok && diagnostic) layoutFailure = category
+                                    check(ok)
+                                }
                                 var ancestor = node.layoutInfo.parentInfo
                                 var depth = 0
                                 while (ancestor != null) {
                                     val parent = ancestor
-                                    check(depth++ < 64 && parent.isAttached && parent.isPlaced && !parent.isDeactivated)
+                                    ancestorCheck(depth++ < 64, "DEPTH")
+                                    ancestorCheck(parent.isAttached, "ATTACHED")
+                                    ancestorCheck(parent.isPlaced, "PLACED")
+                                    ancestorCheck(!parent.isDeactivated, "DEACTIVATED")
                                     ancestor = parent.parentInfo
                                 }
                             }
@@ -469,6 +485,9 @@ class CookingAwakeActivityTest {
             reveal(toggleTag); toggle().assertIsOff(); assertVote(false)
             mark("MATRIX_DONE")
         } catch (failure: Throwable) {
+            layoutFailure?.let { category ->
+                inst.sendStatus(2, Bundle().apply { putString("qa_stove_layout_failure", category) })
+            }
             inst.sendStatus(2, Bundle().apply { putString("qa_stove_failure", phase) })
             throw AssertionError("QA cooking awake stage failed")
         }
