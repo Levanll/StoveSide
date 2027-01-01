@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### Changed · 变更
+
+- 删除烹饪记录前新增独立确认：明确显示所选流程 ID，提醒将永久删除该次烹饪及其步骤、备注，保留原食谱。取消或返回不提交删除；切换页面、活动重建或所选记录变化会使过期确认失效。窄屏，或较大字体且显示空间有限时，对话框可整页滚动，保留自然字号和独立操作按钮。成功删除后仍仅请求停止该次提醒，不能保证提醒已停止，请自行检查。
+  Before deleting a cooking session, an explicit confirmation shows the selected Run ID and explains permanent deletion of the session, its steps and notes while keeping the recipe. Cancel or Back does not submit a deletion; page changes, activity recreation or a stale selected record retire the confirmation. On narrow screens, or compact screens with larger text, the dialog scrolls as a whole, retaining natural text size and distinct actions. Successful deletion still only requests stopping that session's reminders; stopping is not guaranteed, so check them yourself.
+- [普通布局独立合成验收](https://github.com/Levanll/StoveSide/actions/runs/53122975254) 在隔离 Android 14 debug 环境通过全部 58 阶段（取消、返回、重建、过期确认及一次明确删除，所选记录与其步骤删除，食谱、同名其他记录、归档记录和偏好等保留）。较宽范围的中英文五种显示配置 [整页滚动路线](https://github.com/Levanll/StoveSide/actions/runs/53119140794) 已到达 FINAL_SETUP 前的各配置与数据检查，整条路线仍为 HOLD，未完成其最终删除阶段。两条独立合成证据并非一次完整矩阵通过，也不是正式签名覆盖升级或实际提醒停止验证。
+  An [isolated Android 14 debug normal-layout route](https://github.com/Levanll/StoveSide/actions/runs/53122975254) passed all 58 stages (Cancel, Back, recreation, stale selection and one explicit deletion with the selected run and its steps removed; recipe, same-title peer, archived run and preferences retained). The broader [whole-scroll route](https://github.com/Levanll/StoveSide/actions/runs/53119140794) across five display profiles and both languages reached checks before FINAL_SETUP, but the overall route remains HOLD with its final deletion phase incomplete. These are separate synthetic proofs, not one completed matrix or signed upgrade or actual reminder-stop acceptance.
+
 ## [1.0.11] - 2026-12-31
 
 ### Changed · 变更
